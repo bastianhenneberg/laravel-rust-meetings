@@ -63,6 +63,25 @@ describe.each(['de', 'en'])('the device check in %s', (locale) => {
         });
     });
 
+    it('asks for nothing once camera and microphone are both off, rather than say the browser may not', async () => {
+        inLocale(locale);
+        const asked = browser(async ({ video, audio }) => {
+            if (!video && !audio) {
+                throw new TypeError('At least one of audio and video must be requested');
+            }
+            return camera().stream;
+        });
+        sessionStorage.setItem('meetings.devices', JSON.stringify({ camera: false, microphone: true }));
+        render(<DeviceCheck />);
+        await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.devices.microphone_off') }));
+
+        expect(asked).toHaveBeenCalledTimes(1);
+        expect(screen.queryByText(text(locale, 'meetings.devices.denied'))).toBeNull();
+        expect(screen.queryByRole('meter')).toBeNull();
+    });
+
     it('says when the browser may not use camera or microphone', async () => {
         inLocale(locale);
         browser(async () => Promise.reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' })));

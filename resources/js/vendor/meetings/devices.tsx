@@ -23,7 +23,7 @@ function choose(choice: DeviceChoice) {
     sessionStorage.setItem(KEY, JSON.stringify(choice));
 }
 
-type Access = 'asking' | 'granted' | 'denied' | 'missing';
+type Access = 'asking' | 'granted' | 'denied' | 'missing' | 'off';
 
 /**
  * The reader's camera and microphone before the room: a picture of themselves, how loud the microphone hears them, and
@@ -39,6 +39,11 @@ export function DeviceCheck() {
     useEffect(() => {
         if (!navigator.mediaDevices?.getUserMedia) {
             setAccess('missing');
+            return;
+        }
+        // A browser asked for neither refuses the request, which would read as being denied.
+        if (!choice.camera && !choice.microphone) {
+            setAccess('off');
             return;
         }
         let stream: MediaStream | undefined;
