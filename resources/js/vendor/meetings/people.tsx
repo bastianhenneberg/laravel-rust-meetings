@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { type ChatMember, type ChatProfiled, type MeetingGuest, type MeetingPresent } from '@/wayfinder/pages';
 
 import { type MeetingsApi, memberKey, toast } from './api';
+import { type ToastKey } from './toasts';
 import { useTranslation } from './i18n';
 import { CloseIcon } from './icons';
 import { nameOf, useRefusalToast } from './shown';
@@ -237,10 +238,10 @@ export function Guests({
     const { t } = useTranslation();
     const refused = useRefusalToast();
 
-    const answer = async (guest: MeetingGuest, admitted: boolean) => {
+    const answer = async (guest: MeetingGuest, admitted: boolean, told: ToastKey) => {
         try {
             await (admitted ? api.admit(meetingId, guest.id) : api.turnAway(meetingId, guest.id));
-            toast('success', admitted ? 'meetings.toasts.admitted' : 'meetings.toasts.turned_away');
+            toast('success', told);
             onChanged();
         } catch (error) {
             refused(error);
@@ -264,7 +265,7 @@ export function Guests({
                                 type="button"
                                 size="sm"
                                 aria-label={t('meetings.guests.admit', { name: guest.name })}
-                                onClick={() => void answer(guest, true)}
+                                onClick={() => void answer(guest, true, 'meetings.toasts.admitted')}
                             >
                                 {t('meetings.guests.let_in')}
                             </Button>
@@ -273,11 +274,22 @@ export function Guests({
                                 size="sm"
                                 variant="outline"
                                 aria-label={t('meetings.guests.turn_away', { name: guest.name })}
-                                onClick={() => void answer(guest, false)}
+                                onClick={() => void answer(guest, false, 'meetings.toasts.turned_away')}
                             >
                                 {t('meetings.guests.send_away')}
                             </Button>
                         </div>
+                    )}
+                    {guest.state === 'admitted' && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={t('meetings.show.remove', { name: guest.name })}
+                            onClick={() => void answer(guest, false, 'meetings.toasts.removed')}
+                        >
+                            <CloseIcon />
+                        </Button>
                     )}
                 </li>
             ))}

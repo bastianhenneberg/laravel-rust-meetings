@@ -51,6 +51,41 @@ function FirstMessage({ meetingId, api, onSent }: { meetingId: number; api: Meet
 }
 
 /** The room of a meeting, with its chat and its people beside the videos. */
+/** A host's button that ends the meeting for everyone, once they say so again beside it. */
+function EndForEveryone({ onEnd }: { onEnd: () => void }) {
+    const { t } = useTranslation();
+    const [asking, setAsking] = useState(false);
+    if (!asking) {
+        return (
+            <Button type="button" variant="outline" onClick={() => setAsking(true)}>
+                {t('meetings.show.end')}
+            </Button>
+        );
+    }
+    return (
+        <div
+            role="group"
+            aria-label={t('meetings.show.end_confirm')}
+            className="flex w-full flex-wrap items-center justify-center gap-2 text-sm"
+        >
+            <span>{t('meetings.show.end_confirm')}</span>
+            <Button
+                type="button"
+                variant="destructive"
+                onClick={() => {
+                    setAsking(false);
+                    onEnd();
+                }}
+            >
+                {t('meetings.show.end')}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setAsking(false)}>
+                {t('meetings.cancel')}
+            </Button>
+        </div>
+    );
+}
+
 export default function Room({ me, present, people, base, chat }: PageProps<'vendor/meetings/Room'>) {
     const { t } = useTranslation();
     const refused = useRefusalToast();
@@ -135,13 +170,7 @@ export default function Room({ me, present, people, base, chat }: PageProps<'ven
                         </div>
                     ),
                 }}
-                hostActions={
-                    hosts && (
-                        <Button type="button" variant="outline" onClick={() => void end()}>
-                            {t('meetings.show.end')}
-                        </Button>
-                    )
-                }
+                hostActions={hosts && <EndForEveryone onEnd={() => void end()} />}
             />
         </div>
     );

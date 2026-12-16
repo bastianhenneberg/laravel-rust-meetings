@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 import { type ChatEmbedded, type PageProps } from '@/wayfinder/pages';
 
@@ -19,6 +19,7 @@ import {
     present,
     reloads,
     serve,
+    sharingScreens,
     text,
     toasts,
     visits,
@@ -75,6 +76,7 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
 
     it('names the reader’s own screen as theirs, and another’s by their name', async () => {
         inLocale(locale);
+        onTestFinished(sharingScreens());
         serve(() => ({ status: 200, body: joined }));
         render(<Room {...props()} />);
         await connected();
@@ -86,6 +88,7 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
             FakeRoom.last.emit('trackSubscribed');
         });
 
+        expect(screen.getByRole('button', { name: text(locale, 'meetings.room.screen_on') })).toBeTruthy();
         expect(screen.getByRole('figure', { name: text(locale, 'meetings.room.own_screen') })).toBeTruthy();
         expect(
             screen.getByRole('figure', { name: text(locale, 'meetings.room.screen_of', { name: 'Grace Hopper' }) }),
@@ -154,13 +157,20 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(mounted).toHaveBeenCalledTimes(1);
     });
 
-    it('says when a host ended the meeting, and lets a host end it', async () => {
+    it('says when a host ended the meeting, and lets a host end it once they confirm', async () => {
         inLocale(locale);
         const asked = serve(() => ({ status: 200, body: joined }));
         render(<Room {...props()} />);
         await connected();
 
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.end') }));
+        const confirm = () => screen.getByRole('group', { name: text(locale, 'meetings.show.end_confirm') });
+        expect(confirm().textContent).toContain(text(locale, 'meetings.show.end_confirm'));
+        await userEvent.click(within(confirm()).getByRole('button', { name: text(locale, 'meetings.cancel') }));
+        expect(asked.map((each) => each.url)).not.toContain(`${base}/5/end`);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.end') }));
+        await userEvent.click(within(confirm()).getByRole('button', { name: text(locale, 'meetings.show.end') }));
         expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/end`, data: undefined });
         expect(toasts()).toHaveBeenCalledWith('toast', {
             type: 'success',
@@ -233,6 +243,38 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(admit.textContent).toBe(text(locale, 'meetings.guests.let_in'));
         await userEvent.click(admit);
         expect(asked.at(-1)).toEqual({ method: 'put', url: `${base}/5/guests/3/admission`, data: undefined });
+    });
+
+    it('lets a host take a guest who is in the room out of it', async () => {
+        inLocale(locale);
+        const asked = serve(() => ({ status: 200, body: joined }));
+        const inside = present(5, 'host');
+        inside.guests = [
+            {
+                id: 3,
+                name: 'Charles',
+                state: 'admitted',
+                consent_at: '2026-12-16T10:00:00Z',
+                arrived_at: '2026-12-16T10:00:00Z',
+                joined_at: '2026-12-16T10:01:00Z',
+                is_present: true,
+            },
+        ];
+        render(<Room {...props({ present: inside })} />);
+        await connected();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.people') }));
+        const people = screen.getByRole('complementary', { name: text(locale, 'meetings.room.people') });
+        await userEvent.click(
+            within(people).getByRole('button', { name: text(locale, 'meetings.show.remove', { name: 'Charles' }) }),
+        );
+
+        expect(asked.at(-1)).toEqual({ method: 'delete', url: `${base}/5/guests/3/admission`, data: undefined });
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.removed',
+            replace: {},
+        });
     });
 
     it('shows no lobby to a member', async () => {

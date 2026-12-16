@@ -113,3 +113,16 @@ export async function hear<Name extends keyof MeetingEvents>(name: Name, payload
 export const visits = () => vi.spyOn(router, 'visit');
 export const reloads = () => vi.spyOn(router, 'reload');
 export const toasts = () => vi.spyOn(router, 'flash');
+
+/** Lets the browser share a screen, as a desktop browser can, until the returned function takes it back. */
+export function sharingScreens(): () => void {
+    const before = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getDisplayMedia: vi.fn() }, configurable: true });
+    return () => {
+        if (before) {
+            Object.defineProperty(navigator, 'mediaDevices', before);
+        } else {
+            Reflect.deleteProperty(navigator, 'mediaDevices');
+        }
+    };
+}

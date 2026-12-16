@@ -165,7 +165,8 @@ function useSpeaker(room: Room): Participant {
 /**
  * The room: the videos of everyone in it, a shared screen large, the reader's own buttons below, and beside it the
  * meeting's chat, its people or the reader's devices. `names` names members by their key; a guest is named as they gave it. `waiting` names
- * the guests a host could let in, who are shown above the videos until the people beside them are.
+ * the guests a host could let in, who are shown above the videos until the people beside them are. Who may not share
+ * a screen, as a guest, gets no button for it: `sharesScreens` is false.
  */
 export function MeetingRoom({
     title,
@@ -175,6 +176,7 @@ export function MeetingRoom({
     onLeft,
     hostActions,
     waiting = [],
+    sharesScreens = true,
 }: {
     title: string;
     join: () => Promise<MeetingJoined>;
@@ -183,6 +185,7 @@ export function MeetingRoom({
     onLeft: () => void;
     hostActions?: ReactNode;
     waiting?: string[];
+    sharesScreens?: boolean;
 }) {
     const { t } = useTranslation();
     const { room, connection, retry, refresh, leave } = useLiveRoom(join, onLeft);
@@ -376,20 +379,24 @@ export function MeetingRoom({
                         {local.isCameraEnabled ? t('meetings.devices.camera_off') : t('meetings.devices.camera_on')}
                     </span>
                 </Button>
-                {typeof navigator !== 'undefined' && 'getDisplayMedia' in (navigator.mediaDevices ?? {}) && (
-                    <Button
-                        type="button"
-                        variant={local.isScreenShareEnabled ? 'secondary' : 'outline'}
-                        aria-pressed={local.isScreenShareEnabled}
-                        disabled={connection !== 'connected'}
-                        onClick={() => void toggle('screen')}
-                    >
-                        <ScreenIcon />
-                        <span className="@max-7xl:sr-only">
-                            {local.isScreenShareEnabled ? t('meetings.room.screen_off') : t('meetings.room.screen_on')}
-                        </span>
-                    </Button>
-                )}
+                {sharesScreens &&
+                    typeof navigator !== 'undefined' &&
+                    'getDisplayMedia' in (navigator.mediaDevices ?? {}) && (
+                        <Button
+                            type="button"
+                            variant={local.isScreenShareEnabled ? 'secondary' : 'outline'}
+                            aria-pressed={local.isScreenShareEnabled}
+                            disabled={connection !== 'connected'}
+                            onClick={() => void toggle('screen')}
+                        >
+                            <ScreenIcon />
+                            <span className="@max-7xl:sr-only">
+                                {local.isScreenShareEnabled
+                                    ? t('meetings.room.screen_off')
+                                    : t('meetings.room.screen_on')}
+                            </span>
+                        </Button>
+                    )}
                 <Button
                     type="button"
                     variant={signals.handUp ? 'secondary' : 'outline'}

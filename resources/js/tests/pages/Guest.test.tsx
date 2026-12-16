@@ -1,10 +1,10 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 import Guest from '../../pages/vendor/meetings/Guest';
 import { FakeRoom } from '../livekit';
-import { inLocale, meeting, serve, text } from '../meetings';
+import { inLocale, meeting, serve, sharingScreens, text } from '../meetings';
 
 vi.mock('livekit-client', async () => (await import('../livekit')).livekit);
 
@@ -20,8 +20,9 @@ const charles = {
 };
 
 describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
-    it('asks to join with a name and a consent, waits, and joins the room once a host let them in', async () => {
+    it('asks to join with a name and a consent, waits, and joins the room once a host let them in, without sharing a screen', async () => {
         vi.useFakeTimers({ shouldAdvanceTime: true });
+        onTestFinished(sharingScreens());
         inLocale(locale);
         let state = 'waiting';
         const asked = serve((request) => {
@@ -51,6 +52,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
 
         expect(asked.map((each) => each.url)).toEqual([link, own.state_url, own.token_url]);
         expect(screen.getByRole('region', { name: text(locale, 'meetings.room.label') })).toBeTruthy();
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.screen_on') })).toBeNull();
     });
 
     it('shows the field a refused arrival names, and that a turned-away guest wasn’t let in', async () => {

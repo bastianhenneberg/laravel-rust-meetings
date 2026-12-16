@@ -89,6 +89,7 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
                             names={{}}
                             panels={{ people: <p className="text-sm">{arrived.guest.name}</p> }}
                             onLeft={() => setStage('left')}
+                            sharesScreens={false}
                         />
                     </Suspense>
                 </div>
