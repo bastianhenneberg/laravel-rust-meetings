@@ -276,7 +276,12 @@ pub mod mcp {
     use laravel_rust_meetings::mcp::MeetingHolder;
     use serde_json::Value;
 
-    use super::{User, configure};
+    use super::{User, asked, configure};
+
+    /// Writes `line` into the fake media server's log, where a test sees it in order with what the server was asked.
+    pub fn note(line: String) {
+        asked().push(line);
+    }
 
     pub const FORBIDDEN: &str = "[mcp-access.forbidden] You may not do that.";
     pub const NOT_FOUND: &str = "[mcp-access.not_found] Not found.";

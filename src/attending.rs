@@ -9,7 +9,7 @@ use crate::creating::{add_participant, others};
 use crate::events::{CallAnswered, Invited, MeetingEnded, ParticipantRemoved};
 use crate::jobs::TellMediaServer;
 use crate::locking::{ATTEMPTS, locked, now, still_running};
-use crate::media::{Grants, JoinToken, Media};
+use crate::media::{Grants, JoinToken, Media, RoomName};
 use crate::messages::{CALL_DECLINED, CALL_NOT_RINGING, LAST_HOST, ONLY_HOSTS};
 use crate::refused::{not_now, refused};
 use crate::rows::{MeetingRow, ParticipantRow, is_member};
@@ -93,9 +93,8 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
     };
     let media = laravel::resolve::<Media>().await?;
     let room = meeting.room();
-    if is_first && let Err(error) = media.open_room(&room).await {
-        // The media server opens a room on the first join by itself, without the package's options.
-        laravel::report(error);
+    if is_first {
+        open_after_commit(&media, &room).await?;
     }
     let attendee = Attendee::Member(member);
     Ok(Joined {
@@ -105,6 +104,21 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
             .join_token(&room, attendee, &account.display_name(), &Grants::for_role(role))
             .await?,
     })
+}
+
+/// Opens `room` on the media server once the transaction around the join commits, and at once outside of one: an MCP
+/// tool runs in a transaction that holds the meeting's lock until it ends, and the media server may take seconds to
+/// answer. A media server that can't be reached is reported, not the join's failure: it opens a room on the first
+/// join by itself, without the package's options.
+async fn open_after_commit(media: &Media, room: &RoomName) -> laravel::Result<()> {
+    let (media, room) = (media.clone(), room.clone());
+    db::after_commit(async move || {
+        if let Err(error) = media.open_room(&room).await {
+            laravel::report(error);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Accepts or declines a call that rings for `member`. Declining a call to one person ends it.

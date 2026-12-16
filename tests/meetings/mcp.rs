@@ -12,9 +12,9 @@ use laravel_rust_meetings::{
 };
 use serde_json::{Value, json};
 
-use crate::common::{count, group_of, meeting_column, participant_column};
-use crate::web::User;
-use crate::web::mcp::{FORBIDDEN, NOT_FOUND, create_app, done, invalid, reading_token, refused, rpc, token};
+use crate::common::{count, group_of, meeting_column, participant_column, room_of};
+use crate::web::mcp::{FORBIDDEN, NOT_FOUND, create_app, done, invalid, note, reading_token, refused, rpc, token};
+use crate::web::{User, asked_about};
 
 /// What the tools name: a meeting Ada hosts with Grace, open to guests, with a guest waiting; a call of Grace that
 /// rings for Ada; and a conversation of the two for a huddle.
@@ -452,5 +452,41 @@ async fn an_agent_is_called_and_joins_as_itself(app: Application) -> laravel::Re
         participant_column::<String>(called.id, assistant.member(), "call_state").await?,
         Some("accepted".to_owned())
     );
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn the_room_opens_once_the_tools_transaction_let_go_of_the_meeting(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let meeting = schedule(ada.member(), NewMeeting::titled(Title::parse("Review")?)).await?;
+    let room = room_of(meeting.id).await?;
+    let marker = room.clone();
+    laravel::db::listen(move |query| {
+        let sql = query.sql.to_lowercase();
+        if sql.starts_with("commit") || sql.starts_with("release") {
+            note(format!("{sql} {marker}"));
+        }
+    });
+
+    done(
+        &app,
+        &token(&ada).await?,
+        "meeting_join_token",
+        json!({ "meeting": meeting.id.get() }),
+    )
+    .await;
+
+    let asked = asked_about(&room);
+    let position = |what: &str| asked.iter().position(|line| line.starts_with(what));
+    let (token_at, opened_at) = (position("token"), position("open"));
+    assert!(token_at.is_some() && token_at < opened_at, "{asked:?}");
+    assert!(
+        asked[token_at.unwrap()..opened_at.unwrap()]
+            .iter()
+            .any(|line| line.starts_with("release") || line.starts_with("commit")),
+        "{asked:?}"
+    );
+    assert!(meeting_column::<Timestamp>(meeting.id, "started_at").await?.is_some());
     Ok(())
 }
