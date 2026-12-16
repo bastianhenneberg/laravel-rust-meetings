@@ -6,7 +6,7 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_meetings::{
     CALL_TO_ONESELF, CallAnswer, CallAnswered, MarkMissed, MeetingAccount, MeetingEnded, MeetingKind, RING_SECONDS,
-    TellMediaServer, answer_call, call, join,
+    TellMediaServer, answer_call, call, join, ringing_for,
 };
 
 use crate::common::{assert_invalid, meeting_column, participant_column};
@@ -131,5 +131,32 @@ async fn declining_ends_the_call_and_keeps_the_callee_out(_app: Application) -> 
 
     assert!(meeting_column::<Timestamp>(called.id, "ended_at").await?.is_some());
     assert_eq!(joining.status(), StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_page_that_opens_while_a_call_rings_learns_of_it_until_it_is_answered_or_rang_out(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let first = call(ada.member(), grace.member()).await?;
+    let second = call(alan.member(), grace.member()).await?;
+    let ringing = async || Ok::<_, laravel::Error>(ringing_for(grace.member()).await?.map(|meeting| meeting.id));
+
+    assert_eq!(ringing().await?, Some(second.id));
+    assert_eq!(ringing_for(ada.member()).await?.map(|meeting| meeting.id), None);
+    answer_call(second.id, grace.member(), CallAnswer::Decline).await?;
+    assert_eq!(ringing().await?, Some(first.id));
+
+    app.travel(RING_SECONDS.seconds());
+    assert_eq!(
+        ringing().await?,
+        None,
+        "a call older than its ring time, should its job be late"
+    );
     Ok(())
 }

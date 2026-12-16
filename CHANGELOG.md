@@ -25,6 +25,8 @@ All notable changes to this crate are documented here. The format follows
   taken out, the room closing or joining elsewhere sends them out.
 - With the feature `typescript`: the types the pages show, with a `Meeting` prefix.
 - `MeetingCreated::by_profile`, how the application shows who created the meeting, for a page that shows who calls.
+- `ringing_for`, the call that rings for a member now, for a page that opens while it rings; `IncomingCall` takes it
+  as `ringing` and stops ringing when the call rang out, should the event that ends it be lost.
 
 ### Changed
 

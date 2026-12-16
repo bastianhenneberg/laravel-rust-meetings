@@ -8,10 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::attending::participant;
 use crate::consents::consents_in;
+use crate::creating::RING_SECONDS;
 use crate::guests::guests_in;
 use crate::locking::now;
 use crate::rows::{MeetingRow, ParticipantRow, is_member};
-use crate::{Consent, Guest, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingKind, Participant, Role};
+use crate::{
+    CallState, Consent, Guest, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingKind, Participant, Role,
+};
 
 /// How many meetings a page of a list holds.
 pub const PER_PAGE: u64 = 50;
@@ -80,6 +83,29 @@ pub async fn meetings_of(member: Member, shelf: Shelf, before: Option<MeetingId>
     }
     let rows: Vec<MeetingRow> = query.order_by(col("id").desc()).limit(PER_PAGE).get().await?;
     rows.into_iter().map(MeetingRow::into_meeting).collect()
+}
+
+/// The call that rings for `member` now, for a page that opens while it rings.
+///
+/// The newest if two do: one they haven't answered, that hasn't ended and is younger than [`RING_SECONDS`], should
+/// the job that marks it missed be late.
+///
+/// # Errors
+///
+/// The database's error.
+pub async fn ringing_for(member: Member) -> laravel::Result<Option<Meeting>> {
+    let rings = db::table("meeting_participants")
+        .select(["meeting_id"])
+        .filter(is_member(member, "member")?)
+        .filter(col("call_state").eq(CallState::Ringing));
+    let row: Option<MeetingRow> = db::table("meetings")
+        .filter(
+            col("id").is_in(rings) & col("ended_at").is_null() & col("created_at").gt(now()? - RING_SECONDS.seconds()),
+        )
+        .order_by(col("id").desc())
+        .first()
+        .await?;
+    row.map(MeetingRow::into_meeting).transpose()
 }
 
 /// A scheduled meeting that never started and whose time is over. Each part is true or false, never unknown, so the

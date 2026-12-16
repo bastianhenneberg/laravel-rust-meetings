@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 import { HuddleButton } from '../vendor/meetings/huddle';
 import { IncomingCall } from '../vendor/meetings/ringing';
@@ -56,6 +56,44 @@ describe.each(['de', 'en'])('the meetings in the application’s frame in %s', (
             message: 'meetings.toasts.declined',
             replace: {},
         });
+    });
+
+    it('stops ringing once the call rang out, should the event that ends it be lost', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        onTestFinished(() => void vi.useRealTimers());
+        inLocale(locale);
+        serve();
+        render(<IncomingCall me={grace} base={base} />);
+
+        await hear('MeetingCreated', { meeting: meeting(8, { kind: 'call' }), by: ada, by_profile: null });
+        act(() => {
+            vi.advanceTimersByTime(44_000);
+        });
+        expect(screen.getByRole('alertdialog')).toBeTruthy();
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it('rings on a page that opens while the call rings, for the time it has left', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        onTestFinished(() => void vi.useRealTimers());
+        inLocale(locale);
+        serve();
+        const call = meeting(8, { kind: 'call', created_at: new Date(Date.now() - 40_000).toISOString() });
+        const caller = { member: ada, name: 'Ada Lovelace', avatar_url: null };
+
+        render(<IncomingCall me={grace} base={base} ringing={{ meeting: call, caller }} />);
+        expect(screen.getByRole('alertdialog').textContent).toContain(
+            text(locale, 'meetings.ringing.from', { name: 'Ada Lovelace' }),
+        );
+        act(() => {
+            vi.advanceTimersByTime(5_000);
+        });
+
+        expect(screen.queryByRole('alertdialog')).toBeNull();
     });
 
     it('names the one running meeting, counts several, and joins the newest', async () => {
