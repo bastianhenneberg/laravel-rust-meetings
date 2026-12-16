@@ -131,9 +131,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
         );
 
         expect(screen.getByRole('status').textContent).toBe(text(locale, 'meetings.lobby.ended'));
-        expect(
-            screen.getByRole('heading', { name: text(locale, 'meetings.lobby.title', { title: 'Office hour' }) }),
-        ).toBeTruthy();
+        expect(screen.getByRole('heading', { name: 'Office hour' })).toBeTruthy();
         expect(screen.queryByLabelText(text(locale, 'meetings.lobby.name'))).toBeNull();
         expect(screen.queryByText(text(locale, 'meetings.lobby.description'))).toBeNull();
         unmount();

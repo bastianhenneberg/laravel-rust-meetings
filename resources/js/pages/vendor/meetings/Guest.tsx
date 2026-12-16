@@ -43,7 +43,12 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
     const [name, setName] = useState('');
     const [consent, setConsent] = useState(false);
     const [errors, setErrors] = useState<Record<string, string>>({});
-    const title = meeting?.title ? t('meetings.lobby.title', { title: meeting.title }) : t('meetings.lobby.untitled');
+    const asking = stage === 'arriving' || stage === 'waiting';
+    const title = meeting?.title
+        ? asking
+            ? t('meetings.lobby.title', { title: meeting.title })
+            : meeting.title
+        : t('meetings.lobby.untitled');
 
     useEffect(() => {
         if (stage !== 'waiting' || !arrived) {
@@ -120,12 +125,7 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
     return (
         <GuestFrame>
             <div className="grid gap-6">
-                <PageHeader
-                    title={title}
-                    description={
-                        stage === 'arriving' || stage === 'waiting' ? t('meetings.lobby.description') : undefined
-                    }
-                />
+                <PageHeader title={title} description={asking ? t('meetings.lobby.description') : undefined} />
                 <div className="grid gap-6 md:grid-cols-2">
                     {stage === 'arriving' || stage === 'waiting' ? <DeviceCheck /> : null}
                     {message ? (
