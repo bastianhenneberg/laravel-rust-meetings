@@ -247,7 +247,7 @@ lädt ihn, sobald die Leitung ihn hereingelassen hat.
 | Seite | Zeigt |
 |---|---|
 | `vendor/meetings/Index` | die Besprechungen der Person in einem Fach: offen, läuft gerade, vergangen; das Planen und Anrufen |
-| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung, Gäste, Einwilligungen |
+| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung, Gäste; Einwilligungen zur Aufnahme kommen mit der Aufnahme |
 | `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen |
 | `vendor/meetings/Guest` | Name und Einwilligung eines Gastes, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
 

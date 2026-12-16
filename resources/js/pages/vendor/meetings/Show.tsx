@@ -2,7 +2,6 @@ import { router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import {
     Dialog,
@@ -13,7 +12,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { type MeetingConsentKind, type PageProps } from '@/wayfinder/pages';
+import { type PageProps } from '@/wayfinder/pages';
 
 import { meetingsApi, memberKey, toast } from '../../../vendor/meetings/api';
 import { DeviceCheck } from '../../../vendor/meetings/devices';
@@ -26,7 +25,6 @@ import { useJoin } from '../../../vendor/meetings/running';
 import { byKey, meetingName, plannedTime, useRefusalToast } from '../../../vendor/meetings/shown';
 
 const LINK_HOURS = [1, 8, 24, 72, 168];
-const CONSENTS: MeetingConsentKind[] = ['recording', 'transcript'];
 
 /** A meeting before its room: the reader checks camera and microphone; a host invites, lets guests in and ends it. */
 /**
@@ -50,7 +48,7 @@ export default function Show({ me, present, people, abilities, people_url, base 
     const join = useJoin(base);
     const [ending, setEnding] = useState(false);
     const [hours, setHours] = useState('24');
-    const { meeting, guests, consents } = present;
+    const { meeting, guests } = present;
     const hosts = guests !== null;
     const ended = meeting.ended_at !== null;
     const reload = () => router.reload({ only: ['present', 'people'] });
@@ -94,18 +92,6 @@ export default function Show({ me, present, people, abilities, people_url, base 
             }
         }
     };
-
-    const consentTo = async (kind: MeetingConsentKind, given: boolean) => {
-        try {
-            await api.consent(meeting.id, kind, given);
-            toast('success', given ? 'meetings.toasts.consent_given' : 'meetings.toasts.consent_withdrawn');
-            reload();
-        } catch (error) {
-            refused(error);
-        }
-    };
-    const given = (kind: MeetingConsentKind) =>
-        consents.some((consent) => consent.attendee === memberKey(me) && consent.kind === kind);
 
     return (
         <div className="grid gap-6">
@@ -180,19 +166,6 @@ export default function Show({ me, present, people, abilities, people_url, base 
                         </div>
                     )}
                     <Guests meetingId={meeting.id} guests={guests} api={api} onChanged={reload} />
-                </Section>
-            )}
-            {!ended && (
-                <Section title={t('meetings.show.consents')} description={t('meetings.show.consents_description')}>
-                    {CONSENTS.map((kind) => (
-                        <label key={kind} className="flex items-center gap-2 text-sm">
-                            <Checkbox
-                                checked={given(kind)}
-                                onCheckedChange={(checked) => void consentTo(kind, checked === true)}
-                            />
-                            {t(`meetings.consents.${kind}`)}
-                        </label>
-                    ))}
                 </Section>
             )}
             <Dialog open={ending} onOpenChange={setEnding}>

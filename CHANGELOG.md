@@ -42,6 +42,8 @@ All notable changes to this crate are documented here. The format follows
   with their room.
 - Ending a meeting marks who was in its room as gone at once, not when the media server reports the room closed; a
   guest a host took out is shown as taken out, not as turned away.
+- The meeting's page asks no consent to a recording or a transcript until recording comes; the API and the MCP tools
+  still take one.
 - laravel-rust-chat 0.4.0 and laravel-rust-mcp-access 0.10.1.
 
 ## 0.1.0 – 2026-12-16

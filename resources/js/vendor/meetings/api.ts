@@ -1,6 +1,6 @@
 import { http, router } from '@inertiajs/react';
 
-import { type ChatMember, type Meeting, type MeetingConsentKind } from '@/wayfinder/pages';
+import { type ChatMember, type Meeting } from '@/wayfinder/pages';
 
 import {
     type MeetingArrived,
@@ -95,8 +95,6 @@ export function meetingsApi(base: string) {
             request<MeetingGuestLink>('post', `${of(id)}/guest-link`, { valid_for_hours: hours }),
         admit: (id: number, guest: number) => request<null>('put', `${of(id)}/guests/${guest}/admission`),
         turnAway: (id: number, guest: number) => request<null>('delete', `${of(id)}/guests/${guest}/admission`),
-        consent: (id: number, kind: MeetingConsentKind, given: boolean) =>
-            request<null>(given ? 'put' : 'delete', `${of(id)}/consents/${kind}`),
     };
 }
 

@@ -140,32 +140,13 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
         });
     });
 
-    it('shows a participant no host buttons, gives a consent, and says why a refused one failed', async () => {
+    it('shows a participant no host buttons, and asks no consent to recordings while there are none', () => {
         inLocale(locale);
-        let refuse = false;
-        const asked = serve(() =>
-            refuse ? { status: 404, body: { message: 'This meeting has ended.' } } : { status: 204 },
-        );
         render(<Show {...props({ me: grace, present: present(5, 'member'), abilities: [] })} />);
 
         expect(screen.queryByRole('button', { name: text(locale, 'meetings.show.end') })).toBeNull();
         expect(screen.queryByText(text(locale, 'meetings.show.guests'))).toBeNull();
-
-        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.consents.recording')));
-        expect(asked).toEqual([{ method: 'put', url: `${base}/5/consents/recording`, data: undefined }]);
-        expect(toasts()).toHaveBeenCalledWith('toast', {
-            type: 'success',
-            message: 'meetings.toasts.consent_given',
-            replace: {},
-        });
-
-        refuse = true;
-        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.consents.transcript')));
-        expect(toasts()).toHaveBeenCalledWith('toast', {
-            type: 'error',
-            message: 'meetings.toasts.refused',
-            replace: { reason: text(locale, 'meetings.errors.meeting_ended') },
-        });
+        expect(screen.queryByRole('checkbox')).toBeNull();
     });
 
     it('reads the meeting again when it changes, and leaves when the reader was taken out', async () => {
