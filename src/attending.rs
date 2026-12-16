@@ -15,9 +15,11 @@ use crate::refused::{not_now, refused};
 use crate::rows::{MeetingRow, ParticipantRow, is_member};
 use crate::{Attendee, CallState, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingKind, Role};
 
-/// How long a join token lets its attendee in: long enough to connect, short enough that a token copied from a log
-/// is useless soon after.
-pub const JOIN_TOKEN_MINUTES: i64 = 10;
+/// How long a join token lets its attendee in: long enough to connect, and no longer.
+///
+/// The media server checks it only when someone connects and keeps a connection open on its own tokens; a token kept
+/// after its attendee was taken out or turned away, or after the meeting ended, soon lets nobody in.
+pub const JOIN_TOKEN_SECONDS: i64 = 60;
 
 /// What joining answers: the media server's address and a token for the room.
 #[derive(Clone, Debug)]
@@ -64,7 +66,7 @@ pub enum CallAnswer {
 /// - The media server's or the database's error.
 pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Result<Joined> {
     let member = account.member();
-    let (meeting, role, is_first) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
+    let (meeting, role) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
         still_running(&meeting)?;
         let participant = match participant(id, member).await? {
@@ -76,14 +78,13 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
             Some(CallState::Ringing) => answered(&meeting, &participant, CallState::Accepted).await?,
             _ => {}
         }
-        let is_first = meeting.started_at.is_none();
-        if is_first {
+        if meeting.started_at.is_none() {
             db::table("meetings")
                 .filter(col("id").eq(id))
                 .update(values! { started_at: now()? })
                 .await?;
         }
-        Ok((meeting, participant.role, is_first))
+        Ok((meeting, participant.role))
     })
     .await?;
     let role = if account.may(MeetingAbility::Moderate).await? {
@@ -93,9 +94,7 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
     };
     let media = laravel::resolve::<Media>().await?;
     let room = meeting.room();
-    if is_first {
-        open_after_commit(&media, &room).await?;
-    }
+    open_after_commit(&media, &room).await?;
     let attendee = Attendee::Member(member);
     Ok(Joined {
         meeting_id: id,
@@ -108,8 +107,10 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
 
 /// Opens `room` on the media server once the transaction around the join commits, and at once outside of one: an MCP
 /// tool runs in a transaction that holds the meeting's lock until it ends, and the media server may take seconds to
-/// answer. A media server that can't be reached is reported, not the join's failure: it opens a room on the first
-/// join by itself, without the package's options.
+/// answer. Every join opens it, which changes nothing for a room that is open: a media server that doesn't open rooms
+/// by itself (LiveKit's `room.auto_create: false`) then lets nobody in with an old token once a room closed, and a
+/// first opening that failed is made up for. A media server that can't be reached is reported, not the join's
+/// failure.
 async fn open_after_commit(media: &Media, room: &RoomName) -> laravel::Result<()> {
     let (media, room) = (media.clone(), room.clone());
     db::after_commit(async move || {

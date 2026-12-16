@@ -18,7 +18,7 @@ use crate::{Attendee, Role};
 /// same five methods.
 pub trait MediaServer: Send + Sync + 'static {
     /// A token that lets `attendee`, shown as `name`, into `room` with `grants`, for as long as
-    /// [`JOIN_TOKEN_MINUTES`](crate::JOIN_TOKEN_MINUTES) says.
+    /// [`JOIN_TOKEN_SECONDS`](crate::JOIN_TOKEN_SECONDS) says.
     ///
     /// # Errors
     ///
@@ -31,7 +31,7 @@ pub trait MediaServer: Send + Sync + 'static {
         grants: &Grants,
     ) -> impl Future<Output = laravel::Result<JoinToken>> + Send;
 
-    /// Opens `room` before its first attendee joins.
+    /// Opens `room` before an attendee joins; a room that is open already stays as it is.
     ///
     /// # Errors
     ///

@@ -45,9 +45,10 @@ Gäste ein und beendet die Besprechung (`end`); Teilnehmende gehen mit `remove` 
 mindestens eine leitende Person, solange andere teilnehmen. Wer `Moderate` [darf](#was-die-anwendung-beantwortet),
 leitet jede Besprechung mit, an der er oder sie teilnimmt.
 
-`join(meeting, account)` gibt die Adresse des Medienservers und ein Token für zehn Minuten (`JOIN_TOKEN_MINUTES`)
-heraus. Der erste Beitritt öffnet den Raum mit den `RoomOptions` des Pakets; ein Beitritt nach dem Ende antwortet
-`409`.
+`join(meeting, account)` gibt die Adresse des Medienservers und ein Token für eine Minute (`JOIN_TOKEN_SECONDS`)
+heraus, genug zum Verbinden: Der Medienserver prüft es nur dann und hält die Verbindung mit eigenen Tokens offen.
+Jeder Beitritt öffnet den Raum mit den `RoomOptions` des Pakets, sobald seine Änderung festgeschrieben ist, was an
+einem offenen Raum nichts ändert; ein Beitritt nach dem Ende antwortet `409`.
 
 ## Anwesende
 
@@ -104,12 +105,17 @@ webhook:
   api_key: meetings
   urls:
     - https://app.example.com/meetings/webhooks/media
+room:
+  auto_create: false
 ```
 
-Ein Webhook kommt nur mit einem nicht abgelaufenen Token dieses Schlüssels durch, dessen Claim `sha256` der SHA-256
-des mitgeschickten Bodys ist; alles andere antwortet `401` und ändert nichts. Eine Meldung kommt einmal oder öfter:
-Wer kam, wer ging und dass ein Raum schloss, wird einmal festgehalten, und ein geschlossener Raum beendet seine
-Besprechung.
+Mit `auto_create: false` öffnet LiveKit nur die Räume, die das Paket öffnet; ein aufbewahrtes Token öffnet dann den
+Raum einer beendeten Besprechung nicht wieder. Ein Webhook kommt nur mit einem Token dieses Schlüssels durch, das
+nicht abgelaufen ist und dessen Claim `sha256` der SHA-256 des mitgeschickten Bodys ist; alles
+andere antwortet `401` und ändert nichts. Eine Meldung kommt einmal oder öfter: Wer kam, wer ging und dass ein Raum
+schloss, wird einmal festgehalten, und ein geschlossener Raum beendet seine Besprechung. Wer ohne Platz in der
+Besprechung in den Raum kommt, herausgenommen, abgewiesen oder nie eingelassen, wird wieder herausgenommen, und ein
+Raum, der sich für eine beendete Besprechung öffnet, wird wieder geschlossen.
 
 Was eine Änderung für ihren Raum bedeutet, ihn schließen oder jemanden herausnehmen, sagt das Paket dem Medienserver
 in einem Job der Warteschlange (`TellMediaServer`), nachdem die Änderung festgeschrieben ist: Die Anfrage wartet nicht
@@ -221,8 +227,8 @@ werden nicht gesendet.
 - Eine Datenbank je Anwendung: Die Tabellen haben keine Spalte für einen Mandanten.
 - Die Webhooks des Medienservers kommen über eine Adresse und einen Schlüssel für die ganze Anwendung.
 - Seiten, Aufnahme, Transkripte und der eigene Chat geplanter Besprechungen und Anrufe kommen in späteren Versionen.
-- Wer herausgenommen wurde, behält ein schon ausgegebenes Token bis zu seinem Ablauf, höchstens zehn Minuten, obwohl
-  der Medienserver ihn aus dem Raum genommen hat; ein neues bekommt er nicht.
+- Wer herausgenommen oder abgewiesen wurde und sich in der Minute, die sein Token gilt, wieder verbindet, ist im Raum,
+  bis die Meldung des Medienservers ankommt und das Paket ihn wieder herausnimmt, einen Augenblick später.
 
 ## Entwickeln
 

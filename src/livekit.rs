@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::media::{Grants, JoinToken, MediaEvent, MediaServer, RoomName, RoomOptions, Source, WebhookRejected};
-use crate::{Attendee, JOIN_TOKEN_MINUTES};
+use crate::{Attendee, JOIN_TOKEN_SECONDS};
 
 /// How long a token the package signs for its own call to the room service lasts.
 const ADMIN_TOKEN_SECONDS: i64 = 60;
@@ -213,7 +213,7 @@ impl MediaServer for LiveKit {
                 &attendee.to_string(),
                 Some(name),
                 video_grant(room, grants),
-                JOIN_TOKEN_MINUTES * 60,
+                JOIN_TOKEN_SECONDS,
             )
             .map(|(token, expires_at)| JoinToken::new(self.client_url.clone(), token, expires_at));
         std::future::ready(signed)

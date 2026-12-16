@@ -64,7 +64,7 @@ laravel_rust_support::messages! {
     /// The description of the MCP tool `meeting_remove`.
     TOOL_MEETING_REMOVE = "Takes a participant out of a meeting, as a host, or leaves it.";
     /// The description of the MCP tool `meeting_join_token`.
-    TOOL_MEETING_JOIN_TOKEN = "Gives the media server's address and a token, valid for ten minutes, to join a meeting the holder takes part in.";
+    TOOL_MEETING_JOIN_TOKEN = "Gives the media server's address and a token, valid for a minute, to join a meeting the holder takes part in.";
     /// The description of the MCP tool `meeting_end`.
     TOOL_MEETING_END = "Ends a meeting for everyone, as a host.";
     /// The description of the MCP tool `meeting_guest_link`.

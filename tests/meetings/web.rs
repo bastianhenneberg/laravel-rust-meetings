@@ -189,7 +189,7 @@ impl MediaServer for FakeMedia {
         let moderate = if grants.moderate { " moderate" } else { "" };
         let line = format!("token {room} {attendee} publish={}{moderate}", grants.publish.len());
         asked().push(line.clone());
-        let expires_at = Timestamp::now() + 10.minutes();
+        let expires_at = Timestamp::now() + laravel_rust_meetings::JOIN_TOKEN_SECONDS.seconds();
         std::future::ready(Ok(JoinToken::new(
             "wss://media.test",
             format!("{line} as {name}"),

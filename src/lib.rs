@@ -59,7 +59,7 @@ mod reports;
 mod rows;
 
 pub use application::{MeetingAbility, MeetingAccount, MeetingDirectory, MeetingUser};
-pub use attending::{CallAnswer, JOIN_TOKEN_MINUTES, Joined, answer_call, end, invite, join, remove};
+pub use attending::{CallAnswer, JOIN_TOKEN_SECONDS, Joined, answer_call, end, invite, join, remove};
 pub use consents::{Consent, ConsentKind, give_consent, withdraw_consent};
 pub use creating::{MAX_INVITED_AT_ONCE, NewMeeting, RING_SECONDS, Started, call, schedule, start_huddle};
 pub use events::{

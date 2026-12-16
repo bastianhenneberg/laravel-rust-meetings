@@ -72,9 +72,7 @@ async fn two_members_who_start_a_huddle_at_once_meet_in_one(app: Application) ->
 
 #[laravel::test(app = create_app_on_the_database)]
 #[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
-async fn two_first_joins_at_once_open_the_room_once_while_a_host_lets_a_guest_in(
-    app: Application,
-) -> laravel::Result<()> {
+async fn two_first_joins_and_letting_a_guest_in_at_once_all_go_through(app: Application) -> laravel::Result<()> {
     fresh(&app).await;
     let _broadcasts = broadcast::fake();
     let ada = User::organizer("Ada").await?;
@@ -102,7 +100,8 @@ async fn two_first_joins_at_once_open_the_room_once_while_a_host_lets_a_guest_in
             .iter()
             .filter(|asked| asked.starts_with("open"))
             .count();
-        assert_eq!(opened, 1, "round {round}");
+        assert_eq!(opened, 2, "round {round}");
+        assert!(meeting_column::<Timestamp>(meeting.id, "started_at").await?.is_some());
         assert_eq!(
             guest_state(meeting.id, guest.id).await?,
             GuestState::Admitted,

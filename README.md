@@ -43,8 +43,10 @@ ends the meeting (`end`); a participant leaves with `remove` of themselves. A me
 others take part. Someone who [may](#what-the-application-answers) `Moderate` acts as a host in every meeting they take
 part in.
 
-`join(meeting, account)` hands out the media server's address and a token for ten minutes (`JOIN_TOKEN_MINUTES`).
-The first join opens the room with the package's `RoomOptions`; joining after the end answers `409`.
+`join(meeting, account)` hands out the media server's address and a token for one minute (`JOIN_TOKEN_SECONDS`),
+enough to connect: the media server checks it only then, and keeps the connection open on tokens of its own. Each
+join opens the room with the package's `RoomOptions` once its change is committed, which changes nothing for a room
+that is open; joining after the end answers `409`.
 
 ## Attendees
 
@@ -99,11 +101,15 @@ webhook:
   api_key: meetings
   urls:
     - https://app.example.com/meetings/webhooks/media
+room:
+  auto_create: false
 ```
 
-A webhook passes only with a token of that key, not expired, whose claim `sha256` is the SHA-256 of the body it came
-with; anything else answers `401` and changes nothing. A report comes once or more often: who came, who left and that
-a room closed are kept once, and a room that closed ends its meeting.
+With `auto_create: false`, LiveKit opens only the rooms the package opens, so a token kept from before doesn't open
+the room of a meeting that ended. A webhook passes only with a token of that key, not expired, whose claim `sha256` is the SHA-256 of the body it came with; anything else answers `401` and changes nothing.
+A report comes once or more often: who came, who left and that a room closed are kept once, and a room that closed
+ends its meeting. Who comes into a room without a place in its meeting, taken out, turned away or never let in, is
+taken out again, and a room that opens for a meeting that ended is closed again.
 
 The package tells the media server what a change means for its room, closing it or taking someone out, in a queued
 job (`TellMediaServer`) after the change is committed: the request doesn't wait for it, and a media server that is down
@@ -209,8 +215,8 @@ media server's reports, are for the application's own listeners and aren't broad
 - One application database: the tables have no column for a tenant.
 - The media server's webhooks come through one address and one key for the whole application.
 - Pages, recording, transcripts and the meeting's own chat for scheduled meetings and calls come in later versions.
-- A participant taken out keeps a token already handed out until it expires, at most ten minutes, though the media
-  server took them out of the room; they can't join again with a new one.
+- Someone taken out or turned away who connects again within the minute their token lasts is in the room until the
+  media server's report of it arrives and the package takes them out again, a moment later.
 
 ## Developing
 

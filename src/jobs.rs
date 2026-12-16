@@ -110,6 +110,15 @@ impl TellMediaServer {
     pub fn closes(&self) -> bool {
         self.told == Told::Close
     }
+
+    /// Whom it takes out of the room, when it does.
+    #[must_use]
+    pub fn removes(&self) -> Option<Attendee> {
+        match &self.told {
+            Told::Close => None,
+            Told::Remove(identity) => identity.parse().ok(),
+        }
+    }
 }
 
 #[job(name = "meetings.tell_media_server", tries = 5, backoff = [5.seconds(), 30.seconds(), 2.minutes()])]

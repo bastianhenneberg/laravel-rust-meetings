@@ -76,7 +76,7 @@ async fn a_join_token_names_the_attendee_and_grants_what_their_role_may(_app: Ap
     assert_eq!(joined.token.url, "wss://livekit.test");
     assert_eq!(claims["sub"], format!("p:{}", ada.id));
     assert_eq!(claims["name"], "Ada");
-    assert_eq!(claims["exp"].as_i64().unwrap() - claims["nbf"].as_i64().unwrap(), 600);
+    assert_eq!(claims["exp"].as_i64().unwrap() - claims["nbf"].as_i64().unwrap(), 60);
     assert_eq!(
         claims["video"],
         json!({
@@ -93,9 +93,7 @@ async fn a_join_token_names_the_attendee_and_grants_what_their_role_may(_app: Ap
 }
 
 #[laravel::test(app = create_app)]
-async fn the_first_join_opens_the_room_and_a_failing_room_service_doesnt_stop_it(
-    _app: Application,
-) -> laravel::Result<()> {
+async fn each_join_opens_the_room_and_a_failing_room_service_doesnt_stop_it(_app: Application) -> laravel::Result<()> {
     let http = client::fake().with("livekit.test/*", 503).prevent_stray_requests();
     let ada = User::organizer("Ada").await?;
     let id = review_of(&ada).await?;
@@ -104,7 +102,7 @@ async fn the_first_join_opens_the_room_and_a_failing_room_service_doesnt_stop_it
     join(id, &ada).await?;
     join(id, &ada).await?;
 
-    http.assert_sent_count(1);
+    http.assert_sent_count(2);
     http.assert_sent(|request| {
         request.method() == Method::POST
             && request.url() == "https://livekit.test/twirp/livekit.RoomService/CreateRoom"

@@ -58,9 +58,7 @@ async fn who_starts_a_running_huddle_takes_part_in_it(_app: Application) -> lara
 }
 
 #[laravel::test(app = web::create_app)]
-async fn a_member_of_the_conversation_joins_and_the_first_join_opens_the_room(
-    _app: Application,
-) -> laravel::Result<()> {
+async fn a_member_of_the_conversation_joins_and_each_join_opens_the_room(_app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
@@ -79,6 +77,7 @@ async fn a_member_of_the_conversation_joins_and_the_first_join_opens_the_room(
         [
             format!("open {room} 100"),
             format!("token {room} p:{} publish=4", grace.id),
+            format!("open {room} 100"),
             format!("token {room} p:{} publish=4 moderate", ada.id),
         ]
     );

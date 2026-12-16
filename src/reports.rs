@@ -2,15 +2,20 @@
 
 use laravel::db::{self, col, values};
 
-use crate::attending::{Ending, end_now};
+use crate::attending::{Ending, end_now, participant};
 use crate::events::{AttendeeJoined, AttendeeLeft};
+use crate::jobs::TellMediaServer;
 use crate::locking::{ATTEMPTS, locked, now};
 use crate::media::{MediaEvent, RoomName};
-use crate::rows::is_member;
-use crate::{Attendee, MeetingId};
+use crate::rows::{GuestRow, MeetingRow, is_member};
+use crate::{Attendee, GuestState, MeetingId};
 
-/// Keeps what the media server reported. A report of a room the package doesn't know, or of someone it doesn't know
-/// in it, changes nothing; a report that comes twice changes nothing the second time.
+/// Keeps what the media server reported. A report of a room the package doesn't know changes nothing; a report that
+/// comes twice changes nothing the second time.
+///
+/// Someone who joins a room without a place in its meeting, taken out, turned away or never let in, comes with a token
+/// they got before; the media server is told to take them out again. Someone who
+/// joins the room of a meeting that ended has opened it anew; the media server is told to close it.
 pub(crate) async fn keep(event: MediaEvent) -> laravel::Result<()> {
     match event {
         MediaEvent::Joined { room, identity } => presence(&room, &identity, Presence::Came).await,
@@ -39,7 +44,18 @@ async fn presence(room: &RoomName, identity: &str, presence: Presence) -> larave
         return Ok(());
     };
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        locked(id).await?;
+        let meeting = locked(id).await?;
+        if presence == Presence::Came {
+            if meeting.ended_at.is_some() {
+                return TellMediaServer::close(meeting.room()).dispatch().await.map(drop);
+            }
+            if !may_be_in(&meeting, attendee).await? {
+                return TellMediaServer::remove(meeting.room(), attendee)
+                    .dispatch()
+                    .await
+                    .map(drop);
+            }
+        }
         let now = now()?;
         let rows = match attendee {
             Attendee::Member(member) => db::table("meeting_participants")
@@ -88,6 +104,20 @@ async fn presence(room: &RoomName, identity: &str, presence: Presence) -> larave
         }
     })
     .await
+}
+
+/// Whether `attendee` has a place in the room of `meeting`: a participant, or a guest a host let in and didn't turn
+/// away. A call they declined or missed has ended, and its room is closed instead.
+async fn may_be_in(meeting: &MeetingRow, attendee: Attendee) -> laravel::Result<bool> {
+    Ok(match attendee {
+        Attendee::Member(member) => participant(meeting.id, member).await?.is_some(),
+        Attendee::Guest(guest) => db::table("meeting_guests")
+            .filter(col("meeting_id").eq(meeting.id))
+            .filter(col("id").eq(guest))
+            .first::<GuestRow>()
+            .await?
+            .is_some_and(|row| row.state(meeting) == GuestState::Admitted),
+    })
 }
 
 async fn finished(room: &RoomName) -> laravel::Result<()> {
