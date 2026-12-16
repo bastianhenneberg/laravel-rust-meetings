@@ -15,7 +15,7 @@ use crate::common::{count, room_of};
 use crate::web::{self, User, asked_about, send};
 
 /// A meeting of Ada, an organizer, that lets guests in, and Ada.
-async fn open_to_guests() -> laravel::Result<(User, MeetingId)> {
+pub async fn open_to_guests() -> laravel::Result<(User, MeetingId)> {
     let ada = User::organizer("Ada").await?;
     let meeting = schedule(
         ada.member(),
@@ -26,13 +26,13 @@ async fn open_to_guests() -> laravel::Result<(User, MeetingId)> {
 }
 
 /// The path and query of an absolute address the application signed.
-fn path_of(url: &str) -> String {
+pub fn path_of(url: &str) -> String {
     let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
     after_scheme[after_scheme.find('/').unwrap()..].to_owned()
 }
 
 /// A guest link of `host` for the meeting `id`, as its path.
-async fn link(app: &Application, host: &User, id: MeetingId, hours: Option<i64>) -> String {
+pub async fn link(app: &Application, host: &User, id: MeetingId, hours: Option<i64>) -> String {
     let body = hours.map_or_else(|| json!({}), |hours| json!({ "valid_for_hours": hours }));
     let answer = send(
         app,
@@ -47,7 +47,7 @@ async fn link(app: &Application, host: &User, id: MeetingId, hours: Option<i64>)
 }
 
 /// A guest called `name` arrives through `link`; their own addresses, as paths.
-async fn arrive(app: &Application, link: &str, name: &str) -> Value {
+pub async fn arrive(app: &Application, link: &str, name: &str) -> Value {
     let answer = app
         .post(link)
         .header("accept", "application/json")

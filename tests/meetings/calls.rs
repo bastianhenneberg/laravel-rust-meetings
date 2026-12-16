@@ -29,8 +29,10 @@ async fn a_call_rings_for_the_callee_and_is_marked_missed_after_it_rang(_app: Ap
     queue.assert_pushed_where::<MarkMissed>(|job| {
         job.job().meeting_id() == called.id && job.delay() == RING_SECONDS.seconds()
     });
+    // The callee's page names who calls without asking: the event says how the application shows them.
     broadcasts.assert_broadcasted_where::<laravel_rust_meetings::MeetingCreated>(|event| {
         event.channels == [format!("private-meetings.members.person.{}", grace.id)]
+            && event.payload["by_profile"]["name"] == "Ada"
     });
     Ok(())
 }

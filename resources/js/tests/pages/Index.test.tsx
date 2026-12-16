@@ -1,0 +1,115 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vite-plus/test';
+
+import { type PageProps } from '@/wayfinder/pages';
+
+import Index from '../../pages/vendor/meetings/Index';
+import {
+    ada,
+    base,
+    grace,
+    hear,
+    inLocale,
+    meeting,
+    people,
+    peopleUrl,
+    reloads,
+    serve,
+    text,
+    toasts,
+    visits,
+} from '../meetings';
+
+function props(change: Partial<PageProps<'vendor/meetings/Index'>> = {}): PageProps<'vendor/meetings/Index'> {
+    return {
+        me: ada,
+        shelf: 'open',
+        meetings: [
+            meeting(3, {
+                kind: 'instant',
+                title: null,
+                conversation_id: 7,
+                created_by: grace,
+                started_at: '2026-12-16T08:00:00Z',
+            }),
+            meeting(2),
+        ],
+        people,
+        abilities: ['schedule'],
+        people_url: peopleUrl,
+        base,
+        ...change,
+    } as PageProps<'vendor/meetings/Index'>;
+}
+
+describe.each(['de', 'en'])('the list in %s', (locale) => {
+    it('names each meeting, says which runs, and joins a huddle through its conversation', async () => {
+        inLocale(locale);
+        const asked = serve(() => ({ status: 200, body: { meeting: meeting(3), is_new: false } }));
+        render(<Index {...props()} />);
+
+        const rows = screen.getAllByRole('listitem');
+        expect(rows[0].textContent).toContain(text(locale, 'meetings.untitled_huddle', { name: 'Grace Hopper' }));
+        expect(within(rows[0]).getByText(text(locale, 'meetings.running'))).toBeTruthy();
+        expect(rows[1].textContent).toContain('Sprint review');
+        expect(
+            screen.getByRole('link', { name: text(locale, 'meetings.shelves.open') }).getAttribute('aria-current'),
+        ).toBe('page');
+
+        await userEvent.click(within(rows[0]).getByRole('button', { name: text(locale, 'meetings.join') }));
+
+        expect(asked).toEqual([{ method: 'post', url: `${base}/huddles`, data: { conversation: 7 } }]);
+        expect(visits()).toHaveBeenCalledWith(`${base}/3/room`);
+    });
+
+    it('says when a shelf is empty, and offers scheduling only to who may', () => {
+        inLocale(locale);
+        render(<Index {...props({ meetings: [], shelf: 'past', abilities: [] })} />);
+
+        expect(screen.getByText(text(locale, 'meetings.empty.past'))).toBeTruthy();
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.schedule.open') })).toBeNull();
+    });
+
+    it('schedules a meeting, tells so and opens it; a title the server refuses is shown at its field', async () => {
+        inLocale(locale);
+        let refuse = true;
+        const asked = serve(() =>
+            refuse
+                ? { status: 422, body: { message: 'x', errors: { title: ['Choose an end after the start.'] } } }
+                : { status: 201, body: meeting(9) },
+        );
+        render(<Index {...props()} />);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.schedule.open') }));
+        await userEvent.type(screen.getByLabelText(text(locale, 'meetings.schedule.name')), 'Retro');
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.schedule.submit') }));
+
+        expect(screen.getByRole('alert').textContent).toContain(text(locale, 'meetings.errors.ends_before_start'));
+        expect(visits()).not.toHaveBeenCalled();
+
+        refuse = false;
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.schedule.submit') }));
+
+        expect(asked.at(-1)).toEqual({
+            method: 'post',
+            url: base,
+            data: { title: 'Retro', members: [], allows_guests: false },
+        });
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.scheduled',
+            replace: {},
+        });
+        expect(visits()).toHaveBeenCalledWith(`${base}/9`);
+    });
+
+    it('reads the list again when one of the reader’s meetings changes', async () => {
+        inLocale(locale);
+        render(<Index {...props()} />);
+
+        await hear('MeetingEnded', { meeting_id: 3, by: grace });
+
+        expect(reloads()).toHaveBeenCalledWith({ only: ['meetings', 'people'] });
+    });
+});

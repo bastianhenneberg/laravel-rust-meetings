@@ -70,6 +70,7 @@ impl fmt::Display for GuestId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingKind"))]
 pub enum MeetingKind {
     /// A huddle, started in a conversation of the chat: its members may join while it runs.
     Instant,
@@ -83,6 +84,7 @@ pub enum MeetingKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingRole"))]
 pub enum Role {
     /// Invites and takes out participants, lets guests in, ends the meeting, and moderates the room.
     Host,
@@ -94,6 +96,7 @@ pub enum Role {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingCallState"))]
 pub enum CallState {
     /// It rings.
     Ringing,
@@ -171,8 +174,10 @@ impl std::error::Error for AttendeeInvalid {}
 /// A meeting.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "Meeting"))]
 pub struct Meeting {
     /// The meeting's key.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub id: MeetingId,
     /// What kind of meeting it is.
     pub kind: MeetingKind,
@@ -180,22 +185,28 @@ pub struct Meeting {
     pub title: Option<String>,
     /// The meeting's conversation in the chat: the one a huddle runs in, a group of its participants for a scheduled
     /// meeting or a call.
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub conversation_id: Option<ConversationId>,
     /// The record of the application a scheduled meeting belongs to.
     pub context: Option<Context>,
     /// When a scheduled meeting is planned to start.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub starts_at: Option<Timestamp>,
     /// When a scheduled meeting is planned to end.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub ends_at: Option<Timestamp>,
     /// When the first participant joined.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub started_at: Option<Timestamp>,
     /// When it ended: nobody joins it any more.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub ended_at: Option<Timestamp>,
     /// Whether a host may hand out guest links.
     pub allows_guests: bool,
     /// Who created it.
     pub created_by: Member,
     /// When it was created.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub created_at: Timestamp,
 }
 
@@ -210,6 +221,7 @@ impl Meeting {
 /// A person or an agent who takes part in a meeting.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingParticipant"))]
 pub struct Participant {
     /// Who.
     pub member: Member,
@@ -218,10 +230,13 @@ pub struct Participant {
     /// Where the call stands for them, in a call.
     pub call_state: Option<CallState>,
     /// When they were invited.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub invited_at: Timestamp,
     /// When they first joined the room, as the media server said.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub joined_at: Option<Timestamp>,
     /// When they last left the room.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub left_at: Option<Timestamp>,
     /// Whether they are in the room now.
     pub is_present: bool,
@@ -231,6 +246,7 @@ pub struct Participant {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingGuestState"))]
 pub enum GuestState {
     /// They wait for a host to let them in.
     Waiting,
@@ -245,18 +261,23 @@ pub enum GuestState {
 /// A guest of a meeting.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingGuest"))]
 pub struct Guest {
     /// The guest's key.
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub id: GuestId,
     /// The name they gave.
     pub name: String,
     /// Where they stand.
     pub state: GuestState,
     /// When they confirmed that they read the privacy notice.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub consent_at: Timestamp,
     /// When they asked to join.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub arrived_at: Timestamp,
     /// When they first joined the room.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
     pub joined_at: Option<Timestamp>,
     /// Whether they are in the room now.
     pub is_present: bool,

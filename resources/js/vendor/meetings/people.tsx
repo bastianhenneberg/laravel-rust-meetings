@@ -1,0 +1,273 @@
+import { http } from '@inertiajs/react';
+import { useEffect, useId, useState } from 'react';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { type ChatMember, type ChatProfiled, type MeetingGuest, type MeetingPresent } from '@/wayfinder/pages';
+
+import { type MeetingsApi, memberKey, toast } from './api';
+import { useTranslation } from './i18n';
+import { CloseIcon } from './icons';
+import { nameOf, useRefusalToast } from './shown';
+
+/** People and agents the reader may invite whose names start with what they typed, from the chat's search. */
+export function MemberPicker({
+    peopleUrl,
+    chosen,
+    onChange,
+    except = [],
+}: {
+    peopleUrl: string;
+    chosen: ChatProfiled[];
+    onChange: (chosen: ChatProfiled[]) => void;
+    except?: ChatMember[];
+}) {
+    const { t } = useTranslation();
+    const id = useId();
+    const [text, setText] = useState('');
+    const [found, setFound] = useState<ChatProfiled[]>([]);
+    const taken = new Set([...chosen.map((person) => person.member), ...except].map(memberKey));
+
+    useEffect(() => {
+        const asked = text.trim();
+        if (asked === '') {
+            setFound([]);
+            return;
+        }
+        let current = true;
+        const timer = setTimeout(() => {
+            void http
+                .getClient()
+                .request({
+                    method: 'get',
+                    url: `${peopleUrl}?q=${encodeURIComponent(asked)}`,
+                    headers: { Accept: 'application/json' },
+                })
+                .then((response) => {
+                    if (current) {
+                        setFound(JSON.parse(response.data) as ChatProfiled[]);
+                    }
+                })
+                .catch(() => current && setFound([]));
+        }, 200);
+        return () => {
+            current = false;
+            clearTimeout(timer);
+        };
+    }, [text, peopleUrl]);
+
+    const shown = found.filter((person) => !taken.has(memberKey(person.member)));
+
+    return (
+        <div className="grid gap-2">
+            <label htmlFor={id} className="text-sm font-medium">
+                {t('meetings.people.label')}
+            </label>
+            {chosen.length > 0 && (
+                <ul className="flex flex-wrap gap-1">
+                    {chosen.map((person) => (
+                        <li key={memberKey(person.member)}>
+                            <Badge variant="secondary" className="gap-1">
+                                {person.name}
+                                <button
+                                    type="button"
+                                    aria-label={t('meetings.people.remove', { name: person.name })}
+                                    onClick={() => onChange(chosen.filter((other) => other !== person))}
+                                >
+                                    <CloseIcon />
+                                </button>
+                            </Badge>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <Input
+                id={id}
+                type="search"
+                autoComplete="off"
+                placeholder={t('meetings.people.placeholder')}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+            />
+            {text.trim() !== '' && (
+                <ul aria-label={t('meetings.people.placeholder')} className="grid gap-1">
+                    {shown.length === 0 ? (
+                        <li className="text-sm text-muted-foreground">{t('meetings.people.none')}</li>
+                    ) : (
+                        shown.map((person) => (
+                            <li key={memberKey(person.member)}>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    className="w-full justify-start"
+                                    onClick={() => {
+                                        onChange([...chosen, person]);
+                                        setText('');
+                                    }}
+                                >
+                                    {person.name}
+                                    {person.member.kind === 'agent' && (
+                                        <Badge variant="outline">{t('meetings.agent')}</Badge>
+                                    )}
+                                </Button>
+                            </li>
+                        ))
+                    )}
+                </ul>
+            )}
+        </div>
+    );
+}
+
+/** The participants of a meeting, with a host's buttons to take one out and to invite more. */
+export function Participants({
+    present,
+    names,
+    me,
+    hosts,
+    api,
+    peopleUrl,
+    onChanged,
+}: {
+    present: MeetingPresent;
+    names: Record<string, ChatProfiled>;
+    me: ChatMember;
+    hosts: boolean;
+    api: MeetingsApi;
+    peopleUrl?: string;
+    onChanged: () => void;
+}) {
+    const { t } = useTranslation();
+    const refused = useRefusalToast();
+    const [inviting, setInviting] = useState<ChatProfiled[]>([]);
+    const id = present.meeting.id;
+    const open = !present.meeting.ended_at;
+
+    const invite = async () => {
+        try {
+            await api.invite(
+                id,
+                inviting.map((person) => person.member),
+            );
+            setInviting([]);
+            toast('success', 'meetings.toasts.invited');
+            onChanged();
+        } catch (error) {
+            refused(error);
+        }
+    };
+
+    const remove = async (member: ChatMember) => {
+        try {
+            await api.remove(id, member);
+            toast('success', memberKey(member) === memberKey(me) ? 'meetings.toasts.left' : 'meetings.toasts.removed');
+            onChanged();
+        } catch (error) {
+            refused(error);
+        }
+    };
+
+    return (
+        <div className="grid gap-4">
+            <ul className="grid gap-2">
+                {present.participants.map((participant) => {
+                    const name = nameOf(t, participant.member, names);
+                    const own = memberKey(participant.member) === memberKey(me);
+                    return (
+                        <li key={memberKey(participant.member)} className="flex flex-wrap items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate">
+                                {own ? `${name} (${t('meetings.you')})` : name}
+                            </span>
+                            {participant.member.kind === 'agent' && (
+                                <Badge variant="outline">{t('meetings.agent')}</Badge>
+                            )}
+                            {participant.role === 'host' && (
+                                <Badge variant="secondary">{t('meetings.show.host')}</Badge>
+                            )}
+                            {participant.is_present && <Badge>{t('meetings.show.present')}</Badge>}
+                            {open && hosts && !own && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={t('meetings.show.remove', { name })}
+                                    onClick={() => void remove(participant.member)}
+                                >
+                                    <CloseIcon />
+                                </Button>
+                            )}
+                        </li>
+                    );
+                })}
+            </ul>
+            {open && hosts && peopleUrl && present.meeting.kind !== 'instant' && (
+                <div className="grid gap-2">
+                    <MemberPicker
+                        peopleUrl={peopleUrl}
+                        chosen={inviting}
+                        onChange={setInviting}
+                        except={present.participants.map((participant) => participant.member)}
+                    />
+                    <div>
+                        <Button type="button" disabled={inviting.length === 0} onClick={() => void invite()}>
+                            {t('meetings.show.invite')}
+                        </Button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+/** A meeting's guests for a host: who waits, with buttons to let them in or turn them away. */
+export function Guests({
+    meetingId,
+    guests,
+    api,
+    onChanged,
+}: {
+    meetingId: number;
+    guests: MeetingGuest[];
+    api: MeetingsApi;
+    onChanged: () => void;
+}) {
+    const { t } = useTranslation();
+    const refused = useRefusalToast();
+
+    const answer = async (guest: MeetingGuest, admitted: boolean) => {
+        try {
+            await (admitted ? api.admit(meetingId, guest.id) : api.turnAway(meetingId, guest.id));
+            toast('success', admitted ? 'meetings.toasts.admitted' : 'meetings.toasts.turned_away');
+            onChanged();
+        } catch (error) {
+            refused(error);
+        }
+    };
+
+    if (guests.length === 0) {
+        return <p className="text-sm text-muted-foreground">{t('meetings.show.no_guests')}</p>;
+    }
+    return (
+        <ul className="grid gap-2">
+            {guests.map((guest) => (
+                <li key={guest.id} className="flex flex-wrap items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate">{guest.name}</span>
+                    <Badge variant={guest.state === 'waiting' ? 'default' : 'outline'}>
+                        {t(`meetings.guests.${guest.state}`)}
+                    </Badge>
+                    {guest.state === 'waiting' && (
+                        <>
+                            <Button type="button" size="sm" onClick={() => void answer(guest, true)}>
+                                {t('meetings.guests.admit', { name: guest.name })}
+                            </Button>
+                            <Button type="button" size="sm" variant="outline" onClick={() => void answer(guest, false)}>
+                                {t('meetings.guests.turn_away', { name: guest.name })}
+                            </Button>
+                        </>
+                    )}
+                </li>
+            ))}
+        </ul>
+    );
+}

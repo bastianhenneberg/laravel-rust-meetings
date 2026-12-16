@@ -7,7 +7,7 @@
 
 use laravel::broadcast::{Broadcast, Channel};
 use laravel::event::Event;
-use laravel_rust_chat::Member;
+use laravel_rust_chat::{Member, Profiled};
 
 use crate::rows::{MemberKind, columns_of};
 use crate::{Attendee, CallState, ConsentKind, Guest, GuestId, Meeting, MeetingId};
@@ -21,6 +21,9 @@ pub struct MeetingCreated {
     pub meeting: Meeting,
     /// Who created it.
     pub by: Member,
+    /// How the application shows who created it, for a call that rings or a huddle that starts: read only when
+    /// someone hears of it.
+    pub by_profile: Option<Profiled>,
     /// Who hears of it: its participants but its creator.
     #[event(skip)]
     pub recipients: Vec<Member>,

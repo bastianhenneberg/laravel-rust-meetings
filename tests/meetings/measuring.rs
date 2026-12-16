@@ -13,7 +13,7 @@ use crate::web::{self, User};
 
 /// The statements that read or write from now on, without those of the transaction and without the application's
 /// own reads of what an account may do (`MeetingAccount::may`), which a measurement of the package leaves out.
-fn recording() -> Arc<Mutex<Vec<String>>> {
+pub fn recording() -> Arc<Mutex<Vec<String>>> {
     let statements = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&statements);
     db::listen(move |query| {
@@ -29,7 +29,7 @@ fn recording() -> Arc<Mutex<Vec<String>>> {
     statements
 }
 
-fn taken(statements: &Arc<Mutex<Vec<String>>>) -> usize {
+pub fn taken(statements: &Arc<Mutex<Vec<String>>>) -> usize {
     let mut statements = statements.lock().unwrap();
     let count = statements.len();
     statements.clear();

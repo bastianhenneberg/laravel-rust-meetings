@@ -14,7 +14,7 @@ use crate::guests::name_error;
 use crate::http::consent_kind_argument;
 use crate::messages::{GUEST_CONSENT_REQUIRED, GUEST_LINK_DURATION, GUEST_LINK_EXPIRED};
 use crate::refused::invalid;
-use crate::{Attendee, Guest, GuestId, GuestName, GuestState, Joined, Meeting, MeetingId};
+use crate::{Attendee, Guest, GuestId, GuestName, GuestState, Joined, MeetingId};
 
 /// The longest a guest link lasts: a week.
 pub const MAX_GUEST_LINK_HOURS: i64 = 168;
@@ -56,9 +56,17 @@ fn signed(request: &Request) -> laravel::Result<()> {
 }
 
 /// `GET /guests/{meeting}`: the meeting the guest link leads to, for the page that asks the guest's name.
-pub(crate) async fn show(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Json<Meeting>> {
+#[cfg(not(feature = "ui"))]
+pub(crate) async fn show(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Json<crate::Meeting>> {
     signed(&request)?;
     Ok(Json(crate::meeting_for_guests(id).await?))
+}
+
+/// `GET /guests/{meeting}`: the lobby; as JSON, the meeting the guest link leads to.
+#[cfg(feature = "ui")]
+pub(crate) async fn show(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Response> {
+    signed(&request)?;
+    Ok(super::pages::guest(crate::meeting_for_guests(id).await?, &request))
 }
 
 /// What a guest gives when they arrive.

@@ -1,0 +1,117 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+import { type ChatEmbedded, type PageProps } from '@/wayfinder/pages';
+
+import Room from '../../pages/vendor/meetings/Room';
+import { MeetingSlots } from '../../vendor/meetings/slots';
+import { FakeRoom } from '../livekit';
+import { ada, base, grace, hear, inLocale, people, present, serve, text, toasts, visits } from '../meetings';
+
+vi.mock('livekit-client', async () => (await import('../livekit')).livekit);
+
+const joined = { meeting_id: 5, attendee: 'p:1', url: 'wss://media.test', token: 'secret', expires_at: '' };
+
+function props(change: Partial<PageProps<'vendor/meetings/Room'>> = {}): PageProps<'vendor/meetings/Room'> {
+    return {
+        me: ada,
+        present: present(5, 'host'),
+        people,
+        abilities: [],
+        base,
+        chat: null,
+        ...change,
+    } as PageProps<'vendor/meetings/Room'>;
+}
+
+async function connected() {
+    await waitFor(() => expect(FakeRoom.last.connect).toHaveBeenCalled());
+    await act(async () => undefined);
+}
+
+describe.each(['de', 'en'])('the room in %s', (locale) => {
+    it('joins with a fresh token, turns on what the reader chose, and names who comes in', async () => {
+        inLocale(locale);
+        sessionStorage.setItem('meetings.devices', JSON.stringify({ camera: false, microphone: true }));
+        const asked = serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+
+        expect(asked).toEqual([{ method: 'post', url: `${base}/5/token`, data: undefined }]);
+        expect(FakeRoom.last.connect).toHaveBeenCalledWith('wss://media.test', 'secret');
+        expect(
+            screen
+                .getByRole('button', { name: text(locale, 'meetings.devices.microphone_off') })
+                .getAttribute('aria-pressed'),
+        ).toBe('true');
+        expect(screen.getByRole('button', { name: text(locale, 'meetings.devices.camera_on') })).toBeTruthy();
+        expect(screen.getByText(text(locale, 'meetings.room.alone'))).toBeTruthy();
+
+        act(() => {
+            FakeRoom.last.arrive('p:2');
+            FakeRoom.last.arrive('g:7', 'Charles');
+        });
+
+        expect(screen.getByRole('figure', { name: 'Grace Hopper' })).toBeTruthy();
+        expect(screen.getByRole('figure', { name: 'Charles' }).textContent).toContain(text(locale, 'meetings.guest'));
+        expect(screen.queryByText(text(locale, 'meetings.room.alone'))).toBeNull();
+    });
+
+    it('goes back to the meeting when the reader leaves, or the media server lets them go', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.leave') }));
+        expect(visits()).toHaveBeenCalledWith(`${base}/5`);
+
+        visits().mockClear();
+        render(<Room {...props()} />);
+        await connected();
+        act(() => FakeRoom.last.emit('disconnected'));
+        expect(visits()).toHaveBeenCalledWith(`${base}/5`);
+    });
+
+    it('says when a host ended the meeting, and lets a host end it', async () => {
+        inLocale(locale);
+        const asked = serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.end') }));
+        expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/end`, data: undefined });
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.ended',
+            replace: {},
+        });
+
+        await hear('MeetingEnded', { meeting_id: 5, by: grace });
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.ended_by_host',
+            replace: {},
+        });
+    });
+
+    it('shows the meeting’s chat with the application’s panel, and a member sees no host buttons', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        const chat = { base: '/chat' } as unknown as ChatEmbedded;
+        render(
+            <MeetingSlots.Provider value={{ chatPanel: (embedded) => <p>panel of {embedded.base}</p> }}>
+                <Room {...props({ chat, present: present(5, 'member') })} />
+            </MeetingSlots.Provider>,
+        );
+        await connected();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.chat') }));
+
+        expect(screen.getByRole('complementary', { name: text(locale, 'meetings.room.chat') }).textContent).toContain(
+            'panel of /chat',
+        );
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.show.end') })).toBeNull();
+    });
+});

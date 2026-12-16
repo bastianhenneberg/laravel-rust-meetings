@@ -1,0 +1,109 @@
+import { http, router } from '@inertiajs/react';
+
+import { type ChatMember, type Meeting, type MeetingConsentKind } from '@/wayfinder/pages';
+
+import {
+    type MeetingArrived,
+    type MeetingGuestLink,
+    type MeetingInvitedNow,
+    type MeetingJoined,
+    type MeetingStanding,
+    type MeetingStarted,
+} from './answers';
+import { type ToastKey } from './toasts';
+
+// The meetings' requests from their pages: JSON to and from the meetings' routes through Inertia's HTTP client,
+// which sends the session's XSRF token. A guest's requests go to the signed addresses the server handed them.
+
+/** A request the server refused: its status and, for input that didn't pass, the message under each field. */
+export class MeetingRefusal extends Error {
+    constructor(
+        readonly status: number,
+        readonly errors: Record<string, string[]>,
+        message: string,
+    ) {
+        super(message);
+    }
+}
+
+type Method = 'get' | 'post' | 'put' | 'delete';
+
+async function request<T>(method: Method, url: string, data?: unknown): Promise<T> {
+    try {
+        const response = await http.getClient().request({
+            method,
+            url,
+            data,
+            headers: { Accept: 'application/json' },
+        });
+        return (response.data ? JSON.parse(response.data) : null) as T;
+    } catch (error) {
+        throw refusal(error);
+    }
+}
+
+function refusal(error: unknown): MeetingRefusal {
+    const response = (error as { response?: { status: number; data: string } }).response;
+    if (!response) {
+        return new MeetingRefusal(0, {}, '');
+    }
+    let body: { message?: string; errors?: Record<string, string[]> } = {};
+    try {
+        body = JSON.parse(response.data);
+    } catch {
+        body = {};
+    }
+    return new MeetingRefusal(response.status, body.errors ?? {}, body.message ?? '');
+}
+
+/** `p:12` or `a:3`, as the routes and the room name a member. */
+export function memberKey(member: ChatMember): string {
+    return `${member.kind === 'person' ? 'p' : 'a'}:${member.id}`;
+}
+
+/** Shows a toast through the application's toaster, in the reader's language. */
+export function toast(type: 'success' | 'error', key: ToastKey, replace: Record<string, string> = {}) {
+    router.flash('toast', { type, message: key, replace });
+}
+
+export type NewMeetingInput = {
+    title: string;
+    starts_at?: string;
+    ends_at?: string;
+    members: string[];
+    allows_guests: boolean;
+};
+
+/** The routes of a signed-in account, under `base`, where the application mounted them. */
+export function meetingsApi(base: string) {
+    const of = (id: number) => `${base}/${id}`;
+    return {
+        meetingUrl: of,
+        roomUrl: (id: number) => `${of(id)}/room`,
+        schedule: (input: NewMeetingInput) => request<Meeting>('post', base, input),
+        huddle: (conversation: number) => request<MeetingStarted>('post', `${base}/huddles`, { conversation }),
+        call: (member: ChatMember) => request<Meeting>('post', `${base}/calls`, { member: memberKey(member) }),
+        token: (id: number) => request<MeetingJoined>('post', `${of(id)}/token`),
+        answer: (id: number, answer: 'accept' | 'decline') => request<null>('put', `${of(id)}/answer`, { answer }),
+        invite: (id: number, members: ChatMember[]) =>
+            request<MeetingInvitedNow>('post', `${of(id)}/participants`, { members: members.map(memberKey) }),
+        remove: (id: number, member: ChatMember) =>
+            request<null>('delete', `${of(id)}/participants/${memberKey(member)}`),
+        end: (id: number) => request<null>('post', `${of(id)}/end`),
+        guestLink: (id: number, hours: number) =>
+            request<MeetingGuestLink>('post', `${of(id)}/guest-link`, { valid_for_hours: hours }),
+        admit: (id: number, guest: number) => request<null>('put', `${of(id)}/guests/${guest}/admission`),
+        turnAway: (id: number, guest: number) => request<null>('delete', `${of(id)}/guests/${guest}/admission`),
+        consent: (id: number, kind: MeetingConsentKind, given: boolean) =>
+            request<null>(given ? 'put' : 'delete', `${of(id)}/consents/${kind}`),
+    };
+}
+
+export type MeetingsApi = ReturnType<typeof meetingsApi>;
+
+/** A guest's requests, at the signed addresses of the link and of their arrival. */
+export const guestApi = {
+    arrive: (url: string, name: string, consent: boolean) => request<MeetingArrived>('post', url, { name, consent }),
+    state: (url: string) => request<MeetingStanding>('get', url),
+    token: (url: string) => request<MeetingJoined>('post', url),
+};

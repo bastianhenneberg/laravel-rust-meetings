@@ -9,9 +9,11 @@ English: [README.md](README.md)
 Das Crate hält fest, wer sich wann trifft, wer teilnimmt, wer in der Lobby wartet und wer worin eingewilligt hat, als
 Rust-API, als JSON-Routen mit ihren Kanälen und als MCP-Werkzeuge. Ton und Bild laufen nie durch die Anwendung: Ein
 Browser verbindet sich mit einem Token, das das Paket signiert, mit dem Medienserver, und der Medienserver meldet per
-signiertem Webhook, wer kam und ging. Seiten kommen in einer späteren Version.
+signiertem Webhook, wer kam und ging. Mit dem Feature `ui` bringt es auch seine Seiten mit: die Liste, die Besprechung
+vor ihrem Raum, den Raum mit dem Chat der Besprechung daneben, die Lobby eines Gastes und die Teile, die eine Anwendung
+in ihren Rahmen setzt.
 
-Version 0.1.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
+Version 0.2.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest. Es baut auf
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat) auf, dessen Mitglieder und Unterhaltungen
 es verwendet.
@@ -19,8 +21,8 @@ es verwendet.
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.1.0"
-features = ["mcp"]
+tag = "v0.2.0"
+features = ["mcp", "ui"]
 ```
 
 Sicherheitslücken meldest du wie in
@@ -49,6 +51,18 @@ leitet jede Besprechung mit, an der er oder sie teilnimmt.
 heraus, genug zum Verbinden: Der Medienserver prüft es nur dann und hält die Verbindung mit eigenen Tokens offen.
 Jeder Beitritt öffnet den Raum mit den `RoomOptions` des Pakets, sobald seine Änderung festgeschrieben ist, was an
 einem offenen Raum nichts ändert; ein Beitritt nach dem Ende antwortet `409`.
+
+## Der Chat der Besprechung
+
+Jede Besprechung hat eine Unterhaltung im Chat. Die eines Huddles ist die, in der er läuft. Eine geplante Besprechung
+und ein Anruf eröffnen eine eigene Gruppe mit ihren Teilnehmenden, die folgt, wer eingeladen, herausgenommen wird oder
+geht, und nach dem Ende bleibt; Leitende ändern ihre Mitglieder als Moderierende des Chats
+(`add_members_as_moderator`), ohne sie zu besitzen. Wer die Gruppe verlassen hat, behält seinen Platz in der
+Besprechung, und deren Änderungen gehen weiter.
+
+Ein Huddle, der startet, meldet sich bei den Mitgliedern seiner Unterhaltung, bei höchstens
+`HUDDLE_ANNOUNCED_TO_AT_MOST` (200); eine größere Unterhaltung findet ihn beim nächsten Blick in der Liste dessen, was
+läuft.
 
 ## Anwesende
 
@@ -129,13 +143,17 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 - `MeetingAccount`: wer handelt (`member`), der Name, den der Raum zeigt (`display_name`), und ob jemand eine
   `MeetingAbility` `may`: Besprechungen überhaupt nutzen (`Use`), Besprechungen planen (`Schedule`), Gastlinks
   herausgeben (`InviteGuests`) und moderieren (`Moderate`).
-- `MeetingUser`: das Konto, das sich anmeldet, `MeetingAccount + Authenticatable<Id = i64>`.
+- `MeetingUser`: das Konto, das sich anmeldet, `MeetingAccount + Authenticatable<Id = i64>`. Mit dem Feature `ui`
+  wollen die Routen einen `MeetingRoutesUser`, der auch ein `ChatUser` des Chats ist: Der Raum zeigt die Unterhaltung
+  der Besprechung.
 - `MeetingDirectory`: wen jemand einladen oder anrufen darf, gegeben mit `MeetingsServiceProvider::directory`. Ohne
   Verzeichnis kann niemand eingeladen oder angerufen werden, und nur Huddles starten.
 
 ## Routen
 
-`routes::<User>` antwortet mit JSON, damit eine Anwendung die Routen unter einem Präfix ihrer Wahl einhängt. Jede Route
+`routes::<User>` antwortet mit JSON, damit eine Anwendung die Routen unter einem Präfix ihrer Wahl einhängt. Mit dem
+Feature `ui` antworten `GET /`, `GET /{meeting}` und der Gastlink einem Browser mit einer Seite und einer Anfrage, die
+JSON will, wie bisher; `GET /{meeting}/room` ist der Raum, für Teilnehmende einer Besprechung, die nicht beendet ist. Jede Route
 für angemeldete Konten fragt zuerst, ob das Konto Besprechungen nutzen (`Use`) und tun darf, was sie tut, dann, ob es
 an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen hören `403` oder `404`, wie
 bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem Feld, mit einer
@@ -148,6 +166,7 @@ der `MESSAGES`.
 | `POST /huddles` | | startet ein Huddle in einer Unterhaltung oder nimmt am dort laufenden teil |
 | `POST /calls` | | ruft einen Menschen oder Agenten an |
 | `GET /{meeting}` | | die Besprechung mit ihren Teilnehmenden, ihren Einwilligungen und, für Leitende, ihren Gästen |
+| `GET /{meeting}/room` | | mit dem Feature `ui`: der Raum, und gleich danach der Chat der Besprechung |
 | `POST /{meeting}/token` | | die Adresse des Medienservers und ein Token |
 | `PUT /{meeting}/answer` | | nimmt einen Anruf an oder lehnt ihn ab |
 | `POST /{meeting}/participants` | | lädt ein, als Leitung |
@@ -162,7 +181,7 @@ Ohne Sitzung und ohne CSRF-Token:
 
 | Route | Öffnet mit | Tut |
 |---|---|---|
-| `GET /guests/{meeting}` | dem Gastlink | den Titel der Besprechung |
+| `GET /guests/{meeting}` | dem Gastlink | den Titel der Besprechung; mit dem Feature `ui` die Lobby |
 | `POST /guests/{meeting}` | dem Gastlink | ein Gast kommt an, höchstens 10 je Minute von einer Adresse |
 | `GET /guests/{meeting}/{guest}` | der Adresse des Gasts | wo der Gast steht |
 | `POST /guests/{meeting}/{guest}/token` | der Adresse des Gasts | ein Token, sobald er eingelassen wurde |
@@ -202,8 +221,39 @@ bekommt `meetings_list`, `meeting_get` und `meeting_guests_list`. Die Beschreibu
 Besprechungen nutzen darf. Jede Änderung meldet sich der Anwendung als Event, sobald ihre Transaktion festgeschrieben
 ist, gesendet auf den Kanälen der Mitglieder, die sie betrifft: `MeetingCreated`, `Invited`, `ParticipantRemoved`,
 `CallAnswered`, `MeetingEnded`, `GuestWaiting`, `GuestAnswered` (an die Leitenden) und `ConsentChanged`.
+`MeetingCreated` nennt, wie die Anwendung die Person zeigt, die sie angelegt hat (`by_profile`), damit eine Seite ohne
+Nachfrage zeigt, wer anruft.
 `AttendeeJoined` und `AttendeeLeft`, aus den Meldungen des Medienservers, sind für eigene Listener der Anwendung und
 werden nicht gesendet.
+
+## Seiten
+
+Mit dem Feature `ui` schreibt `laravel meetings:ui` die Seiten und Komponenten in `resources/js` der Anwendung, wie
+`laravel chat:ui` die des Chats, und `assert_ui_current` lässt einen Test der Anwendung scheitern, bis der Befehl nach
+einem Update wieder lief. Sie nutzen die shadcn/ui-Komponenten der Anwendung und für den Raum livekit-client in genau
+`LIVEKIT_CLIENT` (2.26.3): Der Befehl schreibt nichts, solange `package.json` es nicht nennt
+(`npm install --save-exact livekit-client@2.26.3`). Nur der Chunk des Raums trägt den Client; die Lobby eines Gastes
+lädt ihn, sobald die Leitung ihn hereingelassen hat.
+
+| Seite | Zeigt |
+|---|---|
+| `vendor/meetings/Index` | die Besprechungen der Person in einem Fach: anstehend, läuft gerade, vergangen; das Planen |
+| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung, Gäste, Einwilligungen |
+| `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen |
+| `vendor/meetings/Guest` | Name und Einwilligung eines Gastes, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
+
+Was die Anwendung in ihren eigenen Rahmen setzt, kommt aus `resources/js/vendor/meetings/`:
+
+- `IncomingCall` (`ringing.tsx`): der Anruf, der klingelt, über jeder Seite, mit wer anruft; Annehmen öffnet den Raum.
+- `RunningMeetings` und `RunningBadge` (`running.tsx`): ein Banner, solange Besprechungen der Person laufen, und ihre
+  Zahl neben dem Menüeintrag, aus `meetings_of(member, Shelf::Running, None)`, das die Anwendung ihren Seiten
+  mitgibt.
+- `HuddleButton` (`huddle.tsx`): für den Kopf einer Unterhaltung, über die `ChatSlots` des Chats.
+- `MeetingSlots` (`slots.tsx`): Die Anwendung reicht dem Raum das `ConversationPanel` des Chats, damit die
+  Besprechungen keinen eigenen Chat mitbringen.
+
+Die Texte gibt es auf Deutsch und Englisch, und eine Anwendung überschreibt jeden unter demselben Schlüssel in den
+Übersetzungen, die sie ihren Seiten mitgibt.
 
 ## Regeln, die jede Änderung einhält
 
@@ -226,7 +276,8 @@ werden nicht gesendet.
 
 - Eine Datenbank je Anwendung: Die Tabellen haben keine Spalte für einen Mandanten.
 - Die Webhooks des Medienservers kommen über eine Adresse und einen Schlüssel für die ganze Anwendung.
-- Seiten, Aufnahme, Transkripte und der eigene Chat geplanter Besprechungen und Anrufe kommen in späteren Versionen.
+- Aufnahme, Transkripte und das Stummschalten anderer im Raum kommen in späteren Versionen; Gäste sehen den Chat der
+  Besprechung nicht.
 - Wer herausgenommen oder abgewiesen wurde und sich in der Minute, die sein Token gilt, wieder verbindet, ist im Raum,
   bis die Meldung des Medienservers ankommt und das Paket ihn wieder herausnimmt, einen Augenblick später.
 
@@ -237,6 +288,8 @@ werden nicht gesendet.
 - Die Tests gleichzeitiger Änderungen leeren ihre Datenbank: Die Suite lässt sie aus, und sie laufen nur, wenn
   `MEETINGS_CONCURRENCY` dieselbe Datenbank nennt wie `DATABASE_URL`. `scripts/concurrency.sh` lässt sie auf eigenen
   Datenbanken laufen; CI lässt sie ebenfalls laufen.
+- `npm ci`, danach `npm test`, `npm run types:check` und `npm run check` für die Seiten. `MEETINGS_BLESS=1 cargo test
+  --all-features pages::` schreibt die Typen der Seiten in `resources/js/wayfinder` neu.
 - `tests/meetings/live.rs` läuft gegen einen echten LiveKit-Server und seinen Client `lk`, wie seine Dokumentation
   sagt; Suite und CI lassen ihn aus.
 

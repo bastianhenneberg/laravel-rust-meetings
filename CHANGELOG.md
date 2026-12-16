@@ -4,6 +4,29 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.2.0 – 2026-12-16
+
+### Added
+
+- The meeting's chat: a scheduled meeting and a call open a group of the chat with their participants, which follows
+  who is invited, taken out or leaves; a huddle's is the conversation it runs in.
+- The shelf `Shelf::Running`: the meetings that run now, with the huddles of the member's conversations they haven't
+  joined. `GET /` and the MCP tool `meetings_list` take it as `shelf`.
+- With the feature `ui`: the pages `vendor/meetings/Index`, `Show`, `Room` and `Guest`, the components
+  `IncomingCall`, `RunningMeetings`, `RunningBadge`, `HuddleButton` and `MeetingSlots`, the route `GET /{meeting}/room`,
+  and `laravel meetings:ui` with `assert_ui_current`, which checks for livekit-client at `LIVEKIT_CLIENT`.
+- With the feature `typescript`: the types the pages show, with a `Meeting` prefix.
+- `MeetingCreated::by_profile`, how the application shows who created the meeting, for a page that shows who calls.
+
+### Changed
+
+- A huddle tells at most `HUDDLE_ANNOUNCED_TO_AT_MOST` (200) members of its conversation.
+- A scheduled meeting that never started is past once its time is over: at its planned end, or a day after its
+  planned start without one.
+- `GET /` takes `?shelf=open|past|running` in place of `?past=true`, and the MCP tool `meetings_list` `shelf` in place
+  of `past`.
+- laravel-rust-chat 0.4.0 and laravel-rust-mcp-access 0.10.1.
+
 ## 0.1.0 – 2026-12-16
 
 ### Added

@@ -13,6 +13,8 @@ mod livekit;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod measuring;
+#[cfg(feature = "ui")]
+mod pages;
 mod reports;
 mod routes;
 mod scheduling;

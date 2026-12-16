@@ -1,0 +1,151 @@
+import { type FormEvent, lazy, Suspense, useEffect, useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { type PageProps } from '@/wayfinder/pages';
+
+import { guestApi, MeetingRefusal } from '../../../vendor/meetings/api';
+import { type MeetingArrived } from '../../../vendor/meetings/answers';
+import { DeviceCheck } from '../../../vendor/meetings/devices';
+import { PageHeader } from '../../../vendor/meetings/frame';
+import { errorText, useTranslation } from '../../../vendor/meetings/i18n';
+
+// The room comes with its media client only once a host let the guest in: the lobby stays small.
+const MeetingRoom = lazy(() => import('../../../vendor/meetings/room').then((room) => ({ default: room.MeetingRoom })));
+
+/** How often the lobby asks whether a host let the guest in. */
+const ASK_EVERY_MS = 3000;
+
+type Stage = 'arriving' | 'waiting' | 'admitted' | 'turned_away' | 'ended' | 'left' | 'expired';
+
+/** A guest's way into a meeting: their name, waiting until a host lets them in, then the room. */
+export default function Guest({ meeting, arrive_url }: PageProps<'vendor/meetings/Guest'>) {
+    const { t } = useTranslation();
+    const [stage, setStage] = useState<Stage>('arriving');
+    const [arrived, setArrived] = useState<MeetingArrived | null>(null);
+    const [name, setName] = useState('');
+    const [consent, setConsent] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string>>({});
+    const title = meeting.title ? t('meetings.lobby.title', { title: meeting.title }) : t('meetings.lobby.untitled');
+
+    useEffect(() => {
+        if (stage !== 'waiting' || !arrived) {
+            return;
+        }
+        const timer = setInterval(() => {
+            void guestApi
+                .state(arrived.state_url)
+                .then(({ state }) => {
+                    if (state !== 'waiting') {
+                        setStage(state);
+                    }
+                })
+                .catch((error: unknown) => {
+                    if (error instanceof MeetingRefusal && error.status === 410) {
+                        setStage('expired');
+                    }
+                });
+        }, ASK_EVERY_MS);
+        return () => clearInterval(timer);
+    }, [stage, arrived]);
+
+    const ask = async (event: FormEvent) => {
+        event.preventDefault();
+        try {
+            const answer = await guestApi.arrive(arrive_url, name, consent);
+            setArrived(answer);
+            setStage(answer.guest.state === 'waiting' ? 'waiting' : answer.guest.state);
+        } catch (error) {
+            const refusal = error instanceof MeetingRefusal ? error : new MeetingRefusal(0, {}, '');
+            if (refusal.status === 410) {
+                setStage('expired');
+                return;
+            }
+            const fields = Object.entries(refusal.errors);
+            setErrors(
+                fields.length > 0
+                    ? Object.fromEntries(fields.map(([field, messages]) => [field, errorText(t, messages[0] ?? '')]))
+                    : { name: errorText(t, refusal) },
+            );
+        }
+    };
+
+    if (stage === 'admitted' && arrived) {
+        return (
+            <div className="h-[calc(100dvh-4rem)] min-h-96">
+                <h1 className="sr-only">{meeting.title ?? t('meetings.lobby.untitled')}</h1>
+                <Suspense fallback={<p role="status">{t('meetings.room.connecting')}</p>}>
+                    <MeetingRoom
+                        title={meeting.title ?? t('meetings.lobby.untitled')}
+                        join={() => guestApi.token(arrived.token_url)}
+                        names={{}}
+                        panels={{ people: <p className="text-sm">{arrived.guest.name}</p> }}
+                        onLeft={() => setStage('left')}
+                    />
+                </Suspense>
+            </div>
+        );
+    }
+
+    const message =
+        stage === 'waiting'
+            ? t('meetings.lobby.waiting')
+            : stage === 'turned_away'
+              ? t('meetings.lobby.turned_away')
+              : stage === 'ended'
+                ? t('meetings.lobby.ended')
+                : stage === 'left'
+                  ? t('meetings.lobby.left')
+                  : stage === 'expired'
+                    ? t('meetings.lobby.expired')
+                    : null;
+
+    return (
+        <div className="grid gap-6">
+            <PageHeader title={title} description={t('meetings.lobby.description')} />
+            <div className="grid gap-6 md:grid-cols-2">
+                {stage === 'arriving' || stage === 'waiting' ? <DeviceCheck /> : null}
+                {message ? (
+                    <p role="status" className="self-center">
+                        {message}
+                    </p>
+                ) : (
+                    <form onSubmit={(event) => void ask(event)} className="grid content-start gap-4">
+                        <FieldGroup>
+                            <Field>
+                                <FieldLabel htmlFor="guest-name">{t('meetings.lobby.name')}</FieldLabel>
+                                <Input
+                                    id="guest-name"
+                                    required
+                                    maxLength={80}
+                                    autoComplete="name"
+                                    value={name}
+                                    aria-invalid={!!errors.name}
+                                    aria-describedby={errors.name ? 'guest-name-error' : undefined}
+                                    onChange={(event) => setName(event.target.value)}
+                                />
+                                <FieldError id="guest-name-error">{errors.name}</FieldError>
+                            </Field>
+                            <Field orientation="horizontal">
+                                <Checkbox
+                                    id="guest-consent"
+                                    checked={consent}
+                                    aria-invalid={!!errors.consent}
+                                    aria-describedby={errors.consent ? 'guest-consent-error' : undefined}
+                                    onCheckedChange={(checked) => setConsent(checked === true)}
+                                />
+                                <FieldLabel htmlFor="guest-consent">{t('meetings.lobby.consent')}</FieldLabel>
+                            </Field>
+                            <FieldError id="guest-consent-error">{errors.consent}</FieldError>
+                        </FieldGroup>
+                        <div>
+                            <Button type="submit">{t('meetings.lobby.ask')}</Button>
+                        </div>
+                    </form>
+                )}
+            </div>
+        </div>
+    );
+}

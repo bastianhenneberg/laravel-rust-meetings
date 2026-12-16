@@ -8,17 +8,18 @@ This is a community package. It is not made, maintained or endorsed by Laravel. 
 The crate holds who meets when, who takes part, who waits in the lobby and who consented to what, as a Rust API, as
 JSON routes with their channels, and as MCP tools. Sound and pictures never pass the application: a browser connects
 to the media server with a token the package signs, and the media server reports who came and went by a signed
-webhook. Pages come in a later version.
+webhook. With the feature `ui` it brings its pages too: the list, the meeting before its room, the room with the
+meeting's chat beside it, a guest's lobby, and the parts an application puts into its frame.
 
-Version 0.1.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.2.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit. It builds on
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat), whose members and conversations it uses.
 
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.1.0"
-features = ["mcp"]
+tag = "v0.2.0"
+features = ["mcp", "ui"]
 ```
 
 Report vulnerabilities as described in
@@ -47,6 +48,16 @@ part in.
 enough to connect: the media server checks it only then, and keeps the connection open on tokens of its own. Each
 join opens the room with the package's `RoomOptions` once its change is committed, which changes nothing for a room
 that is open; joining after the end answers `409`.
+
+## The meeting's chat
+
+Each meeting has a conversation of the chat. A huddle's is the one it runs in. A scheduled meeting and a call open a
+group of their own with their participants, which follows who is invited, taken out or leaves, and stays after the
+end; a host changes its members as a moderator of the chat (`add_members_as_moderator`), without owning it. Who left
+the group keeps their place in the meeting, and the meeting's changes go on.
+
+A huddle that starts tells the members of its conversation, up to `HUDDLE_ANNOUNCED_TO_AT_MOST` (200) of them; a
+larger conversation finds it on the list of what runs, the next time it looks.
 
 ## Attendees
 
@@ -122,13 +133,16 @@ The application gives the package its accounts and its rights:
 
 - `MeetingAccount`: who acts (`member`), the name the room shows (`display_name`), and whether they `may` do a
   `MeetingAbility`: `Use` meetings at all, `Schedule` meetings, `InviteGuests` (hand out guest links) and `Moderate`.
-- `MeetingUser`: the account that signs in, `MeetingAccount + Authenticatable<Id = i64>`.
+- `MeetingUser`: the account that signs in, `MeetingAccount + Authenticatable<Id = i64>`. With the feature `ui` the
+  routes want a `MeetingRoutesUser`, which is a `ChatUser` of the chat too: the room shows the meeting's conversation.
 - `MeetingDirectory`: whom someone may invite or call, given with `MeetingsServiceProvider::directory`. Without one,
   nobody can be invited or called, and only huddles start.
 
 ## Routes
 
-`routes::<User>` answers JSON, for an application to mount under a prefix of its choice. Each route for signed-in
+`routes::<User>` answers JSON, for an application to mount under a prefix of its choice. With the feature `ui`,
+`GET /`, `GET /{meeting}` and the guest link answer a browser with a page, and a request that asks for JSON as
+before; `GET /{meeting}/room` is the room, for participants of a meeting that hasn't ended. Each route for signed-in
 accounts asks first whether the account may `Use` meetings and do what it does, then whether they take part in the
 meeting it names, and only then reads its input: everyone else hears `403` or `404`, as for a meeting that isn't there.
 Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
@@ -140,6 +154,7 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `POST /huddles` | | starts a huddle in a conversation, or takes part in the one running there |
 | `POST /calls` | | calls a person or an agent |
 | `GET /{meeting}` | | the meeting with its participants, its consents and, to a host, its guests |
+| `GET /{meeting}/room` | | with the feature `ui`: the room, and right after it the meeting's chat |
 | `POST /{meeting}/token` | | the media server's address and a token |
 | `PUT /{meeting}/answer` | | accepts or declines a call |
 | `POST /{meeting}/participants` | | invites, as a host |
@@ -154,7 +169,7 @@ Without a session, and without CSRF tokens:
 
 | Route | Opens with | Does |
 |---|---|---|
-| `GET /guests/{meeting}` | the guest link | the meeting's title |
+| `GET /guests/{meeting}` | the guest link | the meeting's title; with the feature `ui`, the lobby |
 | `POST /guests/{meeting}` | the guest link | a guest arrives, at most 10 a minute from one address |
 | `GET /guests/{meeting}/{guest}` | the guest's address | where the guest stands |
 | `POST /guests/{meeting}/{guest}/token` | the guest's address | a token, once a host let them in |
@@ -193,8 +208,38 @@ takes part and hosts where it is for hosts, and only then reads its arguments. A
 `channels::<User>` authorizes the private channel `meetings.members.person.{id}` for that person alone, while they may
 use meetings. Each change tells the application by an event once its transaction commits, broadcast on the channels of
 the members it is for: `MeetingCreated`, `Invited`, `ParticipantRemoved`, `CallAnswered`, `MeetingEnded`,
-`GuestWaiting`, `GuestAnswered` (to the hosts) and `ConsentChanged`. `AttendeeJoined` and `AttendeeLeft`, from the
+`GuestWaiting`, `GuestAnswered` (to the hosts) and `ConsentChanged`. `MeetingCreated` names its creator as the
+application shows them (`by_profile`), so a page shows who calls without asking. `AttendeeJoined` and `AttendeeLeft`, from the
 media server's reports, are for the application's own listeners and aren't broadcast.
+
+## Pages
+
+With the feature `ui`, `laravel meetings:ui` writes the pages and components into `resources/js` of the application,
+as `laravel chat:ui` does the chat's, and `assert_ui_current` fails a test of the application until it ran again
+after an update. They use the application's shadcn/ui components and, for the room, livekit-client at exactly
+`LIVEKIT_CLIENT` (2.26.3): the command writes nothing until `package.json` names it
+(`npm install --save-exact livekit-client@2.26.3`). Only the room's chunk carries the client; a guest's lobby loads it
+once a host let them in.
+
+| Page | Shows |
+|---|---|
+| `vendor/meetings/Index` | the reader's meetings on a shelf: upcoming, running now, past; scheduling |
+| `vendor/meetings/Show` | camera and microphone before the room, the participants with a host's controls, guests, consents |
+| `vendor/meetings/Room` | everyone's camera and screen with sound, the reader's buttons, the chat and the people beside it |
+| `vendor/meetings/Guest` | a guest's name and consent, waiting until a host lets them in, then the room |
+
+What the application puts into its own frame comes from `resources/js/vendor/meetings/`:
+
+- `IncomingCall` (`ringing.tsx`): the call that rings, over every page, with who calls; it opens the room on accept.
+- `RunningMeetings` and `RunningBadge` (`running.tsx`): a banner while the reader's meetings run, and their count
+  beside the menu entry, from `meetings_of(member, Shelf::Running, None)`, which the application shares with its
+  pages.
+- `HuddleButton` (`huddle.tsx`): for the head of a conversation, through the chat's `ChatSlots`.
+- `MeetingSlots` (`slots.tsx`): the application hands the room the chat's `ConversationPanel`, so the meetings carry
+  no chat of their own.
+
+The texts come in German and English, and an application overrides any of them under the same key in the
+translations it shares with its pages.
 
 ## Rules every change keeps
 
@@ -215,7 +260,7 @@ media server's reports, are for the application's own listeners and aren't broad
 
 - One application database: the tables have no column for a tenant.
 - The media server's webhooks come through one address and one key for the whole application.
-- Pages, recording, transcripts and the meeting's own chat for scheduled meetings and calls come in later versions.
+- Recording, transcripts, and muting others in the room come in later versions; guests don't see the meeting's chat.
 - Someone taken out or turned away who connects again within the minute their token lasts is in the room until the
   media server's report of it arrives and the package takes them out again, a moment later.
 
@@ -226,6 +271,8 @@ media server's reports, are for the application's own listeners and aren't broad
 - The tests of changes at the same time empty their database: the suite leaves them out, and they run only when
   `MEETINGS_CONCURRENCY` names the same database as `DATABASE_URL`. `scripts/concurrency.sh` runs them on databases of
   its own; CI runs them, too.
+- `npm ci`, then `npm test`, `npm run types:check` and `npm run check` for the pages. `MEETINGS_BLESS=1 cargo test
+  --all-features pages::` writes the page types in `resources/js/wayfinder` anew.
 - `tests/meetings/live.rs` runs against a real LiveKit server and its client `lk`, as its documentation says; the suite
   and CI leave it out.
 

@@ -11,7 +11,9 @@ use laravel::model::{self, create, model};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use laravel_rust_chat::{ChatServiceProvider, Member};
+use std::collections::HashMap;
+
+use laravel_rust_chat::{ChatAbility, ChatAccount, ChatDirectory, ChatServiceProvider, ChatUser, Member, Profile};
 use laravel_rust_meetings::{
     Attendee, Grants, JoinToken, MediaEvent, MediaServer, MeetingAbility, MeetingAccount, MeetingDirectory,
     MeetingUser, MeetingsServiceProvider, RoomName, RoomOptions, WebhookRejected,
@@ -38,12 +40,29 @@ pub fn configure_meetings(meetings: MeetingsServiceProvider) -> ApplicationBuild
             auth.session::<model::Users<User>>().discover(env!("CARGO_CRATE_NAME"));
         })
         .with_providers(move |providers| {
-            providers.add(ChatServiceProvider::new());
+            providers.add(ChatServiceProvider::new().directory(People));
             providers.add(meetings);
+            // Only the page types, as an application generates them: the routes' functions are the application's to
+            // write, under the prefix it mounts the routes at.
+            #[cfg(feature = "ui")]
+            providers.add(laravel_rust_wayfinder::WayfinderServiceProvider::new().except([
+                env!("CARGO_CRATE_NAME"),
+                "laravel_rust_meetings",
+                "laravel_rust_chat",
+            ]));
+        })
+        .with_middleware(|middleware, _| {
+            #[cfg(feature = "ui")]
+            middleware.web(|web| {
+                web.append(laravel::inertia::middleware(Pages));
+            });
+            #[cfg(not(feature = "ui"))]
+            let _ = middleware;
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.prefix("/meetings").group(laravel_rust_meetings::routes::<User>);
+                route.prefix("/chat").group(laravel_rust_chat::routes::<User>);
             });
             routing.channels(laravel_rust_meetings::channels::<User>);
         })
@@ -57,6 +76,21 @@ pub fn configure_meetings(meetings: MeetingsServiceProvider) -> ApplicationBuild
             ("REVERB_HOST", "127.0.0.1"),
             ("REVERB_PORT", "9"),
         ])
+}
+
+/// The page around the meetings' pages, as small as Inertia lets it be.
+#[cfg(feature = "ui")]
+pub struct Pages;
+
+#[cfg(feature = "ui")]
+impl laravel::inertia::Middleware for Pages {
+    fn root_view(&self, page: &laravel::inertia::RootPage<'_>) -> laravel::Result<laravel::view::Html> {
+        Ok(laravel::view::Html::raw(format!(
+            "<html><head>{}</head><body>{}</body></html>",
+            page.head(),
+            page.body()
+        )))
+    }
 }
 
 pub fn create_app() -> Application {
@@ -130,6 +164,57 @@ impl MeetingAccount for User {
 }
 
 impl MeetingUser for User {}
+
+/// In the chat, every account may do everything: the meetings' tests are about meetings.
+impl ChatAccount for User {
+    fn member(&self) -> Member {
+        MeetingAccount::member(self)
+    }
+
+    fn may(&self, _ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(true))
+    }
+}
+
+impl ChatUser for User {
+    type Account = Self;
+
+    async fn account(member: Member) -> laravel::Result<Option<Self>> {
+        match member {
+            Member::Person(id) => User::query().find(id).await,
+            Member::Agent(_) => User::query().filter(col("name").eq("Assistant")).first().await,
+            _ => Ok(None),
+        }
+    }
+}
+
+/// The accounts by their names, in one query, as an application's people.
+pub struct People;
+
+impl ChatDirectory for People {
+    async fn profiles(&self, members: &[Member]) -> laravel::Result<HashMap<Member, Profile>> {
+        let users = User::query().get().await?;
+        Ok(users
+            .into_iter()
+            .map(|user| (MeetingAccount::member(&user), Profile::named(user.name)))
+            .filter(|(member, _)| members.contains(member))
+            .collect())
+    }
+
+    async fn search(&self, _viewer: Member, text: &str, limit: usize) -> laravel::Result<Vec<(Member, Profile)>> {
+        let users = User::query().get().await?;
+        Ok(users
+            .into_iter()
+            .filter(|user| user.name.starts_with(text))
+            .take(limit)
+            .map(|user| (MeetingAccount::member(&user), Profile::named(user.name)))
+            .collect())
+    }
+
+    fn reachable(&self, _by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send {
+        std::future::ready(Ok(members.to_vec()))
+    }
+}
 
 /// The one agent everyone may invite and call.
 pub const ASSISTANT: Member = Member::Agent(1);

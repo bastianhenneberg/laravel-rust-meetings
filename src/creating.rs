@@ -287,9 +287,15 @@ async fn created(id: MeetingId, by: Member, recipients: Vec<Member>) -> laravel:
         .await?
         .or_abort(404)?
         .into_meeting()?;
+    let by_profile = if recipients.is_empty() {
+        None
+    } else {
+        laravel_rust_chat::profiled(&[by]).await?.into_iter().next()
+    };
     MeetingCreated {
         meeting: meeting.clone(),
         by,
+        by_profile,
         recipients,
     }
     .dispatch()

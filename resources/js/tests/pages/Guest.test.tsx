@@ -1,0 +1,94 @@
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+import Guest from '../../pages/vendor/meetings/Guest';
+import { FakeRoom } from '../livekit';
+import { inLocale, meeting, serve, text } from '../meetings';
+
+vi.mock('livekit-client', async () => (await import('../livekit')).livekit);
+
+const link = 'https://app.test/meetings/guests/5?expires=1&signature=x';
+const own = { state_url: '/state?s', token_url: '/token?s', consents_url: '/consents?s' };
+const charles = {
+    id: 7,
+    name: 'Charles',
+    consent_at: '2026-12-16T09:00:00Z',
+    arrived_at: '2026-12-16T09:00:00Z',
+    joined_at: null,
+    is_present: false,
+};
+
+describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
+    it('asks to join with a name and a consent, waits, and joins the room once a host let them in', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        inLocale(locale);
+        let state = 'waiting';
+        const asked = serve((request) => {
+            if (request.url === link) {
+                return { status: 201, body: { guest: { ...charles, state: 'waiting' }, ...own } };
+            }
+            if (request.url === own.state_url) {
+                return { status: 200, body: { state } };
+            }
+            return {
+                status: 200,
+                body: { meeting_id: 5, attendee: 'g:7', url: 'wss://media.test', token: 't', expires_at: '' },
+            };
+        });
+        render(<Guest meeting={meeting(5)} arrive_url={link} />);
+
+        await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
+        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent')));
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
+
+        expect(asked[0]).toEqual({ method: 'post', url: link, data: { name: 'Charles', consent: true } });
+        expect(screen.getByRole('status').textContent).toBe(text(locale, 'meetings.lobby.waiting'));
+
+        state = 'admitted';
+        await act(async () => vi.advanceTimersByTime(3000));
+        await vi.waitFor(() => expect(FakeRoom.last?.connect).toHaveBeenCalledWith('wss://media.test', 't'));
+
+        expect(asked.map((each) => each.url)).toEqual([link, own.state_url, own.token_url]);
+        expect(screen.getByRole('region', { name: text(locale, 'meetings.room.label') })).toBeTruthy();
+    });
+
+    it('shows the field a refused arrival names, and that a turned-away guest wasn’t let in', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        inLocale(locale);
+        let refuse = true;
+        serve((request) => {
+            if (request.url === link) {
+                return refuse
+                    ? {
+                          status: 422,
+                          body: { message: 'x', errors: { consent: ['Confirm that you read the privacy notice.'] } },
+                      }
+                    : { status: 201, body: { guest: { ...charles, state: 'waiting' }, ...own } };
+            }
+            return { status: 200, body: { state: 'turned_away' } };
+        });
+        render(<Guest meeting={meeting(5)} arrive_url={link} />);
+
+        await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
+        expect(screen.getByRole('alert').textContent).toBe(text(locale, 'meetings.errors.guest_consent_required'));
+
+        refuse = false;
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
+        await act(async () => vi.advanceTimersByTime(3000));
+
+        expect(screen.getByRole('status').textContent).toBe(text(locale, 'meetings.lobby.turned_away'));
+    });
+
+    it('says when the link has run out', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 410, body: { message: 'This link has expired. Ask the host for a new one.' } }));
+        render(<Guest meeting={meeting(5)} arrive_url={link} />);
+
+        await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
+
+        expect(screen.getByRole('status').textContent).toBe(text(locale, 'meetings.lobby.expired'));
+    });
+});

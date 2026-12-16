@@ -15,6 +15,7 @@ use crate::refused::invalid;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingAbility"))]
 pub enum MeetingAbility {
     /// Use meetings at all: join the meetings they take part in, start a huddle in their conversations, call.
     Use,

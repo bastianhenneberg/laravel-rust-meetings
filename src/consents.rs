@@ -18,6 +18,7 @@ use crate::{Attendee, GuestId, MeetingId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingConsentKind"))]
 pub enum ConsentKind {
     /// That the meeting is recorded, their sound and picture among it.
     Recording,
@@ -28,12 +29,15 @@ pub enum ConsentKind {
 /// A consent given and not withdrawn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingConsent"))]
 pub struct Consent {
     /// Who gave it.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub attendee: Attendee,
     /// To what.
     pub kind: ConsentKind,
     /// When.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub given_at: Timestamp,
 }
 

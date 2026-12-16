@@ -7,6 +7,8 @@
 pub(crate) mod channels;
 pub(crate) mod guests;
 pub(crate) mod meetings;
+#[cfg(feature = "ui")]
+pub(crate) mod pages;
 pub(crate) mod webhook;
 
 use std::marker::PhantomData;

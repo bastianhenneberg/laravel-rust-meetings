@@ -17,8 +17,8 @@ use crate::messages::{ANSWER_INVALID, CALL_TO_ONESELF, CONTEXT_INCOMPLETE};
 use crate::refused::invalid;
 use crate::rows::MeetingRow;
 use crate::{
-    Attendee, CallAnswer, Guest, GuestId, Joined, Meeting, MeetingAccount, MeetingId, MeetingUser, NewMeeting, Present,
-    Shelf, Started,
+    Attendee, CallAnswer, Guest, GuestId, Joined, Meeting, MeetingAccount, MeetingId, MeetingUser, NewMeeting, Shelf,
+    Started,
 };
 
 /// Which meetings of the list: the open ones, the past ones or those that run now, and before which.
@@ -31,7 +31,16 @@ pub(crate) struct ListQuery {
     before: Option<MeetingId>,
 }
 
+impl ListQuery {
+    /// Which shelf it asks for.
+    #[cfg(feature = "ui")]
+    pub(crate) const fn shelf(&self) -> Shelf {
+        self.shelf
+    }
+}
+
 /// `GET /`: a page of the user's meetings, the newest first.
+#[cfg(not(feature = "ui"))]
 pub(crate) async fn index<U: MeetingUser>(
     user: Authenticated<U>,
     Query(asked): Query<ListQuery>,
@@ -142,10 +151,11 @@ pub(crate) async fn called(account: &impl MeetingAccount, input: CallInput) -> l
 }
 
 /// `GET /{meeting}`: the meeting with its participants, and its guests for a host.
+#[cfg(not(feature = "ui"))]
 pub(crate) async fn show<U: MeetingUser>(
     user: Authenticated<U>,
     Params(id): Params<MeetingId>,
-) -> laravel::Result<Json<Present>> {
+) -> laravel::Result<Json<crate::Present>> {
     Ok(Json(crate::meeting(id, &*user).await?))
 }
 

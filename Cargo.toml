@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-meetings"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Meetings for Laravel for Rust applications: huddles, scheduled meetings and calls for people, AI agents and guests, on a media server such as LiveKit."
@@ -26,6 +26,11 @@ ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
 [features]
 # The meetings' tools for MCP clients, on laravel-rust-mcp-access.
 mcp = ["dep:laravel-rust-mcp-access", "laravel-rust-chat/mcp"]
+# The meetings' pages, rendered with Inertia, the components for the application's frame, and `laravel meetings:ui`.
+# Without it the same routes answer JSON.
+ui = ["laravel-rust/inertia", "dep:laravel-rust-wayfinder", "typescript", "laravel-rust-chat/ui"]
+# `ts_rs::TS` for the types the pages show, with a `Meeting` prefix (`Meeting`, `MeetingPresent`, …).
+typescript = ["dep:ts-rs", "laravel-rust-chat/typescript"]
 
 [dependencies]
 laravel-rust = { version = "0.3.0", default-features = false, features = ["database"] }
@@ -47,6 +52,10 @@ sha2 = "0.11"
 base64 = "0.23"
 # Our own MCP server with tokens, areas and its log (MIT), as the other Laravel for Rust packages use it.
 laravel-rust-mcp-access = { version = "0.10.1", optional = true }
+# ts-rs (MIT), as the chat and an application's own page types: the types the pages show, for `wayfinder:generate`.
+ts-rs = { version = "12", optional = true }
+# The props of the pages as typed structs (MIT, ours, the companion of the framework's Inertia).
+laravel-rust-wayfinder = { version = "0.3.5", optional = true }
 
 [dev-dependencies]
 # The tests run on every database the framework supports.

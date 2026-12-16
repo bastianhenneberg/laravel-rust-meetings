@@ -58,6 +58,8 @@ mod provider;
 mod refused;
 mod reports;
 mod rows;
+#[cfg(feature = "ui")]
+mod ui;
 
 pub use application::{MeetingAbility, MeetingAccount, MeetingDirectory, MeetingUser};
 pub use attending::{CallAnswer, JOIN_TOKEN_SECONDS, Joined, answer_call, end, invite, join, remove};
@@ -85,11 +87,29 @@ pub use meeting::{
 pub use messages::*;
 pub use provider::MeetingsServiceProvider;
 pub use refused::{NotNow, Refused};
+#[cfg(feature = "ui")]
+pub use ui::{LIVEKIT_CLIENT, assert_ui_current};
 
 use laravel::auth::Authenticate;
 use laravel::broadcast::Channels;
 use laravel::http::middleware::{LimitBody, PreventRequestForgery, Throttle};
 use laravel::prelude::*;
+
+/// The account the routes serve: a [`MeetingUser`], and with the feature `ui` an account of the chat too, whose
+/// conversation of the meeting the room shows beside the videos.
+#[cfg(feature = "ui")]
+pub trait MeetingRoutesUser: MeetingUser + laravel_rust_chat::ChatUser {}
+
+#[cfg(feature = "ui")]
+impl<U: MeetingUser + laravel_rust_chat::ChatUser> MeetingRoutesUser for U {}
+
+/// The account the routes serve: a [`MeetingUser`], and with the feature `ui` an account of the chat too, whose
+/// conversation of the meeting the room shows beside the videos.
+#[cfg(not(feature = "ui"))]
+pub trait MeetingRoutesUser: MeetingUser {}
+
+#[cfg(not(feature = "ui"))]
+impl<U: MeetingUser> MeetingRoutesUser for U {}
 
 /// How often one address may ask to join as a guest, against a lobby flooded with names.
 const ARRIVALS_PER_MINUTE: u32 = 10;
@@ -109,7 +129,7 @@ const ARRIVALS_PER_MINUTE: u32 = 10;
 ///
 /// - `/guests/…` opens only with the signed address of a guest link, which a host hands out: `410` once it ran out.
 /// - `POST /webhooks/media` takes the media server's reports, and only with its signature: `401` without.
-pub fn routes<U: MeetingUser>(route: &mut Router) {
+pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
     use MeetingAbility::{InviteGuests, Schedule, Use};
     use http::{Allows, guests, meetings, webhook};
 
@@ -118,12 +138,20 @@ pub fn routes<U: MeetingUser>(route: &mut Router) {
         .middleware(Allows::<U>::to(Use))
         .middleware(LimitBody::bytes(http::BODY_LIMIT))
         .group(|route| {
+            #[cfg(feature = "ui")]
+            route.get("", http::pages::index::<U>);
+            #[cfg(not(feature = "ui"))]
             route.get("", meetings::index::<U>);
             route
                 .post("", meetings::store::<U>)
                 .middleware(Allows::<U>::to(Schedule));
             route.post("/huddles", meetings::store_huddle::<U>);
             route.post("/calls", meetings::store_call::<U>);
+            #[cfg(feature = "ui")]
+            route.get("/{meeting}", http::pages::show::<U>);
+            #[cfg(feature = "ui")]
+            route.get("/{meeting}/room", http::pages::room::<U>);
+            #[cfg(not(feature = "ui"))]
             route.get("/{meeting}", meetings::show::<U>);
             route.post("/{meeting}/token", meetings::store_token::<U>);
             route.put("/{meeting}/answer", meetings::update_answer::<U>);

@@ -20,6 +20,7 @@ pub const PER_PAGE: u64 = 50;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingShelf"))]
 pub enum Shelf {
     /// Those that run now or haven't started: huddles and calls that haven't ended, and scheduled meetings to come.
     /// A scheduled meeting that never started is open until its planned end, or a day after its planned start.
@@ -38,6 +39,7 @@ const UNSTARTED_OPEN_HOURS: i64 = 24;
 /// A meeting as one of its participants sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingPresent"))]
 pub struct Present {
     /// The meeting.
     pub meeting: Meeting,

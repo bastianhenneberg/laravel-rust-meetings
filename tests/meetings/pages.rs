@@ -1,0 +1,311 @@
+//! The meetings' pages of the `ui` feature: what each shows the reader, in how many statements, and the chat beside
+//! the room. Who may not, or doesn't take part, are the routes' tests; the same routes answer JSON there.
+
+use laravel::broadcast;
+use laravel::testing::prelude::*;
+use laravel_rust_chat::Title;
+use laravel_rust_meetings::{MeetingAccount, NewMeeting, end, join, schedule, start_huddle};
+use serde_json::{Value, json};
+
+use crate::guests::{link, open_to_guests};
+use crate::measuring::{recording, taken};
+use crate::web::{self, User};
+
+fn person(user: &User) -> Value {
+    json!({ "kind": "person", "id": user.id })
+}
+
+/// The types the pages read their props from, as `wayfinder:generate` writes them into an application: checked in at
+/// `resources/js/wayfinder`, so the pages are type-checked here. `MEETINGS_BLESS=1` writes them anew.
+#[laravel::test(app = web::create_app)]
+async fn the_types_of_the_pages_are_current(app: Application) -> laravel::Result<()> {
+    let command = if std::env::var_os("MEETINGS_BLESS").is_some() {
+        "wayfinder:generate"
+    } else {
+        "wayfinder:generate --check"
+    };
+
+    app.command(command).await.assert_successful();
+    Ok(())
+}
+
+// The list names who created each meeting and offers what the reader may do; three statements however many meetings:
+// the page, and the names the application reads in one go. A huddle the reader isn't in yet runs on its own shelf.
+#[laravel::test(app = web::create_app)]
+async fn the_list_shows_the_shelf_with_who_created_each(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    for _ in 0..20 {
+        schedule(
+            ada.member(),
+            NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]),
+        )
+        .await?;
+    }
+    let huddle = start_huddle(crate::common::group_of(&ada, &[&grace]).await?, grace.member())
+        .await?
+        .meeting;
+    let statements = recording();
+
+    app.get("/meetings")
+        .acting_as(&grace)
+        .await
+        .assert_inertia()
+        .component("vendor/meetings/Index")
+        .equals("me", person(&grace))
+        .equals("shelf", "open")
+        .has_count("meetings", 21)
+        .equals("meetings.0.id", huddle.id.get())
+        .equals("meetings.0.kind", "instant")
+        .equals("meetings.1.title", "Review")
+        .has_count("people", 2)
+        .contains(
+            "people",
+            json!({ "member": person(&ada), "name": "Ada", "avatar_url": null }),
+        )
+        .equals("abilities", json!([]))
+        .equals("people_url", "http://localhost/chat/people")
+        .equals("base", "http://localhost/meetings")
+        .etc();
+    let reading = taken(&statements);
+    app.get("/meetings?shelf=running")
+        .acting_as(&ada)
+        .await
+        .assert_inertia()
+        .equals("shelf", "running")
+        .has_count("meetings", 1)
+        .equals("meetings.0.id", huddle.id.get())
+        .equals("abilities", json!(["schedule", "invite_guests"]))
+        .etc();
+
+    assert!(reading <= 3, "{reading} statements");
+    Ok(())
+}
+
+// Before the room, a participant sees the meeting with its participants by name; a host sees its guests, a member
+// none.
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_shows_its_participants_by_name_and_its_guests_to_a_host(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let (ada, id) = open_to_guests().await?;
+    let grace = User::using("Grace").await?;
+    laravel_rust_meetings::invite(id, &ada, &[grace.member()]).await?;
+    let statements = recording();
+
+    app.get(format!("/meetings/{id}"))
+        .acting_as(&ada)
+        .await
+        .assert_inertia()
+        .component("vendor/meetings/Show")
+        .equals("present.meeting.title", "Office hour")
+        .equals("present.role", "host")
+        .equals("present.guests", json!([]))
+        .has_count("present.participants", 2)
+        .has_count("people", 2)
+        .contains(
+            "people",
+            json!({ "member": person(&grace), "name": "Grace", "avatar_url": null }),
+        )
+        .equals("abilities", json!(["schedule", "invite_guests"]))
+        .etc();
+    let reading = taken(&statements);
+    app.get(format!("/meetings/{id}"))
+        .acting_as(&grace)
+        .await
+        .assert_inertia()
+        .equals("present.role", "member")
+        .equals("present.guests", Value::Null)
+        .etc();
+    app.get(format!("/meetings/{id}"))
+        .acting_as(&User::using("Alan").await?)
+        .await
+        .assert_not_found();
+
+    assert!(reading <= 6, "{reading} statements");
+    Ok(())
+}
+
+// The room comes at once, and the meeting's chat right after it: the group of its participants, with its newest
+// messages. A meeting that ended has no room any more.
+#[laravel::test(app = web::create_app)]
+async fn the_room_brings_the_meetings_chat_right_after_the_page(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let meeting = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]),
+    )
+    .await?;
+    let conversation = meeting.conversation_id.unwrap();
+    laravel_rust_chat::send(
+        conversation,
+        grace.member(),
+        laravel_rust_chat::NewMessage::text(laravel_rust_chat::Body::parse("Agenda?")?),
+    )
+    .await?;
+    let id = meeting.id;
+
+    let page = app
+        .get(format!("/meetings/{id}/room"))
+        .acting_as(&grace)
+        .await
+        .assert_inertia();
+    page.component("vendor/meetings/Room")
+        .equals("present.meeting.id", id.get())
+        .deferred("default", &["chat"])
+        .missing("chat")
+        .etc();
+    page.load_deferred_props()
+        .await
+        .equals("chat.opened.conversation.id", conversation.get())
+        .equals("chat.opened.messages.messages.0.body", "Agenda?")
+        .equals("chat.me.member", person(&grace))
+        .equals("chat.base", "http://localhost/chat")
+        .etc();
+
+    join(id, &ada).await?;
+    end(id, &ada).await?;
+    app.get(format!("/meetings/{id}/room"))
+        .acting_as(&grace)
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+// Who left the meeting's group sees the room without the chat; a huddle's chat is the conversation it runs in, which a
+// member comes into as the page's button does, by starting it again.
+#[laravel::test(app = web::create_app)]
+async fn the_room_has_no_chat_for_who_left_it_and_a_huddle_has_its_conversation(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let conversation = crate::common::group_of(&ada, &[&grace]).await?;
+    let huddle = start_huddle(conversation, ada.member()).await?.meeting.id;
+    start_huddle(conversation, grace.member()).await?;
+    let meeting = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]),
+    )
+    .await?;
+    let group = meeting.conversation_id.unwrap();
+    laravel_rust_chat::remove_member(group, grace.member(), grace.member()).await?;
+
+    app.get(format!("/meetings/{huddle}/room"))
+        .acting_as(&grace)
+        .await
+        .assert_inertia()
+        .load_deferred_props()
+        .await
+        .equals("chat.opened.conversation.id", conversation.get())
+        .etc();
+    app.get(format!("/meetings/{}/room", meeting.id))
+        .acting_as(&grace)
+        .await
+        .assert_inertia()
+        .load_deferred_props()
+        .await
+        .equals("chat", Value::Null)
+        .etc();
+    Ok(())
+}
+
+// A guest link opens the lobby, which asks to join at the address it came by; a changed one opens nothing.
+#[laravel::test(app = web::create_app)]
+async fn a_guest_link_opens_the_lobby(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let (ada, id) = open_to_guests().await?;
+    let link = link(&app, &ada, id, None).await;
+
+    app.get(&link)
+        .await
+        .assert_inertia()
+        .component("vendor/meetings/Guest")
+        .equals("meeting.title", "Office hour")
+        .equals("arrive_url", format!("http://localhost{link}"))
+        .etc();
+    app.get(link.replacen("signature=", "signature=0", 1))
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+/// The fields `resources/js/vendor/meetings/answers.ts` declares for the answer type `name`.
+fn declared(name: &str) -> Vec<String> {
+    let file = include_str!("../../resources/js/vendor/meetings/answers.ts");
+    let start = file
+        .find(&format!("export type {name} = {{"))
+        .unwrap_or_else(|| panic!("answers.ts declares no {name}"));
+    let body = &file[start..];
+    let body = &body[body.find('{').unwrap() + 1..body.find("};").unwrap()];
+    let mut fields: Vec<String> = body
+        .split(';')
+        .filter_map(|field| Some(field.split_once(':')?.0.trim().to_owned()))
+        .collect();
+    fields.sort();
+    fields
+}
+
+/// The fields of the JSON object `answer`.
+fn sent(answer: &Value) -> Vec<String> {
+    let mut fields: Vec<String> = answer.as_object().unwrap().keys().cloned().collect();
+    fields.sort();
+    fields
+}
+
+// The answers the pages read without a page's props are declared by hand: they keep to what the routes send.
+#[laravel::test(app = web::create_app)]
+async fn the_answers_the_pages_read_are_declared_as_they_are_sent(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let (ada, id) = open_to_guests().await?;
+    let grace = User::using("Grace").await?;
+    let conversation = crate::common::group_of(&ada, &[&grace]).await?;
+    let link = link(&app, &ada, id, None).await;
+    let call = |method: &'static str, path: String, body: Option<Value>| {
+        let app = &app;
+        let ada = &ada;
+        async move { crate::web::send(app, method, &path, Some(ada), body).await.json() }
+    };
+
+    let arrived = crate::guests::arrive(&app, &link, "Charles").await;
+    let state_url = crate::guests::path_of(arrived["state_url"].as_str().unwrap());
+    let standing = app.get(state_url).header("accept", "application/json").await.json();
+    let answers = [
+        (
+            "MeetingJoined",
+            call("POST", format!("/meetings/{id}/token"), None).await,
+        ),
+        (
+            "MeetingStarted",
+            call(
+                "POST",
+                "/meetings/huddles".into(),
+                Some(json!({ "conversation": conversation.get() })),
+            )
+            .await,
+        ),
+        (
+            "MeetingInvitedNow",
+            call(
+                "POST",
+                format!("/meetings/{id}/participants"),
+                Some(json!({ "members": [format!("p:{}", grace.id)] })),
+            )
+            .await,
+        ),
+        (
+            "MeetingGuestLink",
+            call("POST", format!("/meetings/{id}/guest-link"), Some(json!({}))).await,
+        ),
+        ("MeetingArrived", arrived),
+        ("MeetingStanding", standing),
+    ];
+
+    for (name, answer) in answers {
+        assert_eq!(sent(&answer), declared(name), "{name}: {answer}");
+    }
+    Ok(())
+}
