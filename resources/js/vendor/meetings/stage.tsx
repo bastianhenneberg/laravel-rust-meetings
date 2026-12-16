@@ -9,7 +9,8 @@ import { ChevronIcon, MicrophoneIcon } from './icons';
 import { type Reaction } from './signals';
 
 // What the room shows of its people: their cameras and screens as tiles, a page of them at a time. A tile that isn't
-// shown has no element for its video, so the client subscribes to none it doesn't draw.
+// shown has no element for its video: the client stays subscribed, but with adaptive stream the media server pauses
+// a video no element shows, so a page of nine receives nine.
 
 /** Every camera in pages, or the one who speaks large with the others beside. */
 export type View = 'grid' | 'speaker';
