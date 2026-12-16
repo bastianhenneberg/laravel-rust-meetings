@@ -142,6 +142,10 @@ in einem Job der Warteschlange (`TellMediaServer`), nachdem die Änderung festge
 darauf, und ein Medienserver, der kurz nicht erreichbar ist, wird erneut gefragt. Einen Anruf, der ausklingelt,
 markiert der Job `MarkMissed` als verpasst. Lass einen Queue-Worker laufen.
 
+Der Client im Browser, livekit-client, schickt sein Beitritts-Token in der Query der WebSocket-Adresse (`access_token`).
+Lass den Proxy vor LiveKit seine Anfragen ohne Query protokollieren, oder mit herausgeschnittenem Token, wie bei
+signierten Links: Wer ein Token im Protokoll liest, kommt damit bis zu seinem Ablauf in den Raum.
+
 ## Was die Anwendung beantwortet
 
 Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:

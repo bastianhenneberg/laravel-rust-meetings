@@ -133,6 +133,10 @@ The package tells the media server what a change means for its room, closing it 
 job (`TellMediaServer`) after the change is committed: the request doesn't wait for it, and a media server that is down
 for a moment is asked again. A call that rings out is marked by the job `MarkMissed`. Run a queue worker.
 
+The browser's client, livekit-client, sends its join token in the query of the WebSocket address (`access_token`).
+Let the proxy in front of LiveKit log its requests without the query, or with the token cut out, as it does for
+signed links: a token in a log lets whoever reads it into the room until it expires.
+
 ## What the application answers
 
 The application gives the package its accounts and its rights:
