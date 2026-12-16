@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useEffect } from 'react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { type ChatEmbedded, type PageProps } from '@/wayfinder/pages';
@@ -122,6 +123,35 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         await waitFor(() => expect(screen.queryByText(text(locale, 'meetings.room.failed'))).toBeNull());
         expect(screen.getByText(text(locale, 'meetings.room.alone'))).toBeTruthy();
         expect(visits()).not.toHaveBeenCalled();
+    });
+
+    it('keeps the meeting’s chat listening while its panel is closed, so it opens with what came meanwhile', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        const chat = { base: '/chat' } as unknown as ChatEmbedded;
+        const mounted = vi.fn();
+        function Panel() {
+            useEffect(mounted, []);
+            return <p>the chat</p>;
+        }
+        render(
+            <MeetingSlots.Provider value={{ chatPanel: () => <Panel /> }}>
+                <Room {...props({ chat })} />
+            </MeetingSlots.Provider>,
+        );
+        await connected();
+
+        expect(mounted).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('complementary')).toBeNull();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.chat') }));
+        expect(screen.getByRole('complementary', { name: text(locale, 'meetings.room.chat') }).textContent).toContain(
+            'the chat',
+        );
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.people') }));
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.chat') }));
+
+        expect(mounted).toHaveBeenCalledTimes(1);
     });
 
     it('says when a host ended the meeting, and lets a host end it', async () => {

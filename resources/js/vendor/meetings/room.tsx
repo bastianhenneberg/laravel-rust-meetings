@@ -287,13 +287,14 @@ export function MeetingRoom({
                     )}
                     <Sounds participants={[...room.remoteParticipants.values()]} />
                 </div>
-                {shownPanel && (
+                {(shownPanel ?? panels.chat) && (
                     <aside
-                        aria-label={panelTitle[shownPanel]}
+                        hidden={!shownPanel}
+                        aria-label={shownPanel ? panelTitle[shownPanel] : undefined}
                         className="fixed inset-0 z-40 flex min-h-0 flex-col gap-2 bg-background p-3 md:static md:z-auto md:w-96 md:rounded-lg md:border md:p-3"
                     >
                         <div className="flex items-center justify-between gap-2">
-                            <h2 className="font-medium">{panelTitle[shownPanel]}</h2>
+                            <h2 className="font-medium">{shownPanel && panelTitle[shownPanel]}</h2>
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -305,7 +306,12 @@ export function MeetingRoom({
                             </Button>
                         </div>
                         <div className="min-h-0 flex-1 overflow-y-auto">
-                            {shownPanel === 'chat' && panels.chat}
+                            {/* The chat stays while the room is open, so it hears what is written meanwhile. */}
+                            {panels.chat && (
+                                <div hidden={shownPanel !== 'chat'} className="h-full">
+                                    {panels.chat}
+                                </div>
+                            )}
                             {shownPanel === 'people' && panels.people}
                             {shownPanel === 'devices' && (
                                 <Suspense fallback={null}>
