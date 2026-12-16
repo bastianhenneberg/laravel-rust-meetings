@@ -261,9 +261,9 @@ Knopf dafür an; und der Bildschirm eines Handys bleibt an, solange der Raum off
 Was die Anwendung in ihren eigenen Rahmen setzt, kommt aus `resources/js/vendor/meetings/`:
 
 - `IncomingCall` (`ringing.tsx`): der Anruf, der klingelt, über jeder Seite, mit wer anruft; Annehmen öffnet den Raum.
-- `RunningMeetings` und `RunningBadge` (`running.tsx`): ein Banner, solange Besprechungen der Person laufen, und ihre
-  Zahl neben dem Menüeintrag, aus `meetings_of(member, Shelf::Running, None)`, das die Anwendung ihren Seiten
-  mitgibt.
+- `RunningMeetings` (`running.tsx`): ein Banner, solange Besprechungen der Person laufen, aus
+  `meetings_of(member, Shelf::Running, None)`, das die Anwendung ihren Seiten mitgibt; ihre Zahl neben dem
+  Menüeintrag zeigt die Anwendung selbst, damit der Rahmen jeder Seite die Texte der Besprechungen nicht lädt.
 - `HuddleButton` (`huddle.tsx`): für den Kopf einer Unterhaltung, über die `ChatSlots` des Chats.
 - `MeetingSlots` (`slots.tsx`): Die Anwendung reicht dem Raum das `ConversationPanel` des Chats, damit die
   Besprechungen keinen eigenen Chat mitbringen.

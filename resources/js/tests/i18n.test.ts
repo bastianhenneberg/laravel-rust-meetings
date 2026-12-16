@@ -17,7 +17,33 @@ function serverMessages(): [string, string][] {
         .map(([, name, text]) => [name.toLowerCase(), text]);
 }
 
+/** The package's code that shows texts: of its wording, only what follows the tables of texts. */
+const code = Object.entries(
+    import.meta.glob(['../vendor/meetings/*.{ts,tsx}', '../pages/vendor/meetings/*.tsx'], {
+        query: '?raw',
+        import: 'default',
+        eager: true,
+    }) as Record<string, string>,
+)
+    .map(([path, text]) => (path.endsWith('/i18n.ts') ? text.slice(text.indexOf('export const messages')) : text))
+    .join('\n');
+
 describe('the wording', () => {
+    it('uses every text it has', () => {
+        const built = [...code.matchAll(/`(meetings\.[a-z_.]+\.)\$\{/g)].map(([, prefix]) => prefix);
+        const answered = serverMessages().map(([name]) => `meetings.errors.${name}`);
+        const unused = Object.keys(messages.en).filter((key) => {
+            const counted = key.replace(/_(one|other)$/, '');
+            return !(
+                code.includes(`'${key}'`) ||
+                code.includes(`'${counted}'`) ||
+                built.some((prefix) => key.startsWith(prefix)) ||
+                answered.includes(key)
+            );
+        });
+        expect(unused).toEqual([]);
+    });
+
     it('has every text in German and English, and no empty one', () => {
         expect(Object.keys(messages.de).sort()).toEqual(Object.keys(messages.en).sort());
         for (const locale of ['de', 'en']) {

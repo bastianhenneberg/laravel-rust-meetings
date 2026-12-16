@@ -247,9 +247,9 @@ while the room is open.
 What the application puts into its own frame comes from `resources/js/vendor/meetings/`:
 
 - `IncomingCall` (`ringing.tsx`): the call that rings, over every page, with who calls; it opens the room on accept.
-- `RunningMeetings` and `RunningBadge` (`running.tsx`): a banner while the reader's meetings run, and their count
-  beside the menu entry, from `meetings_of(member, Shelf::Running, None)`, which the application shares with its
-  pages.
+- `RunningMeetings` (`running.tsx`): a banner while the reader's meetings run, from
+  `meetings_of(member, Shelf::Running, None)`, which the application shares with its pages; their count beside the
+  menu entry is the application's own, so the frame of every page doesn't load the meetings' texts.
 - `HuddleButton` (`huddle.tsx`): for the head of a conversation, through the chat's `ChatSlots`.
 - `MeetingSlots` (`slots.tsx`): the application hands the room the chat's `ConversationPanel`, so the meetings carry
   no chat of their own.

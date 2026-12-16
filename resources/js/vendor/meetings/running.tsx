@@ -1,6 +1,5 @@
 import { router } from '@inertiajs/react';
 
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { type Meeting } from '@/wayfinder/pages';
 
@@ -60,18 +59,5 @@ export function RunningMeetings({
                 {t('meetings.join')}
             </Button>
         </aside>
-    );
-}
-
-/** How many meetings of the reader run, beside the menu entry; nothing while none run. */
-export function RunningBadge({ count }: { count: number }) {
-    const { tc } = useTranslation();
-    if (count === 0) {
-        return null;
-    }
-    return (
-        <Badge aria-label={tc('meetings.badge', count)} className="ml-auto">
-            {count}
-        </Badge>
     );
 }

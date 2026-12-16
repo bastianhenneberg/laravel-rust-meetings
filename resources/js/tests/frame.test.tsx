@@ -4,7 +4,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 import { HuddleButton } from '../vendor/meetings/huddle';
 import { IncomingCall } from '../vendor/meetings/ringing';
-import { RunningBadge, RunningMeetings } from '../vendor/meetings/running';
+import { RunningMeetings } from '../vendor/meetings/running';
 import { ada, base, grace, hear, inLocale, meeting, serve, text, toasts, visits } from './meetings';
 
 // What the application puts into its frame on every page: the call that rings, the banner of running meetings and
@@ -114,9 +114,6 @@ describe.each(['de', 'en'])('the meetings in the application’s frame in %s', (
         );
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.join') }));
         expect(visits()).toHaveBeenCalledWith(`${base}/4/room`);
-
-        render(<RunningBadge count={2} />);
-        expect(screen.getByLabelText(text(locale, 'meetings.badge_other', { count: 2 })).textContent).toBe('2');
     });
 
     it('starts a huddle in a conversation and opens its room', async () => {

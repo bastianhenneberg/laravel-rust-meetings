@@ -15,7 +15,7 @@ All notable changes to this crate are documented here. The format follows
 - The shelf `Shelf::Running`: the meetings that run now, with the huddles of the member's conversations they haven't
   joined. `GET /` and the MCP tool `meetings_list` take it as `shelf`.
 - With the feature `ui`: the pages `vendor/meetings/Index`, `Show`, `Room` and `Guest`, the components
-  `IncomingCall`, `RunningMeetings`, `RunningBadge`, `HuddleButton` and `MeetingSlots`, the route `GET /{meeting}/room`,
+  `IncomingCall`, `RunningMeetings`, `HuddleButton` and `MeetingSlots`, the route `GET /{meeting}/room`,
   and `laravel meetings:ui` with `assert_ui_current`, which checks for livekit-client at `LIVEKIT_CLIENT`. The room
   pages its cameras (nine at a desk, four on a phone), has a speaker view and shows a shared screen large; raised
   hands and reactions over the data channel; switching devices in the room; a button for sound a browser holds back;

@@ -50,7 +50,6 @@ function FirstMessage({ meetingId, api, onSent }: { meetingId: number; api: Meet
     );
 }
 
-/** The room of a meeting, with its chat and its people beside the videos. */
 /** A host's button that ends the meeting for everyone, once they say so again beside it. */
 function EndForEveryone({ onEnd }: { onEnd: () => void }) {
     const { t } = useTranslation();
@@ -86,6 +85,7 @@ function EndForEveryone({ onEnd }: { onEnd: () => void }) {
     );
 }
 
+/** The room of a meeting, with its chat and its people beside the videos. */
 export default function Room({ me, present, people, base, chat }: PageProps<'vendor/meetings/Room'>) {
     const { t } = useTranslation();
     const refused = useRefusalToast();
