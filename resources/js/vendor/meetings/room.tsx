@@ -136,7 +136,7 @@ function Tile({
     const microphone = participant.getTrackPublication(Track.Source.Microphone);
     const muted = !microphone || microphone.isMuted;
     const screen = source === Track.Source.ScreenShare;
-    const label = screen ? t('meetings.room.screen_of', { name }) : name;
+    const label = screen ? (local ? t('meetings.room.own_screen') : t('meetings.room.screen_of', { name })) : name;
     const identity = participant.identity;
 
     return (

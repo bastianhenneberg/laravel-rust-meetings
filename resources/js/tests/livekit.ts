@@ -16,8 +16,15 @@ export class FakeParticipant {
         readonly name = '',
     ) {}
 
-    getTrackPublication() {
-        return undefined;
+    private readonly published = new Map<string, unknown>();
+
+    getTrackPublication(source: string) {
+        return this.published.get(source);
+    }
+
+    /** Shows the participant's screen, as a track the room may attach to its element. */
+    shareScreen() {
+        this.published.set('screen_share', { isMuted: false, track: { attach: vi.fn(), detach: vi.fn() } });
     }
 
     async setMicrophoneEnabled(on: boolean) {

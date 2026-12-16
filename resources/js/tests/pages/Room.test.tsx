@@ -58,6 +58,25 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(screen.queryByText(text(locale, 'meetings.room.alone'))).toBeNull();
     });
 
+    it('names the reader’s own screen as theirs, and another’s by their name', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+
+        act(() => {
+            FakeRoom.last.arrive('p:2');
+            FakeRoom.last.localParticipant.shareScreen();
+            FakeRoom.last.remoteParticipants.get('p:2')?.shareScreen();
+            FakeRoom.last.emit('trackSubscribed');
+        });
+
+        expect(screen.getByRole('figure', { name: text(locale, 'meetings.room.own_screen') })).toBeTruthy();
+        expect(
+            screen.getByRole('figure', { name: text(locale, 'meetings.room.screen_of', { name: 'Grace Hopper' }) }),
+        ).toBeTruthy();
+    });
+
     it('goes back to the meeting when the reader leaves, or the media server lets them go', async () => {
         inLocale(locale);
         serve(() => ({ status: 200, body: joined }));
