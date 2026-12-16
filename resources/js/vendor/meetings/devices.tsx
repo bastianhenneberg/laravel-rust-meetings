@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 
@@ -34,7 +34,7 @@ export function DeviceCheck() {
     const [choice, setChoice] = useState(chosenDevices);
     const [access, setAccess] = useState<Access>('asking');
     const [level, setLevel] = useState(0);
-    const video = useRef<HTMLVideoElement>(null);
+    const [shown, setShown] = useState<MediaStream | null>(null);
 
     useEffect(() => {
         if (!navigator.mediaDevices?.getUserMedia) {
@@ -54,9 +54,7 @@ export function DeviceCheck() {
                     return;
                 }
                 setAccess('granted');
-                if (video.current) {
-                    video.current.srcObject = granted;
-                }
+                setShown(granted);
                 if (granted.getAudioTracks().length > 0 && typeof AudioContext !== 'undefined') {
                     context = new AudioContext();
                     const analyser = context.createAnalyser();
@@ -80,6 +78,7 @@ export function DeviceCheck() {
             cancelAnimationFrame(frame);
             void context?.close();
             stream?.getTracks().forEach((track) => track.stop());
+            setShown(null);
         };
     }, [choice.camera, choice.microphone]);
 
@@ -92,9 +91,13 @@ export function DeviceCheck() {
     return (
         <div className="grid gap-3">
             <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-muted">
-                {choice.camera && access === 'granted' ? (
+                {choice.camera && access === 'granted' && shown ? (
                     <video
-                        ref={video}
+                        ref={(element) => {
+                            if (element && element.srcObject !== shown) {
+                                element.srcObject = shown;
+                            }
+                        }}
                         aria-label={t('meetings.devices.preview')}
                         autoPlay
                         muted
