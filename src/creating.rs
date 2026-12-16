@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::events::MeetingCreated;
 use crate::jobs::MarkMissed;
-use crate::locking::{ATTEMPTS, now};
+use crate::locking::{ATTEMPTS, lock_on_sqlite, now};
 use crate::media::RoomName;
 use crate::messages::{CALL_TO_ONESELF, ENDS_BEFORE_START, TOO_MANY_INVITED};
 use crate::refused::invalid;
@@ -142,6 +142,7 @@ pub async fn start_huddle(conversation: ConversationId, by: Member) -> laravel::
     let present = laravel_rust_chat::conversation(conversation, by).await?;
     let others: Vec<Member> = present.members.into_iter().filter(|member| *member != by).collect();
     let running = db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        lock_conversation(conversation).await?;
         if let Some(id) = running_in(conversation).await? {
             return Ok(Running::Existing(id));
         }
@@ -156,15 +157,7 @@ pub async fn start_huddle(conversation: ConversationId, by: Member) -> laravel::
             is_new: true,
         })))
     })
-    .await;
-    let running = match running {
-        Ok(running) => running,
-        // Another member started one at the same moment, and the database kept theirs.
-        Err(error) if db::is_unique_violation(&error) => {
-            Running::Existing(running_in(conversation).await?.or_abort(404)?)
-        }
-        Err(error) => return Err(error),
-    };
+    .await?;
     match running {
         Running::New(started) => Ok(*started),
         Running::Existing(id) => Ok(Started {
@@ -178,6 +171,20 @@ pub async fn start_huddle(conversation: ConversationId, by: Member) -> laravel::
 enum Running {
     New(Box<Started>),
     Existing(MeetingId),
+}
+
+/// Locks `conversation`'s row of the chat before anything in the transaction reads, so that two members who start a
+/// huddle there at once take turns and the second finds the first's. On SQLite, which has no row locks, a write that
+/// changes nothing takes the database's lock first.
+async fn lock_conversation(conversation: ConversationId) -> laravel::Result<()> {
+    lock_on_sqlite(MeetingId::new(0)).await?;
+    db::table("chat_conversations")
+        .filter(col("id").eq(conversation))
+        .lock_for_update()
+        .value::<i64>("id")
+        .await?
+        .or_abort(404)
+        .map(drop)
 }
 
 /// The huddle that runs in `conversation`, when one does.
