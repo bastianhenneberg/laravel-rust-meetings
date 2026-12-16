@@ -256,6 +256,7 @@ impl MediaServer for LiveKit {
         let mut validation = Validation::new(Algorithm::HS256);
         validation.set_issuer(&[&self.key]);
         validation.set_required_spec_claims(&["exp", "iss"]);
+        validation.validate_nbf = true;
         let key = DecodingKey::from_secret(self.secret.0.as_bytes())
             .ok()
             .ok_or(WebhookRejected)?;

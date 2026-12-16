@@ -111,7 +111,7 @@ room:
 
 Mit `auto_create: false` öffnet LiveKit nur die Räume, die das Paket öffnet; ein aufbewahrtes Token öffnet dann den
 Raum einer beendeten Besprechung nicht wieder. Ein Webhook kommt nur mit einem Token dieses Schlüssels durch, das
-nicht abgelaufen ist und dessen Claim `sha256` der SHA-256 des mitgeschickten Bodys ist; alles
+weder abgelaufen noch zu früh ist und dessen Claim `sha256` der SHA-256 des mitgeschickten Bodys ist; alles
 andere antwortet `401` und ändert nichts. Eine Meldung kommt einmal oder öfter: Wer kam, wer ging und dass ein Raum
 schloss, wird einmal festgehalten, und ein geschlossener Raum beendet seine Besprechung. Wer ohne Platz in der
 Besprechung in den Raum kommt, herausgenommen, abgewiesen oder nie eingelassen, wird wieder herausgenommen, und ein

@@ -222,6 +222,17 @@ async fn a_webhook_whose_signature_doesnt_hold_is_refused(app: Application) -> l
         let claims = STANDARD.encode(json!({ "iss": KEY, "exp": now + 300, "sha256": digest }).to_string());
         format!("{header}.{claims}.")
     };
+    let not_yet = {
+        let now = laravel::now().timestamp().as_second();
+        let digest = STANDARD.encode(Sha256::digest(body.as_bytes()));
+        let claims = json!({ "iss": KEY, "nbf": now + 600, "exp": now + 900, "sha256": digest });
+        jsonwebtoken::encode(
+            &Header::new(Algorithm::HS256),
+            &claims,
+            &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+        )
+        .unwrap()
+    };
 
     let refused = [
         None,
@@ -232,6 +243,7 @@ async fn a_webhook_whose_signature_doesnt_hold_is_refused(app: Application) -> l
         Some(signature(&body, KEY, SECRET, -120)),
         Some(signature(&format!("{body} "), KEY, SECRET, 300)),
         Some(unsigned),
+        Some(not_yet),
     ];
     for authorization in refused {
         webhook(&app, &body, authorization.clone()).await.assert_status(401);
