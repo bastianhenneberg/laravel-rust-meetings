@@ -112,6 +112,14 @@ pub(crate) enum LobbyClosed {
     Expired,
 }
 
+/// What a guest sees of the meeting they came to: its title, none of who set it up or its chat.
+#[derive(Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingForGuests"))]
+struct ForGuests {
+    /// The meeting's title.
+    title: Option<String>,
+}
+
 /// The lobby of `meeting`, where a guest gives their name and waits until a host lets them in, then the room; or, when
 /// it is `closed`, why not, with the status that says so. A link that ran out shows no meeting.
 pub(crate) fn guest(meeting: Option<Meeting>, request: &Request, closed: Option<LobbyClosed>) -> Response {
@@ -122,7 +130,7 @@ pub(crate) fn guest(meeting: Option<Meeting>, request: &Request, closed: Option<
     };
     let mut response = GuestPage {
         arrive_url: request.full_url(),
-        meeting,
+        meeting: meeting.map(|meeting| ForGuests { title: meeting.title }),
         closed,
     }
     .render()
@@ -215,7 +223,7 @@ struct RoomPage {
 #[page("vendor/meetings/Guest")]
 struct GuestPage {
     /// The meeting the link leads to, unless the link ran out.
-    meeting: Option<Meeting>,
+    meeting: Option<ForGuests>,
     /// The signed address the guest came by, where they ask to join.
     arrive_url: String,
     /// Why the lobby lets no one in, when it doesn't.

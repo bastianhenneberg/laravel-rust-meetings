@@ -658,6 +658,15 @@ given_at: string, };
 export type MeetingConsentKind = "recording" | "transcript";
 
 /**
+ * What a guest sees of the meeting they came to: its title, none of who set it up or its chat.
+ */
+export type MeetingForGuests = { 
+/**
+ * The meeting's title.
+ */
+title: string | null, };
+
+/**
  * A guest of a meeting.
  */
 export type MeetingGuest = { 
@@ -797,7 +806,7 @@ export type VendorChatIndex = {
 /** A guest's lobby. */
 export type VendorMeetingsGuest = {
     /** The meeting the link leads to, unless the link ran out. */
-    meeting: Meeting | null;
+    meeting: MeetingForGuests | null;
     /** The signed address the guest came by, where they ask to join. */
     arrive_url: string;
     /** Why the lobby lets no one in, when it doesn't. */

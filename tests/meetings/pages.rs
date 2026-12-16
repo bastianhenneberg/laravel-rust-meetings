@@ -224,7 +224,7 @@ async fn a_guest_link_opens_the_lobby(app: Application) -> laravel::Result<()> {
         .await
         .assert_inertia()
         .component("vendor/meetings/Guest")
-        .equals("meeting.title", "Office hour")
+        .equals("meeting", json!({ "title": "Office hour" }))
         .equals("arrive_url", format!("http://localhost{link}"))
         .equals("closed", Value::Null)
         .etc();
