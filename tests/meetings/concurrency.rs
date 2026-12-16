@@ -9,8 +9,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    CallAnswer, GuestName, GuestState, MarkMissed, MeetingAccount, NewMeeting, admit, answer_call, arrive, call, end,
-    guest_state, join, schedule, start_huddle, turn_away,
+    Attendee, CallAnswer, GuestName, GuestState, MarkMissed, MeetingAccount, NewMeeting, TellMediaServer, admit,
+    answer_call, arrive, call, end, guest_state, join, schedule, start_huddle, turn_away,
 };
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
@@ -116,7 +116,7 @@ async fn two_first_joins_and_letting_a_guest_in_at_once_all_go_through(app: Appl
 async fn letting_a_guest_in_and_turning_them_away_at_once_ends_with_them_away(app: Application) -> laravel::Result<()> {
     fresh(&app).await;
     let _broadcasts = broadcast::fake();
-    let _queue = queue::fake();
+    let queue = queue::fake();
     let ada = User::organizer("Ada").await?;
     let grace = User::organizer("Grace").await?;
     let meeting = schedule(
@@ -152,6 +152,13 @@ async fn letting_a_guest_in_and_turning_them_away_at_once_ends_with_them_away(ap
                 assert_eq!(error.status(), StatusCode::CONFLICT, "round {round}");
                 assert!(admitted_at.is_none(), "round {round}");
             }
+        }
+        // Let in before they were turned away, the guest may have joined: turning them away takes them out.
+        let guest_out = Some(Attendee::Guest(guest.id));
+        if admitted_at.is_some() {
+            queue.assert_pushed_where::<TellMediaServer>(|job| job.removes() == guest_out);
+        } else {
+            queue.assert_not_pushed_where::<TellMediaServer>(|job| job.removes() == guest_out);
         }
     }
     Ok(())
