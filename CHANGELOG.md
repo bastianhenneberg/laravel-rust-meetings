@@ -11,7 +11,8 @@ All notable changes to this crate are documented here. The format follows
 - The meeting's chat: a scheduled meeting opens a group of the chat with its participants, which follows who is
   invited, taken out or leaves; a huddle's is the conversation it runs in. A call opens its group only with the first
   message, titled with the names of who takes part (`send_message`, `POST /{meeting}/messages`, the MCP tool
-  `meeting_message`), and tells the others with the event `ChatOpened`.
+  `meeting_message`), and tells the others with the event `ChatOpened`. Writing there takes the new
+  `MeetingAbility::Chat`; who lacks it sees the room without the chat.
 - The shelf `Shelf::Running`: the meetings that run now, with the huddles of the member's conversations they haven't
   joined. `GET /` and the MCP tool `meetings_list` take it as `shelf`.
 - With the feature `ui`: the pages `vendor/meetings/Index`, `Show`, `Room` and `Guest`, the components

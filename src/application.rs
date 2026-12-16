@@ -25,6 +25,9 @@ pub enum MeetingAbility {
     InviteGuests,
     /// Act as a host in every meeting they take part in.
     Moderate,
+    /// Write in the chat of the meetings they take part in, and see it beside the room: an application with a chat
+    /// answers it as it answers whether someone may use that.
+    Chat,
 }
 
 /// Whoever acts with meetings: a person signed in, or an AI agent through MCP, as a member of the application.

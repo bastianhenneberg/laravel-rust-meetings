@@ -131,7 +131,7 @@ const ARRIVALS_PER_MINUTE: u32 = 10;
 /// - `/guests/…` opens only with the signed address of a guest link, which a host hands out: `410` once it ran out.
 /// - `POST /webhooks/media` takes the media server's reports, and only with its signature: `401` without.
 pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
-    use MeetingAbility::{InviteGuests, Schedule, Use};
+    use MeetingAbility::{Chat, InviteGuests, Schedule, Use};
     use http::{Allows, guests, meetings, webhook};
 
     route
@@ -157,7 +157,9 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             route.post("/{meeting}/token", meetings::store_token::<U>);
             route.put("/{meeting}/answer", meetings::update_answer::<U>);
             route.post("/{meeting}/participants", meetings::store_participants::<U>);
-            route.post("/{meeting}/messages", meetings::store_message::<U>);
+            route
+                .post("/{meeting}/messages", meetings::store_message::<U>)
+                .middleware(Allows::<U>::to(Chat));
             route.delete("/{meeting}/participants/{member}", meetings::destroy_participant::<U>);
             route.post("/{meeting}/end", meetings::store_end::<U>);
             route

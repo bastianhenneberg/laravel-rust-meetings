@@ -67,12 +67,15 @@ fn every_route(m: MeetingId) -> Vec<Route> {
             Some(json!({ "members": ["x:1"] })),
         ),
         route("DELETE", format!("/meetings/{m}/participants/p:999999"), true, None),
-        route(
-            "POST",
-            format!("/meetings/{m}/messages"),
-            true,
-            Some(json!({ "body": "" })),
-        ),
+        Route {
+            ability: MeetingAbility::Chat,
+            ..route(
+                "POST",
+                format!("/meetings/{m}/messages"),
+                true,
+                Some(json!({ "body": "" })),
+            )
+        },
         route("POST", format!("/meetings/{m}/end"), true, None),
         Route {
             ability: MeetingAbility::InviteGuests,
@@ -141,7 +144,7 @@ async fn an_account_that_may_not_use_meetings_is_refused_everywhere(app: Applica
 #[laravel::test(app = web::create_app)]
 async fn a_route_with_an_ability_of_its_own_takes_it(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
-    let ada = User::using("Ada").await?;
+    let ada = User::may_do("Ada", &[MeetingAbility::Use]).await?;
     let organizer = User::organizer("Organizer").await?;
     let m = hosted_by(&organizer).await?;
 

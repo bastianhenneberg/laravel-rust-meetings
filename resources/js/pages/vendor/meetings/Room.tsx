@@ -86,7 +86,7 @@ function EndForEveryone({ onEnd }: { onEnd: () => void }) {
 }
 
 /** The room of a meeting, with its chat and its people beside the videos. */
-export default function Room({ me, present, people, base, chat }: PageProps<'vendor/meetings/Room'>) {
+export default function Room({ me, present, people, abilities, base, chat }: PageProps<'vendor/meetings/Room'>) {
     const { t } = useTranslation();
     const refused = useRefusalToast();
     const { chatPanel } = useMeetingSlots();
@@ -146,18 +146,17 @@ export default function Room({ me, present, people, base, chat }: PageProps<'ven
                 onLeft={toMeeting}
                 waiting={waiting}
                 panels={{
-                    chat:
-                        chat === undefined ? (
-                            <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>
-                        ) : chat && chatPanel ? (
-                            chatPanel(chat)
-                        ) : meeting.kind === 'call' && meeting.conversation_id === null ? (
-                            <FirstMessage meetingId={meeting.id} api={api} onSent={reloadChat} />
-                        ) : (
-                            meeting.conversation_id !== null && (
-                                <p className="text-sm text-muted-foreground">{t('meetings.room.no_chat')}</p>
-                            )
-                        ),
+                    chat: !abilities.includes('chat') ? undefined : chat === undefined ? (
+                        <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>
+                    ) : chat && chatPanel ? (
+                        chatPanel(chat)
+                    ) : meeting.kind === 'call' && meeting.conversation_id === null ? (
+                        <FirstMessage meetingId={meeting.id} api={api} onSent={reloadChat} />
+                    ) : (
+                        meeting.conversation_id !== null && (
+                            <p className="text-sm text-muted-foreground">{t('meetings.room.no_chat')}</p>
+                        )
+                    ),
                     people: (
                         <div className="grid gap-4">
                             <Participants

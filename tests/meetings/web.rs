@@ -124,15 +124,15 @@ impl User {
         .await
     }
 
-    /// An account that may use meetings, and nothing more.
+    /// An account that may use meetings and write in their chat, and nothing more.
     pub async fn using(name: &str) -> laravel::Result<Self> {
-        Self::may_do(name, &[MeetingAbility::Use]).await
+        Self::may_do(name, &[MeetingAbility::Use, MeetingAbility::Chat]).await
     }
 
     /// An account that may schedule meetings and hand out guest links.
     pub async fn organizer(name: &str) -> laravel::Result<Self> {
-        use MeetingAbility::{InviteGuests, Schedule, Use};
-        Self::may_do(name, &[Use, Schedule, InviteGuests]).await
+        use MeetingAbility::{Chat, InviteGuests, Schedule, Use};
+        Self::may_do(name, &[Use, Chat, Schedule, InviteGuests]).await
     }
 }
 

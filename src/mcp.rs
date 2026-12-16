@@ -71,7 +71,7 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_call` | | calls a person or an agent |
 /// | `meeting_answer` | | accepts or declines a call |
 /// | `meeting_invite` | | invites people and agents, as a host |
-/// | `meeting_message` | | writes in the meeting's chat; a call's first message opens it |
+/// | `meeting_message` | `Chat` | writes in the meeting's chat; a call's first message opens it |
 /// | `meeting_remove` | | takes a participant out, as a host, or leaves |
 /// | `meeting_join_token` | | gives the media server's address and a token to join |
 /// | `meeting_end` | | ends a meeting for everyone, as a host |
@@ -185,6 +185,7 @@ impl Action {
     const fn ability(self) -> MeetingAbility {
         match self {
             Self::MeetingGuestLink => MeetingAbility::InviteGuests,
+            Self::MeetingMessage => MeetingAbility::Chat,
             _ => MeetingAbility::Use,
         }
     }

@@ -148,7 +148,8 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 
 - `MeetingAccount`: wer handelt (`member`), der Name, den der Raum zeigt (`display_name`), und ob jemand eine
   `MeetingAbility` `may`: Besprechungen überhaupt nutzen (`Use`), Besprechungen planen (`Schedule`), Gastlinks
-  herausgeben (`InviteGuests`) und moderieren (`Moderate`).
+  herausgeben (`InviteGuests`), moderieren (`Moderate`) und im Chat der Besprechung schreiben und ihn neben dem Raum
+  sehen (`Chat`; so zu beantworten, wie ob jemand den Chat nutzen darf).
 - `MeetingUser`: das Konto, das sich anmeldet, `MeetingAccount + Authenticatable<Id = i64>`. Mit dem Feature `ui`
   wollen die Routen einen `MeetingRoutesUser`, der auch ein `ChatUser` des Chats ist: Der Raum zeigt die Unterhaltung
   der Besprechung.
@@ -176,7 +177,7 @@ der `MESSAGES`.
 | `POST /{meeting}/token` | | die Adresse des Medienservers und ein Token |
 | `PUT /{meeting}/answer` | | nimmt einen Anruf an oder lehnt ihn ab |
 | `POST /{meeting}/participants` | | lädt ein, als Leitung |
-| `POST /{meeting}/messages` | | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
+| `POST /{meeting}/messages` | `Chat` | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
 | `DELETE /{meeting}/participants/{member}` | | nimmt heraus, als Leitung, oder geht |
 | `POST /{meeting}/end` | | beendet die Besprechung, als Leitung |
 | `POST /{meeting}/guest-link` | `InviteGuests` | ein Gastlink, als Leitung |
@@ -209,7 +210,7 @@ Konto hinter einem Token ist `MeetingHolder::meeting_account`.
 | `meeting_call` | | ruft einen Menschen oder Agenten an |
 | `meeting_answer` | | nimmt einen Anruf an oder lehnt ihn ab |
 | `meeting_invite` | | lädt ein, als Leitung |
-| `meeting_message` | | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
+| `meeting_message` | `Chat` | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
 | `meeting_remove` | | nimmt heraus, als Leitung, oder geht |
 | `meeting_join_token` | | die Adresse des Medienservers und ein Token |
 | `meeting_end` | | beendet eine Besprechung, als Leitung |

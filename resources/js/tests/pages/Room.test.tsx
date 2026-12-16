@@ -34,7 +34,7 @@ function props(change: Partial<PageProps<'vendor/meetings/Room'>> = {}): PagePro
         me: ada,
         present: present(5, 'host'),
         people,
-        abilities: [],
+        abilities: ['chat'],
         base,
         chat: null,
         ...change,
@@ -205,6 +205,18 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
             message: 'meetings.toasts.ended_by_host',
             replace: {},
         });
+    });
+
+    it('shows no chat to who may not write in it', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        const call = present(5, 'member', {
+            meeting: meeting(5, { kind: 'call', title: null, conversation_id: null }),
+        });
+        render(<Room {...props({ present: call, abilities: [] })} />);
+        await connected();
+
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.chat') })).toBeNull();
     });
 
     it('opens a call’s chat with the first message, and loads it when another wrote first', async () => {

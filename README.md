@@ -138,7 +138,8 @@ for a moment is asked again. A call that rings out is marked by the job `MarkMis
 The application gives the package its accounts and its rights:
 
 - `MeetingAccount`: who acts (`member`), the name the room shows (`display_name`), and whether they `may` do a
-  `MeetingAbility`: `Use` meetings at all, `Schedule` meetings, `InviteGuests` (hand out guest links) and `Moderate`.
+  `MeetingAbility`: `Use` meetings at all, `Schedule` meetings, `InviteGuests` (hand out guest links), `Moderate` and
+  `Chat` (write in the meeting's chat and see it beside the room; answer it as whether they may use the chat).
 - `MeetingUser`: the account that signs in, `MeetingAccount + Authenticatable<Id = i64>`. With the feature `ui` the
   routes want a `MeetingRoutesUser`, which is a `ChatUser` of the chat too: the room shows the meeting's conversation.
 - `MeetingDirectory`: whom someone may invite or call, given with `MeetingsServiceProvider::directory`. Without one,
@@ -164,7 +165,7 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `POST /{meeting}/token` | | the media server's address and a token |
 | `PUT /{meeting}/answer` | | accepts or declines a call |
 | `POST /{meeting}/participants` | | invites, as a host |
-| `POST /{meeting}/messages` | | writes in the meeting's chat; a call's first message opens it |
+| `POST /{meeting}/messages` | `Chat` | writes in the meeting's chat; a call's first message opens it |
 | `DELETE /{meeting}/participants/{member}` | | takes out, as a host, or leaves |
 | `POST /{meeting}/end` | | ends the meeting, as a host |
 | `POST /{meeting}/guest-link` | `InviteGuests` | a guest link, as a host |
@@ -197,7 +198,7 @@ behind a token is `MeetingHolder::meeting_account`.
 | `meeting_call` | | calls a person or an agent |
 | `meeting_answer` | | accepts or declines a call |
 | `meeting_invite` | | invites, as a host |
-| `meeting_message` | | writes in the meeting's chat; a call's first message opens it |
+| `meeting_message` | `Chat` | writes in the meeting's chat; a call's first message opens it |
 | `meeting_remove` | | takes out, as a host, or leaves |
 | `meeting_join_token` | | the media server's address and a token |
 | `meeting_end` | | ends a meeting, as a host |

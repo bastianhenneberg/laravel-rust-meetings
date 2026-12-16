@@ -2,6 +2,7 @@
 //! the room. Who may not, or doesn't take part, are the routes' tests; the same routes answer JSON there.
 
 use laravel::broadcast;
+use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{MeetingAccount, NewMeeting, end, join, schedule, start_huddle};
@@ -64,7 +65,7 @@ async fn the_list_shows_the_shelf_with_who_created_each(app: Application) -> lar
             "people",
             json!({ "member": person(&ada), "name": "Ada", "avatar_url": null }),
         )
-        .equals("abilities", json!([]))
+        .equals("abilities", json!(["chat"]))
         .equals("people_url", "http://localhost/chat/people")
         .equals("base", "http://localhost/meetings")
         .etc();
@@ -76,7 +77,7 @@ async fn the_list_shows_the_shelf_with_who_created_each(app: Application) -> lar
         .equals("shelf", "running")
         .has_count("meetings", 1)
         .equals("meetings.0.id", huddle.id.get())
-        .equals("abilities", json!(["schedule", "invite_guests"]))
+        .equals("abilities", json!(["schedule", "invite_guests", "chat"]))
         .etc();
 
     assert!(reading <= 3, "{reading} statements");
@@ -107,7 +108,7 @@ async fn a_meeting_shows_its_participants_by_name_and_its_guests_to_a_host(app: 
             "people",
             json!({ "member": person(&grace), "name": "Grace", "avatar_url": null }),
         )
-        .equals("abilities", json!(["schedule", "invite_guests"]))
+        .equals("abilities", json!(["schedule", "invite_guests", "chat"]))
         .etc();
     let reading = taken(&statements);
     app.get(format!("/meetings/{id}"))
@@ -202,6 +203,33 @@ async fn the_room_has_no_chat_for_who_left_it_and_a_huddle_has_its_conversation(
         .await
         .equals("chat.opened.conversation.id", conversation.get())
         .etc();
+    app.get(format!("/meetings/{}/room", meeting.id))
+        .acting_as(&grace)
+        .await
+        .assert_inertia()
+        .load_deferred_props()
+        .await
+        .equals("chat", Value::Null)
+        .etc();
+    Ok(())
+}
+
+// Who may use meetings but not write in their chat sees the room without it, rather than a chat that refuses them.
+#[laravel::test(app = web::create_app)]
+async fn the_room_has_no_chat_for_who_may_not_write_in_it(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let meeting = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]),
+    )
+    .await?;
+    db::table("users")
+        .filter(col("id").eq(grace.id))
+        .update(laravel::db::values! { abilities: "Use" })
+        .await?;
+
     app.get(format!("/meetings/{}/room", meeting.id))
         .acting_as(&grace)
         .await

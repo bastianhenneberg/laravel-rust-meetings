@@ -211,7 +211,7 @@ async fn who_may_not_use_meetings_is_refused_by_every_tool_before_its_arguments(
 }
 
 #[laravel::test(app = create_app)]
-async fn scheduling_and_guest_links_need_their_own_right(app: Application) -> laravel::Result<()> {
+async fn scheduling_guest_links_and_the_chat_need_their_own_right(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
     let ada = User::organizer("Ada").await?;
@@ -229,8 +229,18 @@ async fn scheduling_and_guest_links_need_their_own_right(app: Application) -> la
         json!({ "meeting": scene.meeting.get(), "valid_for_hours": "x" }),
     )
     .await;
+    let writing = refused(
+        &app,
+        &token,
+        "meeting_message",
+        json!({ "meeting": scene.meeting.get(), "body": 7 }),
+    )
+    .await;
 
-    assert_eq!((scheduling.as_str(), linking.as_str()), (FORBIDDEN, FORBIDDEN));
+    assert_eq!(
+        (scheduling.as_str(), linking.as_str(), writing.as_str()),
+        (FORBIDDEN, FORBIDDEN, FORBIDDEN)
+    );
     assert_eq!(rows().await?, before);
     done(
         &app,

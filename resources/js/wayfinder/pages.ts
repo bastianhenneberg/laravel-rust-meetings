@@ -628,7 +628,7 @@ created_at: string, };
 /**
  * What someone may do with meetings; the application answers it in [`MeetingAccount::may`].
  */
-export type MeetingAbility = "use" | "schedule" | "invite_guests" | "moderate";
+export type MeetingAbility = "use" | "schedule" | "invite_guests" | "moderate" | "chat";
 
 /**
  * Where a call stands for whom it rings.

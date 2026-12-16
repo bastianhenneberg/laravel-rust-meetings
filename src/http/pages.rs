@@ -69,13 +69,18 @@ pub(crate) async fn room<U: MeetingRoutesUser>(
 ) -> laravel::Result<Page> {
     let present = crate::meeting(id, &*user).await?;
     laravel::abort_if(present.meeting.has_ended(), 404)?;
-    let conversation = present.meeting.conversation_id;
+    let abilities = abilities_of(&*user).await?;
+    // Who may not write in it gets no chat beside the videos.
+    let conversation = present
+        .meeting
+        .conversation_id
+        .filter(|_| abilities.contains(&MeetingAbility::Chat));
     let me = MeetingAccount::member(&*user);
     Ok(RoomPage {
         me,
         people: people_of(&present).await?,
         present,
-        abilities: abilities_of(&*user).await?,
+        abilities,
         base: route!(index::<U>)?,
         chat: Deferred::new(async move || match conversation {
             Some(conversation) => in_chat::<U>(me, conversation).await,
@@ -151,10 +156,10 @@ async fn people_of(present: &Present) -> laravel::Result<Vec<Profiled>> {
 
 /// What `user` may do besides using meetings, as the pages offer it.
 async fn abilities_of(user: &impl MeetingAccount) -> laravel::Result<Vec<MeetingAbility>> {
-    use MeetingAbility::{InviteGuests, Moderate, Schedule};
+    use MeetingAbility::{Chat, InviteGuests, Moderate, Schedule};
 
     let mut abilities = Vec::new();
-    for ability in [Schedule, InviteGuests, Moderate] {
+    for ability in [Schedule, InviteGuests, Moderate, Chat] {
         if user.may(ability).await? {
             abilities.push(ability);
         }
