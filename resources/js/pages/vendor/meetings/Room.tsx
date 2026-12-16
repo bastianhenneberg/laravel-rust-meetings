@@ -111,6 +111,10 @@ export default function Room({ me, present, people, base, chat }: PageProps<'ven
             return;
         }
         if (event.name === 'MeetingEnded') {
+            // Who ended it was told and sent on already.
+            if (event.payload.by && memberKey(event.payload.by) === memberKey(me)) {
+                return;
+            }
             toast('success', 'meetings.toasts.ended_by_host');
             toMeeting();
             return;

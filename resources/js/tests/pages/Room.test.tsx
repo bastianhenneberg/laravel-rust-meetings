@@ -173,7 +173,7 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(mounted).toHaveBeenCalledTimes(1);
     });
 
-    it('says when a host ended the meeting, and lets a host end it once they confirm', async () => {
+    it('says when a host ended the meeting, and lets a host end it once they confirm, saying so once', async () => {
         inLocale(locale);
         const asked = serve(() => ({ status: 200, body: joined }));
         render(<Room {...props()} />);
@@ -193,6 +193,11 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
             message: 'meetings.toasts.ended',
             replace: {},
         });
+        toasts().mockClear();
+        visits().mockClear();
+        await hear('MeetingEnded', { meeting_id: 5, by: ada });
+        expect(toasts()).not.toHaveBeenCalled();
+        expect(visits()).not.toHaveBeenCalled();
 
         await hear('MeetingEnded', { meeting_id: 5, by: grace });
         expect(toasts()).toHaveBeenCalledWith('toast', {
