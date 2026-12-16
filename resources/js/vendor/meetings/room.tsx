@@ -481,17 +481,20 @@ export function MeetingRoom({
                     <DevicesIcon />
                     <span className="@max-7xl:sr-only">{t('meetings.room.devices')}</span>
                 </Button>
-                {hostActions}
-                <Button
-                    type="button"
-                    variant="destructive"
-                    onClick={() => {
-                        void leave().then(onLeft);
-                    }}
-                >
-                    <PhoneIcon hangUp />
-                    {t('meetings.room.leave')}
-                </Button>
+                {/* Leaving and a host's ending wrap together, so a narrow screen never shows leaving on a line of its own. */}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                    {hostActions}
+                    <Button
+                        type="button"
+                        variant="destructive"
+                        onClick={() => {
+                            void leave().then(onLeft);
+                        }}
+                    >
+                        <PhoneIcon hangUp />
+                        {t('meetings.room.leave')}
+                    </Button>
+                </div>
             </div>
         </section>
     );
