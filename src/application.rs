@@ -1,0 +1,134 @@
+//! What the application answers for meetings: who may do what, who acts, and whom someone may invite.
+
+use std::fmt;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use laravel::auth::Authenticatable;
+use laravel_rust_chat::Member;
+use serde::Serialize;
+
+use crate::messages::MEMBER_UNREACHABLE;
+use crate::refused::invalid;
+
+/// What someone may do with meetings; the application answers it in [`MeetingAccount::may`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum MeetingAbility {
+    /// Use meetings at all: join the meetings they take part in, start a huddle in their conversations, call.
+    Use,
+    /// Schedule meetings.
+    Schedule,
+    /// Hand out links that let guests ask to join, in meetings they host.
+    InviteGuests,
+    /// Act as a host in every meeting they take part in.
+    Moderate,
+}
+
+/// Whoever acts with meetings: a person signed in, or an AI agent through MCP, as a member of the application.
+pub trait MeetingAccount: Send + Sync {
+    /// Who acts.
+    fn member(&self) -> Member;
+
+    /// The name the others see in the room.
+    fn display_name(&self) -> String;
+
+    /// Whether the account may do `ability`.
+    fn may(&self, ability: MeetingAbility) -> impl Future<Output = laravel::Result<bool>> + Send;
+}
+
+impl<A: MeetingAccount + ?Sized> MeetingAccount for &A {
+    fn member(&self) -> Member {
+        (**self).member()
+    }
+
+    fn display_name(&self) -> String {
+        (**self).display_name()
+    }
+
+    fn may(&self, ability: MeetingAbility) -> impl Future<Output = laravel::Result<bool>> + Send {
+        (**self).may(ability)
+    }
+}
+
+/// The application's account, as the routes see it: a person who signs in.
+///
+/// ```ignore
+/// impl MeetingAccount for User {
+///     fn member(&self) -> Member {
+///         Member::Person(self.id)
+///     }
+///
+///     fn display_name(&self) -> String {
+///         self.name.clone()
+///     }
+///
+///     async fn may(&self, ability: MeetingAbility) -> laravel::Result<bool> {
+///         self.has_permission(match ability { MeetingAbility::Use => "meetings.use", /* … */ }).await
+///     }
+/// }
+///
+/// impl MeetingUser for User {}
+/// ```
+pub trait MeetingUser: MeetingAccount + Authenticatable<Id = i64> {}
+
+/// The people and agents of the application, as far as meetings ask.
+///
+/// Give it to the package with
+/// [`MeetingsServiceProvider::directory`](crate::MeetingsServiceProvider::directory); without one, nobody can be
+/// invited or called, only huddles in conversations of the chat start.
+pub trait MeetingDirectory: Send + Sync + 'static {
+    /// Which of `members` `by` may invite or call, all in one go: people who are there and not barred, and agents `by`
+    /// may use. Whoever it leaves out the route refuses, before anything is written.
+    fn reachable(&self, by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
+}
+
+type Answer<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>>;
+
+trait AnyDirectory: Send + Sync {
+    fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>>;
+}
+
+impl<T: MeetingDirectory> AnyDirectory for T {
+    fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>> {
+        Box::pin(MeetingDirectory::reachable(self, by, members))
+    }
+}
+
+/// What the application gave the package, as the container holds it.
+#[derive(Clone, Default)]
+pub(crate) struct Application {
+    directory: Option<Arc<dyn AnyDirectory>>,
+}
+
+impl fmt::Debug for Application {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Application")
+            .field("directory", &self.directory.is_some())
+            .finish()
+    }
+}
+
+impl Application {
+    pub(crate) fn with_directory(&mut self, directory: impl MeetingDirectory) {
+        self.directory = Some(Arc::new(directory));
+    }
+
+    /// A validation error (`422`) under `field` unless `by` may invite every one of `members` but themselves.
+    pub(crate) async fn check_reachable(&self, field: &str, by: Member, members: &[Member]) -> laravel::Result<()> {
+        let others: Vec<Member> = members.iter().copied().filter(|member| *member != by).collect();
+        if others.is_empty() {
+            return Ok(());
+        }
+        let reachable = match &self.directory {
+            Some(directory) => directory.reachable(by, &others).await?,
+            None => Vec::new(),
+        };
+        if others.iter().all(|member| reachable.contains(member)) {
+            Ok(())
+        } else {
+            Err(invalid(field, MEMBER_UNREACHABLE))
+        }
+    }
+}

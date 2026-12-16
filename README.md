@@ -1,0 +1,227 @@
+# Laravel Rust Meetings
+
+Meetings for Laravel for Rust applications: huddles in a conversation of the chat, scheduled meetings and calls, for
+people, AI agents and guests, on a media server the application runs itself, such as LiveKit.
+
+This is a community package. It is not made, maintained or endorsed by Laravel. Deutsch: [README.de.md](README.de.md)
+
+The crate holds who meets when, who takes part, who waits in the lobby and who consented to what, as a Rust API, as
+JSON routes with their channels, and as MCP tools. Sound and pictures never pass the application: a browser connects
+to the media server with a token the package signs, and the media server reports who came and went by a signed
+webhook. Pages come in a later version.
+
+Version 0.1.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+repository, and `Cargo.lock` holds its commit. It builds on
+[laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat), whose members and conversations it uses.
+
+```toml
+[dependencies.laravel-rust-meetings]
+git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
+tag = "v0.1.0"
+features = ["mcp"]
+```
+
+Report vulnerabilities as described in
+[SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-meetings/blob/main/SECURITY.md).
+
+## Meetings
+
+A meeting is one of three kinds, each with a room of its own on the media server, named at random:
+
+- A **huddle** (`MeetingKind::Instant`) runs in a conversation of the chat: `start_huddle(conversation, member)`. A
+  conversation has one running huddle at a time; who starts one while one runs takes part in that one, however many
+  start at the same moment. Its members hear of it and take part once they join.
+- A **scheduled meeting** has a title, an optional time, the people and agents it invites, the record of the
+  application it belongs to (`Context`, such as a project) and whether guests may come: `schedule(member,
+  NewMeeting::titled(title).at(starts, ends).with_members(…).of(context).letting_guests_in())`.
+- A **call** rings for one person or agent for `RING_SECONDS` (45 s): `call(caller, callee)`. The callee accepts or
+  declines (`answer_call`), or joins, which accepts. A call nobody answers is missed, and a call to one person that is
+  declined or missed ends.
+
+Whoever creates a meeting hosts it. A host invites (`invite`), takes participants out (`remove`), lets guests in and
+ends the meeting (`end`); a participant leaves with `remove` of themselves. A meeting keeps at least one host while
+others take part. Someone who [may](#what-the-application-answers) `Moderate` acts as a host in every meeting they take
+part in.
+
+`join(meeting, account)` hands out the media server's address and a token for ten minutes (`JOIN_TOKEN_MINUTES`).
+The first join opens the room with the package's `RoomOptions`; joining after the end answers `409`.
+
+## Attendees
+
+Who is in a room is an `Attendee`: a `Member` of the chat, `p:12` for a person or `a:3` for an agent, or a guest,
+`g:7`. The room names them so, which lets the media server's reports find them again. An AI agent joins with its own
+token, as itself, through the MCP tool `meeting_join_token`.
+
+## Guests and the lobby
+
+A host of a meeting that lets guests in hands out a guest link (`POST /{meeting}/guest-link`, or the MCP tool), signed
+and lasting 1 to 168 hours, 24 without. A guest needs no account:
+
+1. The link shows the meeting's title. After it ran out, it answers `410 Gone` with `GUEST_LINK_EXPIRED`; a link that
+   was changed answers `403`.
+2. The guest gives a name (`GuestName`: 1 to 80 characters, no control characters, nothing that turns the text
+   around) and confirms the privacy notice, and waits. The hosts hear of them (`GuestWaiting`).
+3. A host lets them in (`admit`) or turns them away (`turn_away`), which also takes them out of the room.
+4. The guest asks where they stand and fetches a token through addresses of their own, signed for them, for 12 hours.
+
+The lobby is the package's, not the media server's: a guest gets a token for the room only once a host let them in, so
+someone waiting sees nothing of the room, not even who is there. A guest may send camera and microphone, not their
+screen, and moderates nothing.
+
+## Consents
+
+A recording or a transcript needs the consent of everyone in the meeting (§ 201 StGB; Art. 6 and 7 GDPR). Each
+attendee gives their own (`give_consent`) and may withdraw it (`withdraw_consent`), after the meeting, too; the
+package keeps who consented to what and when. Recording itself comes in a later version.
+
+## The media server
+
+`MediaServer` is the media server as the package needs it: join tokens, opening, emptying and closing rooms, and
+reading its webhooks. The package brings `LiveKit`, LiveKit's open protocol on a server the application runs; nothing
+of LiveKit Cloud. Any other media server is a type of the application that implements the trait.
+
+```rust
+use laravel_rust_chat::ChatServiceProvider;
+use laravel_rust_meetings::{ApiSecret, LiveKit, MeetingsServiceProvider};
+
+let secret = ApiSecret::new(std::env::var("LIVEKIT_API_SECRET")?);
+let livekit = LiveKit::new("wss://media.example.com", "meetings", secret)?;
+providers.add(ChatServiceProvider::new());
+providers.add(MeetingsServiceProvider::on(livekit).directory(Directory));
+```
+
+LiveKit's join tokens and the tokens of its room service are JSON Web Tokens (RFC 7519) signed with HS256 by the API
+key's secret, which never leaves the application. LiveKit has no webhooks per room: its configuration names one
+address for all, signed with one of its keys, which the application gives the package:
+
+```yaml
+webhook:
+  api_key: meetings
+  urls:
+    - https://app.example.com/meetings/webhooks/media
+```
+
+A webhook passes only with a token of that key, not expired, whose claim `sha256` is the SHA-256 of the body it came
+with; anything else answers `401` and changes nothing. A report comes once or more often: who came, who left and that
+a room closed are kept once, and a room that closed ends its meeting.
+
+The package tells the media server what a change means for its room, closing it or taking someone out, in a queued
+job (`TellMediaServer`) after the change is committed: the request doesn't wait for it, and a media server that is down
+for a moment is asked again. A call that rings out is marked by the job `MarkMissed`. Run a queue worker.
+
+## What the application answers
+
+The application gives the package its accounts and its rights:
+
+- `MeetingAccount`: who acts (`member`), the name the room shows (`display_name`), and whether they `may` do a
+  `MeetingAbility`: `Use` meetings at all, `Schedule` meetings, `InviteGuests` (hand out guest links) and `Moderate`.
+- `MeetingUser`: the account that signs in, `MeetingAccount + Authenticatable<Id = i64>`.
+- `MeetingDirectory`: whom someone may invite or call, given with `MeetingsServiceProvider::directory`. Without one,
+  nobody can be invited or called, and only huddles start.
+
+## Routes
+
+`routes::<User>` answers JSON, for an application to mount under a prefix of its choice. Each route for signed-in
+accounts asks first whether the account may `Use` meetings and do what it does, then whether they take part in the
+meeting it names, and only then reads its input: everyone else hears `403` or `404`, as for a meeting that isn't there.
+Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
+
+| Route | Ability besides `Use` | Does |
+|---|---|---|
+| `GET /` | | the account's open meetings, `?past=true` those that ended, 50 a page, `?before=` the next |
+| `POST /` | `Schedule` | schedules a meeting |
+| `POST /huddles` | | starts a huddle in a conversation, or takes part in the one running there |
+| `POST /calls` | | calls a person or an agent |
+| `GET /{meeting}` | | the meeting with its participants, its consents and, to a host, its guests |
+| `POST /{meeting}/token` | | the media server's address and a token |
+| `PUT /{meeting}/answer` | | accepts or declines a call |
+| `POST /{meeting}/participants` | | invites, as a host |
+| `DELETE /{meeting}/participants/{member}` | | takes out, as a host, or leaves |
+| `POST /{meeting}/end` | | ends the meeting, as a host |
+| `POST /{meeting}/guest-link` | `InviteGuests` | a guest link, as a host |
+| `GET /{meeting}/guests` | | the guests, as a host |
+| `PUT`, `DELETE /{meeting}/guests/{guest}/admission` | | lets a guest in, or turns them away, as a host |
+| `PUT`, `DELETE /{meeting}/consents/{recording\|transcript}` | | gives or withdraws the account's consent |
+
+Without a session, and without CSRF tokens:
+
+| Route | Opens with | Does |
+|---|---|---|
+| `GET /guests/{meeting}` | the guest link | the meeting's title |
+| `POST /guests/{meeting}` | the guest link | a guest arrives, at most 10 a minute from one address |
+| `GET /guests/{meeting}/{guest}` | the guest's address | where the guest stands |
+| `POST /guests/{meeting}/{guest}/token` | the guest's address | a token, once a host let them in |
+| `PUT /guests/{meeting}/{guest}/consents` | the guest's address | gives or withdraws a consent |
+| `POST /webhooks/media` | the media server's signature | keeps what the media server reports |
+
+## MCP tools
+
+With the feature `mcp`, `mcp::tools::<User>(area)` gives the routes as tools for MCP clients on
+laravel-rust-mcp-access, for the same accounts: an AI agent uses them with its own token, as itself. The account
+behind a token is `MeetingHolder::meeting_account`.
+
+| Tool | Ability besides `Use` | Does |
+|---|---|---|
+| `meetings_list` | | lists the holder's open or past meetings |
+| `meeting_get` | | shows a meeting |
+| `meeting_create` | `Schedule`, but not for a huddle | schedules a meeting, or starts a huddle with `conversation` |
+| `meeting_call` | | calls a person or an agent |
+| `meeting_answer` | | accepts or declines a call |
+| `meeting_invite` | | invites, as a host |
+| `meeting_remove` | | takes out, as a host, or leaves |
+| `meeting_join_token` | | the media server's address and a token |
+| `meeting_end` | | ends a meeting, as a host |
+| `meeting_guest_link` | `InviteGuests` | a guest link, as a host |
+| `meeting_guests_list` | | the guests, as a host |
+| `meeting_guest_admit`, `meeting_guest_turn_away` | | lets a guest in, or turns them away, as a host |
+| `meeting_consent_give`, `meeting_consent_withdraw` | | gives or withdraws the holder's consent |
+
+A tool that changes something locks the meeting it names first, then asks for the rights, then whether the holder
+takes part and hosts where it is for hosts, and only then reads its arguments. A token that only reads gets
+`meetings_list`, `meeting_get` and `meeting_guests_list`. The descriptions are in `MESSAGES` as
+`meetings_tool_<name>`, for the application to translate (`MeetingHolder::translate_tool`).
+
+## Real time
+
+`channels::<User>` authorizes the private channel `meetings.members.person.{id}` for that person alone, while they may
+use meetings. Each change tells the application by an event once its transaction commits, broadcast on the channels of
+the members it is for: `MeetingCreated`, `Invited`, `ParticipantRemoved`, `CallAnswered`, `MeetingEnded`,
+`GuestWaiting`, `GuestAnswered` (to the hosts) and `ConsentChanged`. `AttendeeJoined` and `AttendeeLeft`, from the
+media server's reports, are for the application's own listeners and aren't broadcast.
+
+## Rules every change keeps
+
+- Each change is one function, which a route, an MCP tool and the application's own code all call. It runs in one
+  transaction that locks the meeting's row first, then reads, checks and writes: a host who lets a guest in and another
+  who turns them away, a join and the end, an answer to a call and the job that marks it missed take turns, and a
+  refusal comes before anything is written. On SQLite, which has no row locks, a write that changes nothing takes the
+  database's lock first. The ignored tests in `tests/meetings/concurrency.rs` run such changes at the same time on
+  PostgreSQL, MySQL, MariaDB and SQLite.
+- Two huddles can't run in one conversation: the column `running_key` is unique, and the second start takes part in
+  the first.
+- Who doesn't take part gets `404`, so a meeting's existence stays hidden. A participant who may not do something gets
+  `Refused` (`403`), and a change that comes too late `NotNow` (`409`), each with one of `MESSAGES`.
+- Reading takes the same statements however many meetings and participants there are: the list one, a meeting four, a
+  fifth for a host's guests.
+
+## Limitations
+
+- One application database: the tables have no column for a tenant.
+- The media server's webhooks come through one address and one key for the whole application.
+- Pages, recording, transcripts and the meeting's own chat for scheduled meetings and calls come in later versions.
+- A participant taken out keeps a token already handed out until it expires, at most ten minutes, though the media
+  server took them out of the room; they can't join again with a new one.
+
+## Developing
+
+- `cargo test --all-features --locked` against the database `DATABASE_URL` names: PostgreSQL, MySQL, MariaDB or SQLite
+  (`-- --test-threads=1`), each test on a copy of its own.
+- The tests of changes at the same time empty their database: the suite leaves them out, and they run only when
+  `MEETINGS_CONCURRENCY` names the same database as `DATABASE_URL`. `scripts/concurrency.sh` runs them on databases of
+  its own; CI runs them, too.
+- `tests/meetings/live.rs` runs against a real LiveKit server and its client `lk`, as its documentation says; the suite
+  and CI leave it out.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

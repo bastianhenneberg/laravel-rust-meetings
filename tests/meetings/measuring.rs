@@ -1,0 +1,67 @@
+//! How many statements reading a meeting takes, however many meetings and participants there are: the list is one,
+//! a meeting with its participants, guests and consents a handful, and joining a fixed few.
+
+use std::sync::{Arc, Mutex};
+
+use laravel::broadcast;
+use laravel::db;
+use laravel::testing::prelude::*;
+use laravel_rust_chat::{Member, Title};
+use laravel_rust_meetings::{MeetingAccount, NewMeeting, Shelf, join, meeting, meetings_of, schedule};
+
+use crate::web::{self, User};
+
+/// The statements that read or write from now on, without those of the transaction and without the application's
+/// own reads of what an account may do (`MeetingAccount::may`), which a measurement of the package leaves out.
+fn recording() -> Arc<Mutex<Vec<String>>> {
+    let statements = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&statements);
+    db::listen(move |query| {
+        let sql = query.sql.to_lowercase();
+        let counts = ["select", "insert", "update", "delete"]
+            .iter()
+            .any(|verb| sql.starts_with(verb))
+            && !sql.contains("abilities");
+        if counts && let Ok(mut seen) = seen.lock() {
+            seen.push(sql);
+        }
+    });
+    statements
+}
+
+fn taken(statements: &Arc<Mutex<Vec<String>>>) -> usize {
+    let mut statements = statements.lock().unwrap();
+    let count = statements.len();
+    statements.clear();
+    count
+}
+
+#[laravel::test(app = web::create_app)]
+async fn reading_takes_the_same_statements_for_many_meetings_and_participants(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let crowd: Vec<Member> = (1..=50).map(|id| Member::Person(id + 1000)).collect();
+    let mut last = None;
+    for _ in 0..30 {
+        let review = NewMeeting::titled(Title::parse("Review")?).with_members(crowd.clone());
+        last = Some(schedule(ada.member(), review).await?.id);
+    }
+    let last = last.unwrap();
+    let statements = recording();
+
+    let listed = meetings_of(ada.member(), Shelf::Open, None).await?;
+    let listing = taken(&statements);
+    let present = meeting(last, &ada).await?;
+    let showing = taken(&statements);
+    join(last, &ada).await?;
+    let joining = taken(&statements);
+
+    assert_eq!(listed.len(), 30);
+    assert_eq!(present.participants.len(), 51);
+    assert_eq!(listing, 1);
+    assert_eq!(showing, 5);
+    assert!(joining <= 5, "{joining}");
+    Ok(())
+}

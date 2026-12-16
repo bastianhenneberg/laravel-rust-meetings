@@ -1,0 +1,166 @@
+//! Meetings for Laravel for Rust applications: huddles in a conversation of the chat, scheduled meetings and calls, for
+//! people, AI agents and guests, on a media server the application runs, such as LiveKit.
+//!
+//! Early release: the API may still change before 1.0. Versions follow semver, so a change that breaks your code
+//! comes with a new minor version (0.x) and a note in CHANGELOG.md. Report vulnerabilities privately as described in
+//! [SECURITY.md].
+//!
+//! [SECURITY.md]: https://github.com/bastianhenneberg/laravel-rust-meetings/blob/main/SECURITY.md
+//!
+//! Every change goes through one function, which a route, an MCP tool and the application's own code all call: it runs
+//! in one transaction, locks the meeting, reads what its checks need, checks, writes and tells the application by an
+//! [event](MeetingCreated), which is broadcast once the transaction commits.
+//!
+//! ```no_run
+//! use laravel_rust_chat::{Member, Title};
+//! use laravel_rust_meetings::NewMeeting;
+//!
+//! # async fn example(ada: impl laravel_rust_meetings::MeetingAccount) -> laravel::Result<()> {
+//! let review = NewMeeting::titled(Title::parse("Sprint review")?).with_members([Member::Person(2)]);
+//! let meeting = laravel_rust_meetings::schedule(ada.member(), review).await?;
+//!
+//! let joined = laravel_rust_meetings::join(meeting.id, &ada).await?;
+//! // The browser connects to `joined.token.url` with `joined.token.expose()`.
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The media server is a [`MediaServer`]; the one the package brings is [`LiveKit`], run by the application itself. A
+//! browser connects to it directly with a token the package signs, and the media server reports who came and went by
+//! a signed webhook. Sound and pictures never pass the application.
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![warn(
+    missing_docs,
+    missing_debug_implementations,
+    clippy::clone_on_ref_ptr,
+    clippy::missing_errors_doc,
+    clippy::must_use_candidate
+)]
+
+mod application;
+mod attending;
+mod consents;
+mod creating;
+mod events;
+mod guests;
+mod http;
+mod jobs;
+mod listing;
+mod livekit;
+mod locking;
+#[cfg(feature = "mcp")]
+pub mod mcp;
+mod media;
+mod meeting;
+mod messages;
+mod provider;
+mod refused;
+mod reports;
+mod rows;
+
+pub use application::{MeetingAbility, MeetingAccount, MeetingDirectory, MeetingUser};
+pub use attending::{CallAnswer, JOIN_TOKEN_MINUTES, Joined, answer_call, end, invite, join, remove};
+pub use consents::{Consent, ConsentKind, give_consent, withdraw_consent};
+pub use creating::{MAX_INVITED_AT_ONCE, NewMeeting, RING_SECONDS, Started, call, schedule, start_huddle};
+pub use events::{
+    AttendeeJoined, AttendeeLeft, CallAnswered, ConsentChanged, GuestAnswered, GuestWaiting, Invited, MeetingCreated,
+    MeetingEnded, ParticipantRemoved,
+};
+pub use guests::{
+    GuestName, GuestNameInvalid, MAX_GUEST_NAME_CHARS, admit, arrive, guest_join, guest_state, guests_of,
+    meeting_for_guests, turn_away,
+};
+pub use http::guests::MAX_GUEST_LINK_HOURS;
+pub use jobs::{MarkMissed, TellMediaServer};
+pub use listing::{PER_PAGE, Present, Shelf, meeting, meetings_of};
+pub use livekit::{ApiSecret, LiveKit};
+pub use media::{Grants, JoinToken, MediaEvent, MediaServer, RoomName, RoomOptions, Source, WebhookRejected};
+pub use meeting::{
+    Attendee, AttendeeInvalid, CallState, Guest, GuestId, GuestState, Meeting, MeetingId, MeetingKind, Participant,
+    Role,
+};
+pub use messages::*;
+pub use provider::MeetingsServiceProvider;
+pub use refused::{NotNow, Refused};
+
+use laravel::auth::Authenticate;
+use laravel::broadcast::Channels;
+use laravel::http::middleware::{LimitBody, PreventRequestForgery, Throttle};
+use laravel::prelude::*;
+
+/// How often one address may ask to join as a guest, against a lobby flooded with names.
+const ARRIVALS_PER_MINUTE: u32 = 10;
+
+/// The meetings' routes for the accounts `U`, answered as JSON, for an application to mount under a prefix of its
+/// choice:
+///
+/// ```ignore
+/// routing.web(|route| route.prefix("/meetings").group(laravel_rust_meetings::routes::<User>));
+/// ```
+///
+/// Each route for signed-in accounts asks first whether the account [may use](MeetingAbility::Use) meetings and do
+/// what it does, then whether they take part in the meeting it names, and only then reads its input: everyone else
+/// hears `403` or `404`, as for a meeting that isn't there.
+///
+/// Two groups are for clients without a session:
+///
+/// - `/guests/…` opens only with the signed address of a guest link, which a host hands out: `410` once it ran out.
+/// - `POST /webhooks/media` takes the media server's reports, and only with its signature: `401` without.
+pub fn routes<U: MeetingUser>(route: &mut Router) {
+    use MeetingAbility::{InviteGuests, Schedule, Use};
+    use http::{Allows, guests, meetings, webhook};
+
+    route
+        .middleware(Authenticate)
+        .middleware(Allows::<U>::to(Use))
+        .middleware(LimitBody::bytes(http::BODY_LIMIT))
+        .group(|route| {
+            route.get("", meetings::index::<U>);
+            route
+                .post("", meetings::store::<U>)
+                .middleware(Allows::<U>::to(Schedule));
+            route.post("/huddles", meetings::store_huddle::<U>);
+            route.post("/calls", meetings::store_call::<U>);
+            route.get("/{meeting}", meetings::show::<U>);
+            route.post("/{meeting}/token", meetings::store_token::<U>);
+            route.put("/{meeting}/answer", meetings::update_answer::<U>);
+            route.post("/{meeting}/participants", meetings::store_participants::<U>);
+            route.delete("/{meeting}/participants/{member}", meetings::destroy_participant::<U>);
+            route.post("/{meeting}/end", meetings::store_end::<U>);
+            route
+                .post("/{meeting}/guest-link", meetings::store_guest_link::<U>)
+                .middleware(Allows::<U>::to(InviteGuests));
+            route.get("/{meeting}/guests", meetings::guests::<U>);
+            route.put("/{meeting}/guests/{guest}/admission", meetings::update_admission::<U>);
+            route.delete("/{meeting}/guests/{guest}/admission", meetings::destroy_admission::<U>);
+            route.put("/{meeting}/consents/{kind}", meetings::update_consent::<U>);
+            route.delete("/{meeting}/consents/{kind}", meetings::destroy_consent::<U>);
+        });
+    route
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(LimitBody::bytes(http::BODY_LIMIT))
+        .group(|route| {
+            route.get("/guests/{meeting}", guests::show);
+            route
+                .post("/guests/{meeting}", guests::store)
+                .middleware(Throttle::per_minute(ARRIVALS_PER_MINUTE).bucket("meetings.guests"));
+            route.get("/guests/{meeting}/{guest}", guests::state);
+            route.post("/guests/{meeting}/{guest}/token", guests::store_token);
+            route.put("/guests/{meeting}/{guest}/consents", guests::update_consent);
+            route.post("/webhooks/media", webhook::store);
+        });
+}
+
+/// The meetings' channels for the accounts `U`, for an application's `routes/channels.rs`:
+///
+/// ```ignore
+/// pub fn routes(channel: &mut Channels) {
+///     laravel_rust_meetings::channels::<User>(channel);
+/// }
+/// ```
+///
+/// - `meetings.members.person.{id}` (private): what happens in the person's meetings, such as a call that rings for
+///   them, a guest who waits for them as a host, or a meeting that ended.
+pub fn channels<U: MeetingUser>(channel: &mut Channels) {
+    channel.private("meetings.members.person.{person}", http::channels::person::<U>);
+}

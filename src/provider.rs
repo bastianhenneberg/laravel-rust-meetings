@@ -1,0 +1,66 @@
+//! Adding meetings to an application.
+
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+
+use crate::MeetingDirectory;
+use crate::application::Application;
+use crate::media::{Media, MediaServer, RoomOptions};
+
+laravel::db::migrations!(fn migrations = "database/migrations");
+
+/// Adds meetings to an application: their tables, their jobs, the media server they run on, and what the application
+/// chose. The chat's provider comes first, whose conversations a huddle runs in.
+///
+/// ```no_run
+/// use laravel::Application;
+/// use laravel_rust_chat::ChatServiceProvider;
+/// use laravel_rust_meetings::{ApiSecret, LiveKit, MeetingsServiceProvider};
+///
+/// # fn example() -> laravel::Result<()> {
+/// let secret = ApiSecret::new(std::env::var("LIVEKIT_API_SECRET")?);
+/// let livekit = LiveKit::new("wss://media.example.com", "meetings", secret)?;
+/// let app = Application::configure().with_providers(|providers| {
+///     providers.add(ChatServiceProvider::new());
+///     providers.add(MeetingsServiceProvider::on(livekit));
+/// });
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug)]
+#[must_use]
+pub struct MeetingsServiceProvider {
+    media: Media,
+    application: Application,
+}
+
+impl MeetingsServiceProvider {
+    /// Meetings on `media`, such as [`LiveKit`](crate::LiveKit), with the default [`RoomOptions`].
+    pub fn on(media: impl MediaServer) -> Self {
+        Self {
+            media: Media::new(media, RoomOptions::default()),
+            application: Application::default(),
+        }
+    }
+
+    /// The same with the rooms kept as `options` say.
+    pub fn with_room_options(mut self, options: RoomOptions) -> Self {
+        self.media = self.media.with_options(options);
+        self
+    }
+
+    /// Lets people and agents be invited and called as `directory` says; without one, only huddles start.
+    pub fn directory(mut self, directory: impl MeetingDirectory) -> Self {
+        self.application.with_directory(directory);
+        self
+    }
+}
+
+impl ServiceProvider for MeetingsServiceProvider {
+    fn register(&self, app: &mut Registrar) {
+        app.instance(self.media.clone());
+        app.instance(self.application.clone());
+        app.migrations().add(migrations());
+        app.discover(env!("CARGO_CRATE_NAME"));
+    }
+}

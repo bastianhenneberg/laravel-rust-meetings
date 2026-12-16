@@ -1,0 +1,156 @@
+//! The routes of guests, who have no account: each opens only with a signed address.
+//!
+//! A host hands out a guest link, signed for the meeting and lasting as long as they chose. A guest who arrives through
+//! it gets addresses of their own, signed for them, to ask whether they were let in, to fetch a token and to give or
+//! withdraw a consent; nobody else can guess them, and the guest needs no session or cookie.
+
+use laravel::http::{Created, NoContent};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::url::{self, InvalidSignature};
+use serde::Serialize;
+
+use crate::guests::name_error;
+use crate::http::consent_kind_argument;
+use crate::messages::{GUEST_CONSENT_REQUIRED, GUEST_LINK_DURATION, GUEST_LINK_EXPIRED};
+use crate::refused::invalid;
+use crate::{Attendee, Guest, GuestId, GuestName, GuestState, Joined, Meeting, MeetingId};
+
+/// The longest a guest link lasts: a week.
+pub const MAX_GUEST_LINK_HOURS: i64 = 168;
+
+/// How long a guest link lasts when the host doesn't say.
+const GUEST_LINK_HOURS: i64 = 24;
+
+/// How long the addresses of a guest who arrived last: a long meeting's day.
+const GUEST_ADDRESS_HOURS: i64 = 12;
+
+/// A guest link, and when it runs out.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct GuestLink {
+    pub(crate) url: String,
+    pub(crate) expires_at: Timestamp,
+}
+
+/// A signed link to the meeting `id` for guests, lasting `hours`, 24 without.
+pub(crate) fn guest_link(id: MeetingId, hours: Option<i64>) -> laravel::Result<GuestLink> {
+    let hours = hours.unwrap_or(GUEST_LINK_HOURS);
+    if !(1..=MAX_GUEST_LINK_HOURS).contains(&hours) {
+        return Err(invalid("valid_for_hours", GUEST_LINK_DURATION));
+    }
+    let expires_at = laravel::now().timestamp() + hours.hours();
+    Ok(GuestLink {
+        url: url::temporary_signed_route(show, expires_at, id.get())?,
+        expires_at,
+    })
+}
+
+/// Fails unless `request` came by an address the application signed: `410` once it ran out, `403` for one that was
+/// changed or never signed.
+fn signed(request: &Request) -> laravel::Result<()> {
+    match request.validate_signature(&[]) {
+        Ok(()) => Ok(()),
+        Err(InvalidSignature::Expired) => Err(laravel::abort_with(410, GUEST_LINK_EXPIRED)),
+        Err(_) => Err(laravel::abort(403)),
+    }
+}
+
+/// `GET /guests/{meeting}`: the meeting the guest link leads to, for the page that asks the guest's name.
+pub(crate) async fn show(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Json<Meeting>> {
+    signed(&request)?;
+    Ok(Json(crate::meeting_for_guests(id).await?))
+}
+
+/// What a guest gives when they arrive.
+#[laravel::input]
+pub(crate) struct ArrivalInput {
+    /// Their name, as the hosts and the room will show it.
+    #[validate(required)]
+    name: String,
+    /// That they read the privacy notice.
+    #[validate(required)]
+    consent: bool,
+}
+
+/// Where a guest stands, and their own addresses.
+#[derive(Serialize)]
+pub(crate) struct Arrived {
+    guest: Guest,
+    state_url: String,
+    token_url: String,
+    consents_url: String,
+}
+
+/// `POST /guests/{meeting}`: a guest asks to join, and waits until a host lets them in.
+pub(crate) async fn store(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Created<Arrived>> {
+    signed(&request)?;
+    crate::meeting_for_guests(id).await?;
+    let ArrivalInput { name, consent } = request.parse()?;
+    let name = GuestName::parse(&name).map_err(name_error)?;
+    if !consent {
+        return Err(invalid("consent", GUEST_CONSENT_REQUIRED));
+    }
+    let guest = crate::arrive(id, name).await?;
+    let until = laravel::now().timestamp() + GUEST_ADDRESS_HOURS.hours();
+    let own = (id.get(), guest.id.get());
+    Ok(Created(Arrived {
+        state_url: url::temporary_signed_route(state, until, own)?,
+        token_url: url::temporary_signed_route(store_token, until, own)?,
+        consents_url: url::temporary_signed_route(update_consent, until, own)?,
+        guest,
+    }))
+}
+
+/// Whether the guest waits, was let in or turned away, or the meeting ended.
+#[derive(Serialize)]
+pub(crate) struct Standing {
+    state: GuestState,
+}
+
+/// `GET /guests/{meeting}/{guest}`: where the guest stands.
+pub(crate) async fn state(
+    Params((id, guest)): Params<(MeetingId, GuestId)>,
+    request: Request,
+) -> laravel::Result<Json<Standing>> {
+    signed(&request)?;
+    Ok(Json(Standing {
+        state: crate::guest_state(id, guest).await?,
+    }))
+}
+
+/// `POST /guests/{meeting}/{guest}/token`: the media server's address and a token, once a host let the guest in.
+pub(crate) async fn store_token(
+    Params((id, guest)): Params<(MeetingId, GuestId)>,
+    request: Request,
+) -> laravel::Result<Json<Joined>> {
+    signed(&request)?;
+    Ok(Json(crate::guest_join(id, guest).await?))
+}
+
+/// A consent a guest gives or withdraws.
+#[laravel::input]
+pub(crate) struct ConsentInput {
+    /// `recording` or `transcript`.
+    #[validate(required)]
+    kind: String,
+    /// Whether they give it or withdraw it.
+    #[validate(required)]
+    given: bool,
+}
+
+/// `PUT /guests/{meeting}/{guest}/consents`: the guest gives or withdraws a consent.
+pub(crate) async fn update_consent(
+    Params((id, guest)): Params<(MeetingId, GuestId)>,
+    request: Request,
+) -> laravel::Result<NoContent> {
+    signed(&request)?;
+    let ConsentInput { kind, given } = request.parse()?;
+    let kind = consent_kind_argument(&kind)?;
+    let attendee = Attendee::Guest(guest);
+    if given {
+        crate::give_consent(id, attendee, kind).await?;
+    } else {
+        crate::withdraw_consent(id, attendee, kind).await?;
+    }
+    Ok(NoContent)
+}

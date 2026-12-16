@@ -1,0 +1,191 @@
+//! What the package tells the application, and the members' browsers, when a meeting changes.
+//!
+//! Every event is dispatched in the transaction of its change: listeners and broadcasts wait for the commit, and a
+//! rollback drops them. A broadcast goes to the own channel of each member it is for,
+//! `private-meetings.members.{kind}.{id}` such as `private-meetings.members.person.12`, which only they may subscribe
+//! to. Events without recipients are for the application alone, such as its audit log.
+
+use laravel::broadcast::{Broadcast, Channel};
+use laravel::event::Event;
+use laravel_rust_chat::Member;
+
+use crate::rows::{MemberKind, columns_of};
+use crate::{Attendee, CallState, ConsentKind, Guest, GuestId, Meeting, MeetingId};
+
+/// A meeting was created: a huddle started, a meeting scheduled, or a call placed, which rings for its callee.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct MeetingCreated {
+    /// The meeting.
+    pub meeting: Meeting,
+    /// Who created it.
+    pub by: Member,
+    /// Who hears of it: its participants but its creator.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// People or agents were invited to a meeting that was there already.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct Invited {
+    /// The meeting.
+    pub meeting: Meeting,
+    /// Who invited them.
+    pub by: Member,
+    /// Who was invited, each of them hearing of it.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// A participant was taken out of a meeting, or left it.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct ParticipantRemoved {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who is out.
+    pub member: Member,
+    /// Who took them out: themselves when they left.
+    pub by: Member,
+    /// Who hears of it: the participants before the change, the one who is out among them.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// A call was answered, or rang out.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct CallAnswered {
+    /// The call.
+    pub meeting_id: MeetingId,
+    /// For whom it rang.
+    pub callee: Member,
+    /// How it ended for them: accepted, declined or missed.
+    pub state: CallState,
+    /// Who hears of it: the caller and the callee.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// A meeting ended.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct MeetingEnded {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who ended it; nobody when its room closed on the media server.
+    pub by: Option<Member>,
+    /// Who hears of it: its participants.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// A guest asked to join and waits for a host.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct GuestWaiting {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The guest.
+    pub guest: Guest,
+    /// Who hears of it: the meeting's hosts.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// A host let a guest in, or turned them away.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct GuestAnswered {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The guest.
+    pub guest_id: GuestId,
+    /// Whether they were let in.
+    pub admitted: bool,
+    /// The host who answered.
+    pub by: Member,
+    /// Who hears of it: the meeting's hosts.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// An attendee gave their consent to a recording or a transcript, or withdrew it.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct ConsentChanged {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who.
+    pub attendee: Attendee,
+    /// To what.
+    pub kind: ConsentKind,
+    /// Whether it is given now; withdrawn otherwise.
+    pub given: bool,
+    /// Who hears of it: the meeting's participants.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// An attendee came into the meeting's room, as the media server reported, for the application's log, such as of an
+/// AI agent that joined. It isn't broadcast: the room shows it.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct AttendeeJoined {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who.
+    pub attendee: Attendee,
+}
+
+/// An attendee left the meeting's room, as the media server reported. It isn't broadcast.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct AttendeeLeft {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who.
+    pub attendee: Attendee,
+}
+
+macro_rules! heard_by_their_recipients {
+    ($($event:ty),*) => {
+        $(
+            impl Broadcast for $event {
+                fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+                    self.recipients.iter().map(|member| member_channel(*member)).collect()
+                }
+            }
+        )*
+    };
+}
+
+heard_by_their_recipients!(
+    MeetingCreated,
+    Invited,
+    ParticipantRemoved,
+    CallAnswered,
+    MeetingEnded,
+    GuestWaiting,
+    GuestAnswered,
+    ConsentChanged
+);
+
+/// The own channel of `member`.
+pub(crate) fn member_channel(member: Member) -> laravel::Result<Channel> {
+    let (kind, id) = columns_of(member)?;
+    let kind = match kind {
+        MemberKind::Person => "person",
+        MemberKind::Agent => "agent",
+    };
+    Channel::private(format!("meetings.members.{kind}.{id}"))
+}

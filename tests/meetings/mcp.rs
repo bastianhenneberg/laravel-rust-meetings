@@ -1,0 +1,456 @@
+//! The meetings' tools for MCP clients: each asks for the holder's rights, then whether they take part in the meeting
+//! it names and host it where it is for hosts, then for its arguments, and does what its route does.
+
+use laravel::broadcast;
+use laravel::queue;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel_rust_chat::{ConversationId, Title};
+use laravel_rust_meetings::{
+    GuestId, GuestName, MESSAGES, MeetingAbility, MeetingAccount, MeetingId, NewMeeting, ONLY_HOSTS, arrive, call,
+    schedule,
+};
+use serde_json::{Value, json};
+
+use crate::common::{count, group_of, meeting_column, participant_column};
+use crate::web::User;
+use crate::web::mcp::{FORBIDDEN, NOT_FOUND, create_app, done, invalid, reading_token, refused, rpc, token};
+
+/// What the tools name: a meeting Ada hosts with Grace, open to guests, with a guest waiting; a call of Grace that
+/// rings for Ada; and a conversation of the two for a huddle.
+struct Scene {
+    meeting: MeetingId,
+    guest: GuestId,
+    call: MeetingId,
+    conversation: ConversationId,
+}
+
+impl Scene {
+    async fn of(ada: &User, grace: &User) -> laravel::Result<Self> {
+        let meeting = schedule(
+            ada.member(),
+            NewMeeting::titled(Title::parse("Review")?)
+                .with_members([grace.member()])
+                .letting_guests_in(),
+        )
+        .await?;
+        let guest = arrive(meeting.id, GuestName::parse("Charles").unwrap()).await?;
+        let call = call(grace.member(), ada.member()).await?;
+        Ok(Self {
+            meeting: meeting.id,
+            guest: guest.id,
+            call: call.id,
+            conversation: group_of(ada, &[grace]).await?,
+        })
+    }
+
+    /// Each tool with arguments that do what it does, as Ada, in an order in which each still can.
+    fn calls(&self, grace: &User, alan: &User) -> Vec<(&'static str, Value)> {
+        let m = self.meeting.get();
+        vec![
+            ("meetings_list", json!({})),
+            ("meeting_get", json!({ "meeting": m })),
+            (
+                "meeting_create",
+                json!({ "title": "Planning", "members": [grace.member().to_string()] }),
+            ),
+            ("meeting_call", json!({ "member": grace.member().to_string() })),
+            (
+                "meeting_answer",
+                json!({ "meeting": self.call.get(), "answer": "accept" }),
+            ),
+            (
+                "meeting_invite",
+                json!({ "meeting": m, "members": [alan.member().to_string()] }),
+            ),
+            (
+                "meeting_remove",
+                json!({ "meeting": m, "member": alan.member().to_string() }),
+            ),
+            ("meeting_join_token", json!({ "meeting": m })),
+            ("meeting_guest_link", json!({ "meeting": m, "valid_for_hours": 2 })),
+            ("meeting_guests_list", json!({ "meeting": m })),
+            (
+                "meeting_guest_admit",
+                json!({ "meeting": m, "guest": self.guest.get() }),
+            ),
+            (
+                "meeting_guest_turn_away",
+                json!({ "meeting": m, "guest": self.guest.get() }),
+            ),
+            ("meeting_consent_give", json!({ "meeting": m, "kind": "recording" })),
+            (
+                "meeting_consent_withdraw",
+                json!({ "meeting": m, "kind": "transcript" }),
+            ),
+            ("meeting_create", json!({ "conversation": self.conversation.get() })),
+            ("meeting_end", json!({ "meeting": m })),
+        ]
+    }
+}
+
+/// How many rows the meetings' tables hold, to see that a refused call changed nothing.
+async fn rows() -> laravel::Result<Vec<u64>> {
+    let mut rows = Vec::new();
+    for table in ["meetings", "meeting_participants", "meeting_guests", "meeting_consents"] {
+        rows.push(count(table).await?);
+    }
+    Ok(rows)
+}
+
+/// Waits out the limit of fifty calls a minute that MCP sets each holder, after every twentieth.
+fn pace(app: &Application, calls: &mut u32) {
+    *calls += 1;
+    if calls.is_multiple_of(20) {
+        app.travel(61.seconds());
+    }
+}
+
+/// The arguments of a call with every value that isn't the key of the meeting made unreadable.
+fn unreadable(arguments: &Value) -> Value {
+    let mut arguments = arguments.clone();
+    if let Some(fields) = arguments.as_object_mut() {
+        for (name, value) in fields.iter_mut() {
+            if name != "meeting" {
+                *value = json!({ "not": "readable" });
+            }
+        }
+        fields.insert("unknown".to_owned(), json!(true));
+    }
+    arguments
+}
+
+#[laravel::test(app = create_app)]
+async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app: Application) -> laravel::Result<()> {
+    let ada = User::organizer("Ada").await?;
+    let writing = token(&ada).await?;
+    let reading = reading_token(&ada).await?;
+
+    let all = rpc(&app, &writing, "tools/list", json!({})).await.json();
+    let read = rpc(&app, &reading, "tools/list", json!({})).await.json();
+
+    let names = |listed: &Value| -> Vec<String> {
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&all).len(), 15);
+    assert_eq!(names(&read), ["meetings_list", "meeting_get", "meeting_guests_list"]);
+    for tool in all["result"]["tools"].as_array().unwrap() {
+        assert_eq!(tool["inputSchema"]["type"], json!("object"), "{}", tool["name"]);
+        let name = tool["name"].as_str().unwrap();
+        let text = format!("meetings_tool_{name}");
+        assert!(
+            MESSAGES.contains(&(text.as_str(), tool["description"].as_str().unwrap())),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn without_a_token_nothing_is_called(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    let before = rows().await?;
+
+    for (tool, arguments) in scene.calls(&grace, &alan) {
+        rpc(
+            &app,
+            "mtg_not-a-token",
+            "tools/call",
+            json!({ "name": tool, "arguments": arguments }),
+        )
+        .await
+        .assert_unauthorized();
+    }
+
+    assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn who_may_not_use_meetings_is_refused_by_every_tool_before_its_arguments(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    let nobody = User::may_do("Nobody", &[]).await?;
+    let robot = User::organizer("Robot").await?;
+    let before = rows().await?;
+    let mut calls = 0;
+
+    for user in [&nobody, &robot] {
+        let token = token(user).await?;
+        for (tool, arguments) in scene.calls(&grace, &alan) {
+            assert_eq!(
+                refused(&app, &token, tool, arguments.clone()).await,
+                FORBIDDEN,
+                "{tool}"
+            );
+            assert_eq!(
+                refused(&app, &token, tool, unreadable(&arguments)).await,
+                FORBIDDEN,
+                "{tool}"
+            );
+            pace(&app, &mut calls);
+        }
+    }
+
+    assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn scheduling_and_guest_links_need_their_own_right(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    db_abilities(&ada, "Use").await?;
+    let token = token(&ada).await?;
+    let before = rows().await?;
+
+    let scheduling = refused(&app, &token, "meeting_create", json!({ "title": 7 })).await;
+    let linking = refused(
+        &app,
+        &token,
+        "meeting_guest_link",
+        json!({ "meeting": scene.meeting.get(), "valid_for_hours": "x" }),
+    )
+    .await;
+
+    assert_eq!((scheduling.as_str(), linking.as_str()), (FORBIDDEN, FORBIDDEN));
+    assert_eq!(rows().await?, before);
+    done(
+        &app,
+        &token,
+        "meeting_create",
+        json!({ "conversation": scene.conversation.get() }),
+    )
+    .await;
+    Ok(())
+}
+
+async fn db_abilities(user: &User, abilities: &str) -> laravel::Result<()> {
+    laravel::db::table("users")
+        .filter(laravel::db::col("id").eq(user.id))
+        .update(laravel::db::values! { abilities: abilities })
+        .await?;
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn who_doesnt_take_part_finds_nothing_before_their_arguments_are_read(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::organizer("Alan").await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    let token = token(&alan).await?;
+    let before = rows().await?;
+    let mut calls = 0;
+
+    for (tool, arguments) in scene.calls(&grace, &alan) {
+        if arguments.get("meeting").is_none() {
+            continue;
+        }
+        assert_eq!(
+            refused(&app, &token, tool, arguments.clone()).await,
+            NOT_FOUND,
+            "{tool}"
+        );
+        assert_eq!(
+            refused(&app, &token, tool, unreadable(&arguments)).await,
+            NOT_FOUND,
+            "{tool}"
+        );
+        pace(&app, &mut calls);
+    }
+
+    assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn a_participant_who_doesnt_host_is_refused_the_hosts_tools_before_their_arguments(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::organizer("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    let token = token(&grace).await?;
+    let before = rows().await?;
+    let hosts_only = [
+        "meeting_invite",
+        "meeting_guest_link",
+        "meeting_guests_list",
+        "meeting_guest_admit",
+        "meeting_guest_turn_away",
+        "meeting_end",
+    ];
+
+    for (tool, arguments) in scene.calls(&grace, &alan) {
+        if hosts_only.contains(&tool) {
+            assert_eq!(
+                refused(&app, &token, tool, unreadable(&arguments)).await,
+                ONLY_HOSTS,
+                "{tool}"
+            );
+        }
+    }
+
+    assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn invalid_arguments_are_refused_by_field(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let barred = User::may_do("Barred", &[]).await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    let token = token(&ada).await?;
+    let m = scene.meeting.get();
+    let before = rows().await?;
+
+    for (tool, arguments, field) in [
+        ("meetings_list", json!({ "past": "yes" }), "past"),
+        ("meeting_create", json!({ "title": "" }), "title"),
+        (
+            "meeting_create",
+            json!({ "title": "Review", "context_kind": "project" }),
+            "context_id",
+        ),
+        ("meeting_create", json!({ "conversation": "first" }), "conversation"),
+        ("meeting_call", json!({ "member": "x:1" }), "member"),
+        (
+            "meeting_call",
+            json!({ "member": barred.member().to_string() }),
+            "member",
+        ),
+        (
+            "meeting_answer",
+            json!({ "meeting": scene.call.get(), "answer": "maybe" }),
+            "answer",
+        ),
+        ("meeting_invite", json!({ "meeting": m, "members": ["x:1"] }), "members"),
+        ("meeting_remove", json!({ "meeting": m, "member": "nobody" }), "member"),
+        (
+            "meeting_guest_link",
+            json!({ "meeting": m, "valid_for_hours": 0 }),
+            "valid_for_hours",
+        ),
+        (
+            "meeting_guest_admit",
+            json!({ "meeting": m, "guest": "first" }),
+            "guest",
+        ),
+        (
+            "meeting_consent_give",
+            json!({ "meeting": m, "kind": "photos" }),
+            "kind",
+        ),
+        ("meeting_get", json!({ "meeting": "first" }), "meeting"),
+        ("meeting_end", json!({}), "meeting"),
+    ] {
+        let errors = invalid(&app, &token, tool, arguments).await;
+        assert!(errors[field][0].is_string(), "{tool}: {errors}");
+    }
+
+    assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    let token = token(&ada).await?;
+    let mut answers = Vec::new();
+    let mut calls = 0;
+
+    for (tool, arguments) in scene.calls(&grace, &alan) {
+        answers.push((tool, done(&app, &token, tool, arguments).await));
+        pace(&app, &mut calls);
+    }
+
+    let answer = |name: &str| answers.iter().rev().find(|(tool, _)| *tool == name).unwrap().1.clone();
+    assert_eq!(answer("meetings_list")["meetings"].as_array().unwrap().len(), 2);
+    assert_eq!(answer("meeting_get")["role"], "host");
+    assert_eq!(answer("meeting_join_token")["url"], "wss://media.test");
+    assert!(
+        answer("meeting_guest_link")["url"]
+            .as_str()
+            .unwrap()
+            .contains("signature=")
+    );
+    assert_eq!(answer("meeting_guests_list")["guests"][0]["state"], "waiting");
+    assert_eq!(answer("meeting_create")["is_new"], true);
+    assert_eq!(answer("meeting_invite")["invited"][0]["id"], alan.id);
+    assert_eq!(count("meetings").await?, 5);
+    assert_eq!(
+        participant_column::<String>(scene.call, ada.member(), "call_state").await?,
+        Some("accepted".to_owned())
+    );
+    assert_eq!(
+        participant_column::<String>(scene.meeting, alan.member(), "role").await?,
+        None
+    );
+    assert_eq!(count("meeting_consents").await?, 1);
+    let turned_away: Option<Timestamp> = laravel::db::table("meeting_guests")
+        .filter(laravel::db::col("id").eq(scene.guest))
+        .value("turned_away_at")
+        .await?;
+    assert!(turned_away.is_some());
+    assert!(meeting_column::<Timestamp>(scene.meeting, "ended_at").await?.is_some());
+    queue.assert_pushed_times::<laravel_rust_meetings::TellMediaServer>(3);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn an_agent_is_called_and_joins_as_itself(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let assistant = User::may_do("Assistant", &[MeetingAbility::Use]).await?;
+    let called = call(ada.member(), assistant.member()).await?;
+    let token = token(&assistant).await?;
+
+    let joined = done(
+        &app,
+        &token,
+        "meeting_join_token",
+        json!({ "meeting": called.id.get() }),
+    )
+    .await;
+
+    assert_eq!(joined["attendee"], "a:1");
+    assert_eq!(
+        participant_column::<String>(called.id, assistant.member(), "call_state").await?,
+        Some("accepted".to_owned())
+    );
+    Ok(())
+}

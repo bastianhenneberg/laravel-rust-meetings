@@ -1,0 +1,82 @@
+//! The messages of the package's own errors, and the descriptions of its MCP tools, as English sentences.
+
+laravel_rust_support::messages! {
+    prefix = "meetings_";
+
+    /// The error for text that isn't a person or an agent, `p:12` or `a:3`.
+    MEMBER_INVALID = "Choose a person or an agent.";
+    /// The error under `members` or `member` for someone the person may not invite, as the application's
+    /// [`MeetingDirectory::reachable`](crate::MeetingDirectory::reachable) answers.
+    MEMBER_UNREACHABLE = "Choose people and agents you may invite.";
+    /// The error under `member` for a call to oneself.
+    CALL_TO_ONESELF = "Choose someone else to call.";
+    /// The error under `members` for more than [`MAX_INVITED_AT_ONCE`](crate::MAX_INVITED_AT_ONCE) people and agents
+    /// invited at once.
+    TOO_MANY_INVITED = "Invite at most 100 people and agents at a time.";
+    /// The error under `context_id` for a record named by only its kind or only its key.
+    CONTEXT_INCOMPLETE = "Give the kind and the key of the record together.";
+    /// The error under `ends_at` for a meeting that would end before it starts.
+    ENDS_BEFORE_START = "Choose an end after the start.";
+    /// The error under `name` for a guest's name that shows nothing, is longer than 80 characters or has a control
+    /// character.
+    GUEST_NAME_INVALID = "Enter your name, at most 80 characters.";
+    /// The error under `consent` when a guest didn't confirm that they read the privacy notice.
+    GUEST_CONSENT_REQUIRED = "Confirm that you read the privacy notice.";
+    /// The error under `valid_for_hours` for a guest link that would last less than an hour or longer than
+    /// [`MAX_GUEST_LINK_HOURS`](crate::MAX_GUEST_LINK_HOURS).
+    GUEST_LINK_DURATION = "A guest link lasts between 1 and 168 hours.";
+    /// The error under `kind` for a consent that is neither to a recording nor to a transcript.
+    CONSENT_KIND_INVALID = "Choose recording or transcript.";
+    /// The error under `answer` for an answer to a call that is neither accept nor decline.
+    ANSWER_INVALID = "Choose accept or decline.";
+
+    /// The refusal of a change only a host of the meeting may make.
+    ONLY_HOSTS = "Only a host of this meeting can do that.";
+    /// The refusal of a change of a meeting that has ended.
+    MEETING_ENDED = "This meeting has ended.";
+    /// The refusal of a join by someone who declined the call.
+    CALL_DECLINED = "You declined this call.";
+    /// The refusal of an answer to a call that was answered, missed or isn't one's own.
+    CALL_NOT_RINGING = "This call isn't ringing for you any more.";
+    /// The refusal of a guest link for a meeting that doesn't let guests in.
+    GUESTS_NOT_ALLOWED = "This meeting doesn't let guests in.";
+    /// The answer to a guest who asks to join before a host let them in.
+    GUEST_WAITING = "A host hasn't let you in yet.";
+    /// The answer to a guest a host turned away.
+    GUEST_TURNED_AWAY = "A host didn't let you in.";
+    /// The answer to a guest link that ran out.
+    GUEST_LINK_EXPIRED = "This link has expired. Ask the host for a new one.";
+    /// The refusal of a host who would take out the meeting's last host.
+    LAST_HOST = "A meeting keeps at least one host.";
+
+    /// The description of the MCP tool `meetings_list`.
+    TOOL_MEETINGS_LIST = "Lists the meetings of the token's holder, the open ones or those that have ended, newest first.";
+    /// The description of the MCP tool `meeting_get`.
+    TOOL_MEETING_GET = "Shows a meeting with its participants and, to a host, its guests.";
+    /// The description of the MCP tool `meeting_create`.
+    TOOL_MEETING_CREATE = "Schedules a meeting with a title, a time and people or agents, or starts a huddle in a conversation.";
+    /// The description of the MCP tool `meeting_call`.
+    TOOL_MEETING_CALL = "Calls a person or an agent; the call rings for 45 seconds.";
+    /// The description of the MCP tool `meeting_answer`.
+    TOOL_MEETING_ANSWER = "Accepts or declines a call that rings for the token's holder.";
+    /// The description of the MCP tool `meeting_invite`.
+    TOOL_MEETING_INVITE = "Invites people and agents to a meeting, as a host.";
+    /// The description of the MCP tool `meeting_remove`.
+    TOOL_MEETING_REMOVE = "Takes a participant out of a meeting, as a host, or leaves it.";
+    /// The description of the MCP tool `meeting_join_token`.
+    TOOL_MEETING_JOIN_TOKEN = "Gives the media server's address and a token, valid for ten minutes, to join a meeting the holder takes part in.";
+    /// The description of the MCP tool `meeting_end`.
+    TOOL_MEETING_END = "Ends a meeting for everyone, as a host.";
+    /// The description of the MCP tool `meeting_guest_link`.
+    TOOL_MEETING_GUEST_LINK = "Gives a signed link that lets guests ask to join a meeting, as a host.";
+    /// The description of the MCP tool `meeting_guests_list`.
+    TOOL_MEETING_GUESTS_LIST = "Lists the guests of a meeting and whether they wait, were let in or turned away, as a host.";
+    /// The description of the MCP tool `meeting_guest_admit`.
+    TOOL_MEETING_GUEST_ADMIT = "Lets a waiting guest into a meeting, as a host.";
+    /// The description of the MCP tool `meeting_guest_turn_away`.
+    TOOL_MEETING_GUEST_TURN_AWAY = "Turns a waiting guest away, as a host.";
+    /// The description of the MCP tool `meeting_consent_give`.
+    TOOL_MEETING_CONSENT_GIVE = "Gives the holder's consent to a recording or a transcript of a meeting.";
+    /// The description of the MCP tool `meeting_consent_withdraw`.
+    TOOL_MEETING_CONSENT_WITHDRAW = "Withdraws the holder's consent to a recording or a transcript of a meeting.";
+}

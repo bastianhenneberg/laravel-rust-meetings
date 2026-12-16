@@ -1,0 +1,58 @@
+//! The one order every change of a meeting keeps: transaction, lock the meeting's row, read, check, write.
+//!
+//! Two changes of one meeting then take turns: a host who lets a guest in and another who turns them away, a join and
+//! the end, an answer to a call and the job that marks it missed.
+
+use laravel::db::{self, Driver, col, values};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+
+use crate::MeetingId;
+use crate::messages::MEETING_ENDED;
+use crate::refused::not_now;
+use crate::rows::MeetingRow;
+
+/// How often a change runs again when the database cancels its transaction for another one, such as MySQL for a
+/// deadlock, or SQLite when its busy timeout runs out.
+pub(crate) const ATTEMPTS: u32 = 5;
+
+/// The meeting `id`, locked against other changes until the transaction ends; `404` when it isn't there.
+pub(crate) async fn locked(id: MeetingId) -> laravel::Result<MeetingRow> {
+    lock_on_sqlite(id).await?;
+    db::table("meetings")
+        .filter(col("id").eq(id))
+        .lock_for_update()
+        .first()
+        .await?
+        .or_abort(404)
+}
+
+/// Takes SQLite's lock for a change of the meeting `id` before anything else in the transaction reads. SQLite has no
+/// row locks and ignores `for update`, and a transaction that reads first and writes later is canceled when another
+/// wrote in between. A write that changes nothing takes the database's lock first; for a meeting not yet there, `0`
+/// matches no row and still takes it.
+pub(crate) async fn lock_on_sqlite(id: MeetingId) -> laravel::Result<()> {
+    if db::default_connection()?.driver() == Driver::Sqlite {
+        db::table("meetings")
+            .filter(col("id").eq(id))
+            .update(values! { id: col("id") })
+            .await?;
+    }
+    Ok(())
+}
+
+/// `409` once the meeting has ended.
+pub(crate) fn still_running(meeting: &MeetingRow) -> laravel::Result<()> {
+    if meeting.ended_at.is_some() {
+        return Err(not_now(MEETING_ENDED));
+    }
+    Ok(())
+}
+
+/// Now, cut to what the database keeps, so that a time written and read back compares equal.
+pub(crate) fn now() -> laravel::Result<Timestamp> {
+    let precision = db::default_connection()?.configuration().time_precision.min(9);
+    let step = 10_i128.pow(9 - u32::from(precision));
+    let nanos = laravel::now().timestamp().as_nanosecond();
+    Ok(Timestamp::from_nanosecond(nanos - nanos.rem_euclid(step))?)
+}

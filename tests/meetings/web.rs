@@ -1,0 +1,430 @@
+//! A small application with the chat and meetings: the meetings' routes under `/meetings`, their channels, accounts
+//! that may do some of it, a directory, and a media server that keeps what it was asked.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use laravel::auth::{Authenticatable, RememberToken};
+use laravel::db::{self, col};
+use laravel::foundation::ApplicationBuilder;
+use laravel::hash::PasswordHash;
+use laravel::model::{self, create, model};
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel_rust_chat::{ChatServiceProvider, Member};
+use laravel_rust_meetings::{
+    Attendee, Grants, JoinToken, MediaEvent, MediaServer, MeetingAbility, MeetingAccount, MeetingDirectory,
+    MeetingUser, MeetingsServiceProvider, RoomName, RoomOptions, WebhookRejected,
+};
+use serde_json::Value;
+
+laravel::db::migrations!(pub fn migrations = "tests/migrations");
+
+pub fn configure() -> ApplicationBuilder {
+    on_the_database().refresh_database()
+}
+
+/// The application on the database as it is, without a transaction around each test: for changes at the same time.
+pub fn on_the_database() -> ApplicationBuilder {
+    configure_meetings(MeetingsServiceProvider::on(FakeMedia).directory(Directory))
+}
+
+/// The application with `meetings`, on the database as it is.
+pub fn configure_meetings(meetings: MeetingsServiceProvider) -> ApplicationBuilder {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_migrations(migrations())
+        .with_auth(|auth, _| {
+            auth.session::<model::Users<User>>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_providers(move |providers| {
+            providers.add(ChatServiceProvider::new());
+            providers.add(meetings);
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.prefix("/meetings").group(laravel_rust_meetings::routes::<User>);
+            });
+            routing.channels(laravel_rust_meetings::channels::<User>);
+        })
+        .with_envs([
+            ("SESSION_DRIVER", "memory"),
+            ("BROADCAST_CONNECTION", "reverb"),
+            ("REVERB_APP_ID", "meetings"),
+            ("REVERB_APP_KEY", "meetings-key"),
+            ("REVERB_APP_SECRET", "meetings-secret"),
+            // A test that forgets `broadcast::fake` fails at a port nothing listens on, never at a Reverb that runs.
+            ("REVERB_HOST", "127.0.0.1"),
+            ("REVERB_PORT", "9"),
+        ])
+}
+
+pub fn create_app() -> Application {
+    configure().create()
+}
+
+/// An account of the application, which may do with meetings what its `abilities` name, such as `Use,Schedule`.
+#[model]
+#[derive(Authenticatable)]
+pub struct User {
+    pub id: i64,
+    #[auth(username)]
+    pub name: String,
+    #[serde(skip)]
+    pub password: PasswordHash,
+    #[serde(skip)]
+    pub remember_token: Option<RememberToken>,
+    #[default]
+    pub abilities: String,
+}
+
+impl User {
+    /// An account called `name` that may do `abilities`.
+    pub async fn may_do(name: &str, abilities: &[MeetingAbility]) -> laravel::Result<Self> {
+        let abilities: Vec<String> = abilities.iter().map(|ability| format!("{ability:?}")).collect();
+        create!(User {
+            name: name,
+            password: "secret",
+            abilities: abilities.join(",")
+        })
+        .await
+    }
+
+    /// An account that may use meetings, and nothing more.
+    pub async fn using(name: &str) -> laravel::Result<Self> {
+        Self::may_do(name, &[MeetingAbility::Use]).await
+    }
+
+    /// An account that may schedule meetings and hand out guest links.
+    pub async fn organizer(name: &str) -> laravel::Result<Self> {
+        use MeetingAbility::{InviteGuests, Schedule, Use};
+        Self::may_do(name, &[Use, Schedule, InviteGuests]).await
+    }
+}
+
+/// The account called `Assistant` is the [`ASSISTANT`], an AI agent with an account of its own.
+impl MeetingAccount for User {
+    fn member(&self) -> Member {
+        if self.name == "Assistant" {
+            ASSISTANT
+        } else {
+            Member::Person(self.id)
+        }
+    }
+
+    fn display_name(&self) -> String {
+        self.name.clone()
+    }
+
+    /// Reads the account's rights from the database, as an application's permissions do.
+    async fn may(&self, ability: MeetingAbility) -> laravel::Result<bool> {
+        let abilities: Option<String> = db::table("users")
+            .filter(col("id").eq(self.id))
+            .value("abilities")
+            .await?;
+        Ok(abilities
+            .unwrap_or_default()
+            .split(',')
+            .any(|granted| granted == format!("{ability:?}")))
+    }
+}
+
+impl MeetingUser for User {}
+
+/// The one agent everyone may invite and call.
+pub const ASSISTANT: Member = Member::Agent(1);
+
+/// People who may use meetings, and the [`ASSISTANT`], may be invited and called; nobody else.
+pub struct Directory;
+
+impl MeetingDirectory for Directory {
+    fn reachable(&self, _by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send {
+        let people: Vec<i64> = members
+            .iter()
+            .filter_map(|member| match member {
+                Member::Person(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let assistant = members.contains(&ASSISTANT);
+        async move {
+            let users: Vec<User> = User::query().filter(col("id").is_in(&people)).get().await?;
+            Ok(users
+                .iter()
+                .filter(|user| user.abilities.split(',').any(|granted| granted == "Use"))
+                .map(|user| Member::Person(user.id))
+                .chain(assistant.then_some(ASSISTANT))
+                .collect())
+        }
+    }
+}
+
+/// What the fake media server was asked, in order, such as `open <room>` or `token <room> p:1 publish=4 moderate`.
+static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The signature the fake media server's webhooks carry.
+pub const FAKE_SIGNATURE: &str = "signed by the fake";
+
+fn asked() -> MutexGuard<'static, Vec<String>> {
+    ASKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the fake media server was asked about `room` so far.
+pub fn asked_about(room: &str) -> Vec<String> {
+    asked().iter().filter(|line| line.contains(room)).cloned().collect()
+}
+
+/// A media server of the tests' own, which shows that the trait is for any media server: it keeps what it was
+/// asked, hands out tokens that say what they grant, and reads webhooks as `<event> <room> <identity>`.
+pub struct FakeMedia;
+
+impl MediaServer for FakeMedia {
+    fn join_token(
+        &self,
+        room: &RoomName,
+        attendee: Attendee,
+        name: &str,
+        grants: &Grants,
+    ) -> impl Future<Output = laravel::Result<JoinToken>> + Send {
+        let moderate = if grants.moderate { " moderate" } else { "" };
+        let line = format!("token {room} {attendee} publish={}{moderate}", grants.publish.len());
+        asked().push(line.clone());
+        let expires_at = Timestamp::now() + 10.minutes();
+        std::future::ready(Ok(JoinToken::new(
+            "wss://media.test",
+            format!("{line} as {name}"),
+            expires_at,
+        )))
+    }
+
+    fn open_room(&self, room: &RoomName, options: &RoomOptions) -> impl Future<Output = laravel::Result<()>> + Send {
+        asked().push(format!("open {room} {}", options.max_participants));
+        std::future::ready(Ok(()))
+    }
+
+    fn close_room(&self, room: &RoomName) -> impl Future<Output = laravel::Result<()>> + Send {
+        asked().push(format!("close {room}"));
+        std::future::ready(Ok(()))
+    }
+
+    fn remove(&self, room: &RoomName, attendee: Attendee) -> impl Future<Output = laravel::Result<()>> + Send {
+        asked().push(format!("remove {room} {attendee}"));
+        std::future::ready(Ok(()))
+    }
+
+    fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected> {
+        if authorization != Some(FAKE_SIGNATURE) {
+            return Err(WebhookRejected);
+        }
+        let text = String::from_utf8_lossy(body);
+        let words: Vec<&str> = text.split(' ').collect();
+        Ok(match words.as_slice() {
+            ["joined", room, identity] => MediaEvent::Joined {
+                room: RoomName::named(*room),
+                identity: (*identity).to_owned(),
+            },
+            ["left", room, identity] => MediaEvent::Left {
+                room: RoomName::named(*room),
+                identity: (*identity).to_owned(),
+            },
+            ["finished", room] => MediaEvent::Finished {
+                room: RoomName::named(*room),
+            },
+            _ => MediaEvent::Other,
+        })
+    }
+}
+
+/// The answer to a JSON request of `user` (a guest without one), with `body` when there is one.
+pub async fn send(
+    app: &Application,
+    method: &str,
+    path: &str,
+    user: Option<&User>,
+    body: Option<Value>,
+) -> TestResponse {
+    let request = match method {
+        "GET" => app.get(path),
+        "POST" => app.post(path),
+        "PUT" => app.put(path),
+        "DELETE" => app.delete(path),
+        _ => unreachable!("{method}"),
+    };
+    let request = request.header("accept", "application/json");
+    let request = match user {
+        Some(user) => request.acting_as(user),
+        None => request,
+    };
+    match body {
+        Some(body) => request.json(body).await,
+        None => request.await,
+    }
+}
+
+/// The application with the meetings' tools for MCP clients, in an area every token reaches, so that the tools alone
+/// keep out whoever may not do what they do.
+#[cfg(feature = "mcp")]
+pub mod mcp {
+    use laravel::foundation::ApplicationBuilder;
+    use laravel::testing::TestResponse;
+    use laravel::testing::prelude::*;
+    use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
+    use laravel_rust_mcp_access::{
+        Access, McpAccessServiceProvider, McpArea, McpHolder, NewToken, Notice, Reach, issue,
+    };
+    use laravel_rust_meetings::MeetingAccount;
+    use laravel_rust_meetings::mcp::MeetingHolder;
+    use serde_json::Value;
+
+    use super::{User, configure};
+
+    pub const FORBIDDEN: &str = "[mcp-access.forbidden] You may not do that.";
+    pub const NOT_FOUND: &str = "[mcp-access.not_found] Not found.";
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Meetings;
+
+    impl McpArea for Meetings {
+        const ALL: &'static [Self] = &[Meetings];
+
+        fn ability(self) -> Ability {
+            const MEETINGS: Ability = Ability::new("meetings", "Meetings").preselected();
+            MEETINGS
+        }
+    }
+
+    impl HasApiTokens for User {
+        type Key = i64;
+
+        async fn find_token_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
+            if kind != USER {
+                return Ok(None);
+            }
+            User::query().find(id).await
+        }
+
+        fn token_holder_id(&self) -> i64 {
+            self.id
+        }
+
+        fn may_use_tokens(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
+            std::future::ready(Ok(true))
+        }
+
+        fn may_grant(&self, _: &Ability) -> impl Future<Output = laravel::Result<bool>> + Send {
+            std::future::ready(Ok(true))
+        }
+    }
+
+    impl McpHolder for User {
+        type Area = Meetings;
+
+        fn holder_name(&self) -> String {
+            self.name.clone()
+        }
+
+        fn may_use_mcp(&self) -> impl Future<Output = laravel::Result<bool>> + Send {
+            std::future::ready(Ok(true))
+        }
+
+        fn may_reach(&self, _: Meetings, _: Reach<'_>) -> impl Future<Output = laravel::Result<bool>> + Send {
+            std::future::ready(Ok(true))
+        }
+
+        fn translate(&self, notice: Notice) -> String {
+            format!("[{}] {}", notice.key(), notice.english())
+        }
+    }
+
+    /// The account called `Robot` stands for a holder meetings don't know, though it may do everything.
+    impl MeetingHolder for User {
+        fn meeting_account(&self) -> Option<impl MeetingAccount + '_> {
+            (self.name != "Robot").then_some(self)
+        }
+    }
+
+    pub fn create_app() -> Application {
+        with_mcp(configure())
+    }
+
+    fn with_mcp(builder: ApplicationBuilder) -> Application {
+        builder
+            .with_providers(|providers| {
+                providers.add(
+                    ApiTokensServiceProvider::new::<User>()
+                        .prefix("mtg")
+                        .abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Meetings>())),
+                );
+                providers.add(McpAccessServiceProvider::new(
+                    laravel_rust_meetings::mcp::tools::<User>(Meetings),
+                ));
+            })
+            .with_routing(|routing, _| {
+                routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");
+            })
+            .create()
+    }
+
+    /// A token of `user` that reads and writes.
+    pub async fn token(user: &User) -> laravel::Result<String> {
+        issued(user, Access::ReadWrite).await
+    }
+
+    /// A token of `user` that only reads.
+    pub async fn reading_token(user: &User) -> laravel::Result<String> {
+        issued(user, Access::Read).await
+    }
+
+    async fn issued(user: &User, access: Access) -> laravel::Result<String> {
+        let new = NewToken {
+            name: "Agent".to_owned(),
+            access,
+            areas: vec![Meetings],
+            expires_in_days: None,
+        };
+        Ok(issue(user, new).await?.plain_text_token.expose().to_owned())
+    }
+
+    /// A JSON-RPC request as an MCP client sends it.
+    pub async fn rpc(app: &Application, token: &str, method: &str, params: Value) -> TestResponse {
+        app.post("/mcp")
+            .header("authorization", format!("Bearer {token}"))
+            .header("mcp-protocol-version", "2025-11-25")
+            .json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+            .await
+    }
+
+    /// The result of calling `tool` with `arguments`.
+    pub async fn call(app: &Application, token: &str, tool: &str, arguments: Value) -> Value {
+        let response = rpc(
+            app,
+            token,
+            "tools/call",
+            json!({ "name": tool, "arguments": arguments }),
+        )
+        .await;
+        response.assert_ok();
+        response.json()["result"].take()
+    }
+
+    /// The structured result of a call that did its work.
+    pub async fn done(app: &Application, token: &str, tool: &str, arguments: Value) -> Value {
+        let mut result = call(app, token, tool, arguments).await;
+        assert_eq!(result["isError"], json!(false), "{tool}: {result}");
+        result["structuredContent"].take()
+    }
+
+    /// The text of a call that was refused.
+    pub async fn refused(app: &Application, token: &str, tool: &str, arguments: Value) -> String {
+        let result = call(app, token, tool, arguments).await;
+        assert_eq!(result["isError"], json!(true), "{tool}: {result}");
+        result["content"][0]["text"].as_str().unwrap_or_default().to_owned()
+    }
+
+    /// The fields a refused call names, with their messages.
+    pub async fn invalid(app: &Application, token: &str, tool: &str, arguments: Value) -> Value {
+        let mut result = call(app, token, tool, arguments).await;
+        assert_eq!(result["isError"], json!(true), "{tool}: {result}");
+        result["structuredContent"]["errors"].take()
+    }
+}

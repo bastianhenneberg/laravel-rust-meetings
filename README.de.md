@@ -1,0 +1,239 @@
+# Laravel Rust Meetings
+
+Besprechungen für Laravel-for-Rust-Anwendungen: Huddles in einer Unterhaltung des Chats, geplante Besprechungen und
+Anrufe, für Menschen, KI-Agenten und Gäste, auf einem Medienserver, den die Anwendung selbst betreibt, etwa LiveKit.
+
+Dies ist ein Community-Paket. Es wird nicht von Laravel erstellt, gepflegt oder unterstützt.
+English: [README.md](README.md)
+
+Das Crate hält fest, wer sich wann trifft, wer teilnimmt, wer in der Lobby wartet und wer worin eingewilligt hat, als
+Rust-API, als JSON-Routen mit ihren Kanälen und als MCP-Werkzeuge. Ton und Bild laufen nie durch die Anwendung: Ein
+Browser verbindet sich mit einem Token, das das Paket signiert, mit dem Medienserver, und der Medienserver meldet per
+signiertem Webhook, wer kam und ging. Seiten kommen in einer späteren Version.
+
+Version 0.1.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
+diesem Repository, und `Cargo.lock` hält seinen Commit fest. Es baut auf
+[laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat) auf, dessen Mitglieder und Unterhaltungen
+es verwendet.
+
+```toml
+[dependencies.laravel-rust-meetings]
+git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
+tag = "v0.1.0"
+features = ["mcp"]
+```
+
+Sicherheitslücken meldest du wie in
+[SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-meetings/blob/main/SECURITY.md) beschrieben.
+
+## Besprechungen
+
+Eine Besprechung ist eine von drei Arten, jede mit einem eigenen Raum auf dem Medienserver, zufällig benannt:
+
+- Ein **Huddle** (`MeetingKind::Instant`) läuft in einer Unterhaltung des Chats: `start_huddle(conversation, member)`.
+  Eine Unterhaltung hat höchstens ein laufendes Huddle; wer eines startet, während eines läuft, nimmt an diesem teil,
+  wie viele auch im selben Moment starten. Ihre Mitglieder erfahren davon und nehmen teil, sobald sie beitreten.
+- Eine **geplante Besprechung** hat einen Titel, eine Zeit nach Wahl, die Menschen und Agenten, die sie einlädt, den
+  Datensatz der Anwendung, zu dem sie gehört (`Context`, etwa ein Projekt), und ob Gäste kommen dürfen:
+  `schedule(member, NewMeeting::titled(title).at(starts, ends).with_members(…).of(context).letting_guests_in())`.
+- Ein **Anruf** klingelt `RING_SECONDS` (45 s) lang bei einem Menschen oder Agenten: `call(caller, callee)`. Wer
+  angerufen wird, nimmt an oder lehnt ab (`answer_call`), oder tritt bei, was annimmt. Ein Anruf, den niemand annimmt,
+  ist verpasst, und ein abgelehnter oder verpasster Anruf an eine Person endet.
+
+Wer eine Besprechung anlegt, leitet sie. Wer leitet, lädt ein (`invite`), nimmt Teilnehmende heraus (`remove`), lässt
+Gäste ein und beendet die Besprechung (`end`); Teilnehmende gehen mit `remove` ihrer selbst. Eine Besprechung behält
+mindestens eine leitende Person, solange andere teilnehmen. Wer `Moderate` [darf](#was-die-anwendung-beantwortet),
+leitet jede Besprechung mit, an der er oder sie teilnimmt.
+
+`join(meeting, account)` gibt die Adresse des Medienservers und ein Token für zehn Minuten (`JOIN_TOKEN_MINUTES`)
+heraus. Der erste Beitritt öffnet den Raum mit den `RoomOptions` des Pakets; ein Beitritt nach dem Ende antwortet
+`409`.
+
+## Anwesende
+
+Wer in einem Raum ist, ist ein `Attendee`: ein `Member` des Chats, `p:12` für einen Menschen oder `a:3` für einen
+Agenten, oder ein Gast, `g:7`. Der Raum nennt sie so, damit die Meldungen des Medienservers sie wiederfinden. Ein
+KI-Agent tritt mit eigenem Token als er selbst bei, über das MCP-Werkzeug `meeting_join_token`.
+
+## Gäste und die Lobby
+
+Wer eine Besprechung leitet, die Gäste einlässt, gibt einen Gastlink heraus (`POST /{meeting}/guest-link` oder das
+MCP-Werkzeug), signiert und 1 bis 168 Stunden gültig, ohne Angabe 24. Ein Gast braucht kein Konto:
+
+1. Der Link zeigt den Titel der Besprechung. Nach Ablauf antwortet er `410 Gone` mit `GUEST_LINK_EXPIRED`; ein
+   veränderter Link antwortet `403`.
+2. Der Gast gibt einen Namen an (`GuestName`: 1 bis 80 Zeichen, keine Steuerzeichen, nichts, was den Text umdreht),
+   bestätigt den Datenschutzhinweis und wartet. Die Leitenden erfahren davon (`GuestWaiting`).
+3. Eine leitende Person lässt ihn ein (`admit`) oder weist ihn ab (`turn_away`), was ihn auch aus dem Raum nimmt.
+4. Der Gast fragt über eigene, für ihn signierte Adressen, 12 Stunden gültig, wo er steht, und holt sein Token.
+
+Die Lobby gehört dem Paket, nicht dem Medienserver: Ein Gast bekommt ein Token für den Raum erst, wenn er eingelassen
+wurde, so sieht ein Wartender nichts vom Raum, nicht einmal, wer da ist. Ein Gast darf Kamera und Mikrofon senden,
+nicht seinen Bildschirm, und moderiert nichts.
+
+## Einwilligungen
+
+Eine Aufnahme oder ein Transkript braucht die Einwilligung aller in der Besprechung (§ 201 StGB; Art. 6 und 7 DSGVO).
+Alle Anwesenden geben ihre eigene (`give_consent`) und können sie widerrufen (`withdraw_consent`), auch nach der
+Besprechung; das Paket hält fest, wer worin wann eingewilligt hat. Das Aufnehmen selbst kommt in einer späteren
+Version.
+
+## Der Medienserver
+
+`MediaServer` ist der Medienserver, wie das Paket ihn braucht: Beitritts-Tokens, Räume öffnen, leeren und schließen
+und seine Webhooks lesen. Das Paket bringt `LiveKit` mit, das offene Protokoll von LiveKit auf einem Server, den die
+Anwendung betreibt; nichts von LiveKit Cloud. Jeder andere Medienserver ist ein Typ der Anwendung, der das Trait
+umsetzt.
+
+```rust
+use laravel_rust_chat::ChatServiceProvider;
+use laravel_rust_meetings::{ApiSecret, LiveKit, MeetingsServiceProvider};
+
+let secret = ApiSecret::new(std::env::var("LIVEKIT_API_SECRET")?);
+let livekit = LiveKit::new("wss://media.example.com", "meetings", secret)?;
+providers.add(ChatServiceProvider::new());
+providers.add(MeetingsServiceProvider::on(livekit).directory(Directory));
+```
+
+Die Beitritts-Tokens von LiveKit und die Tokens seines Raumdienstes sind JSON Web Tokens (RFC 7519), mit HS256 durch
+das Geheimnis des API-Schlüssels signiert, das die Anwendung nie verlässt. LiveKit hat keine Webhooks je Raum: Seine
+Konfiguration nennt eine Adresse für alle, signiert mit einem seiner Schlüssel, den die Anwendung dem Paket gibt:
+
+```yaml
+webhook:
+  api_key: meetings
+  urls:
+    - https://app.example.com/meetings/webhooks/media
+```
+
+Ein Webhook kommt nur mit einem nicht abgelaufenen Token dieses Schlüssels durch, dessen Claim `sha256` der SHA-256
+des mitgeschickten Bodys ist; alles andere antwortet `401` und ändert nichts. Eine Meldung kommt einmal oder öfter:
+Wer kam, wer ging und dass ein Raum schloss, wird einmal festgehalten, und ein geschlossener Raum beendet seine
+Besprechung.
+
+Was eine Änderung für ihren Raum bedeutet, ihn schließen oder jemanden herausnehmen, sagt das Paket dem Medienserver
+in einem Job der Warteschlange (`TellMediaServer`), nachdem die Änderung festgeschrieben ist: Die Anfrage wartet nicht
+darauf, und ein Medienserver, der kurz nicht erreichbar ist, wird erneut gefragt. Einen Anruf, der ausklingelt,
+markiert der Job `MarkMissed` als verpasst. Lass einen Queue-Worker laufen.
+
+## Was die Anwendung beantwortet
+
+Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
+
+- `MeetingAccount`: wer handelt (`member`), der Name, den der Raum zeigt (`display_name`), und ob jemand eine
+  `MeetingAbility` `may`: Besprechungen überhaupt nutzen (`Use`), Besprechungen planen (`Schedule`), Gastlinks
+  herausgeben (`InviteGuests`) und moderieren (`Moderate`).
+- `MeetingUser`: das Konto, das sich anmeldet, `MeetingAccount + Authenticatable<Id = i64>`.
+- `MeetingDirectory`: wen jemand einladen oder anrufen darf, gegeben mit `MeetingsServiceProvider::directory`. Ohne
+  Verzeichnis kann niemand eingeladen oder angerufen werden, und nur Huddles starten.
+
+## Routen
+
+`routes::<User>` antwortet mit JSON, damit eine Anwendung die Routen unter einem Präfix ihrer Wahl einhängt. Jede Route
+für angemeldete Konten fragt zuerst, ob das Konto Besprechungen nutzen (`Use`) und tun darf, was sie tut, dann, ob es
+an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen hören `403` oder `404`, wie
+bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem Feld, mit einer
+der `MESSAGES`.
+
+| Route | Recht neben `Use` | Tut |
+|---|---|---|
+| `GET /` | | die offenen Besprechungen des Kontos, `?past=true` die beendeten, 50 je Seite, `?before=` die nächsten |
+| `POST /` | `Schedule` | plant eine Besprechung |
+| `POST /huddles` | | startet ein Huddle in einer Unterhaltung oder nimmt am dort laufenden teil |
+| `POST /calls` | | ruft einen Menschen oder Agenten an |
+| `GET /{meeting}` | | die Besprechung mit ihren Teilnehmenden, ihren Einwilligungen und, für Leitende, ihren Gästen |
+| `POST /{meeting}/token` | | die Adresse des Medienservers und ein Token |
+| `PUT /{meeting}/answer` | | nimmt einen Anruf an oder lehnt ihn ab |
+| `POST /{meeting}/participants` | | lädt ein, als Leitung |
+| `DELETE /{meeting}/participants/{member}` | | nimmt heraus, als Leitung, oder geht |
+| `POST /{meeting}/end` | | beendet die Besprechung, als Leitung |
+| `POST /{meeting}/guest-link` | `InviteGuests` | ein Gastlink, als Leitung |
+| `GET /{meeting}/guests` | | die Gäste, als Leitung |
+| `PUT`, `DELETE /{meeting}/guests/{guest}/admission` | | lässt einen Gast ein oder weist ihn ab, als Leitung |
+| `PUT`, `DELETE /{meeting}/consents/{recording\|transcript}` | | gibt oder widerruft die Einwilligung des Kontos |
+
+Ohne Sitzung und ohne CSRF-Token:
+
+| Route | Öffnet mit | Tut |
+|---|---|---|
+| `GET /guests/{meeting}` | dem Gastlink | den Titel der Besprechung |
+| `POST /guests/{meeting}` | dem Gastlink | ein Gast kommt an, höchstens 10 je Minute von einer Adresse |
+| `GET /guests/{meeting}/{guest}` | der Adresse des Gasts | wo der Gast steht |
+| `POST /guests/{meeting}/{guest}/token` | der Adresse des Gasts | ein Token, sobald er eingelassen wurde |
+| `PUT /guests/{meeting}/{guest}/consents` | der Adresse des Gasts | gibt oder widerruft eine Einwilligung |
+| `POST /webhooks/media` | der Signatur des Medienservers | hält fest, was der Medienserver meldet |
+
+## MCP-Werkzeuge
+
+Mit dem Feature `mcp` gibt `mcp::tools::<User>(area)` die Routen als Werkzeuge für MCP-Clients auf
+laravel-rust-mcp-access, für dieselben Konten: Ein KI-Agent nutzt sie mit seinem eigenen Token, als er selbst. Das
+Konto hinter einem Token ist `MeetingHolder::meeting_account`.
+
+| Werkzeug | Recht neben `Use` | Tut |
+|---|---|---|
+| `meetings_list` | | listet die offenen oder vergangenen Besprechungen des Inhabers |
+| `meeting_get` | | zeigt eine Besprechung |
+| `meeting_create` | `Schedule`, außer für ein Huddle | plant eine Besprechung, mit `conversation` ein Huddle |
+| `meeting_call` | | ruft einen Menschen oder Agenten an |
+| `meeting_answer` | | nimmt einen Anruf an oder lehnt ihn ab |
+| `meeting_invite` | | lädt ein, als Leitung |
+| `meeting_remove` | | nimmt heraus, als Leitung, oder geht |
+| `meeting_join_token` | | die Adresse des Medienservers und ein Token |
+| `meeting_end` | | beendet eine Besprechung, als Leitung |
+| `meeting_guest_link` | `InviteGuests` | ein Gastlink, als Leitung |
+| `meeting_guests_list` | | die Gäste, als Leitung |
+| `meeting_guest_admit`, `meeting_guest_turn_away` | | lässt einen Gast ein oder weist ihn ab, als Leitung |
+| `meeting_consent_give`, `meeting_consent_withdraw` | | gibt oder widerruft die Einwilligung des Inhabers |
+
+Ein Werkzeug, das etwas ändert, sperrt zuerst die genannte Besprechung, fragt dann nach den Rechten, dann, ob der
+Inhaber teilnimmt und, wo es um Leitende geht, leitet, und liest erst danach seine Argumente. Ein Token, das nur liest,
+bekommt `meetings_list`, `meeting_get` und `meeting_guests_list`. Die Beschreibungen stehen in `MESSAGES` als
+`meetings_tool_<name>`, damit die Anwendung sie übersetzt (`MeetingHolder::translate_tool`).
+
+## Echtzeit
+
+`channels::<User>` erlaubt den privaten Kanal `meetings.members.person.{id}` nur dieser Person, solange sie
+Besprechungen nutzen darf. Jede Änderung meldet sich der Anwendung als Event, sobald ihre Transaktion festgeschrieben
+ist, gesendet auf den Kanälen der Mitglieder, die sie betrifft: `MeetingCreated`, `Invited`, `ParticipantRemoved`,
+`CallAnswered`, `MeetingEnded`, `GuestWaiting`, `GuestAnswered` (an die Leitenden) und `ConsentChanged`.
+`AttendeeJoined` und `AttendeeLeft`, aus den Meldungen des Medienservers, sind für eigene Listener der Anwendung und
+werden nicht gesendet.
+
+## Regeln, die jede Änderung einhält
+
+- Jede Änderung ist eine Funktion, die eine Route, ein MCP-Werkzeug und der eigene Code der Anwendung gleichermaßen
+  aufrufen. Sie läuft in einer Transaktion, die zuerst die Zeile der Besprechung sperrt, dann liest, prüft und
+  schreibt: Eine Leitung, die einen Gast einlässt, und eine andere, die ihn abweist, ein Beitritt und das Ende, eine
+  Antwort auf einen Anruf und der Job, der ihn als verpasst markiert, kommen nacheinander dran, und eine Ablehnung
+  kommt, bevor etwas geschrieben ist. Auf SQLite, das keine Zeilensperren kennt, nimmt ein Schreiben, das nichts
+  ändert, zuerst die Sperre der Datenbank. Die ignorierten Tests in `tests/meetings/concurrency.rs` lassen solche
+  Änderungen gleichzeitig auf PostgreSQL, MySQL, MariaDB und SQLite laufen.
+- In einer Unterhaltung können nicht zwei Huddles laufen: Die Spalte `running_key` ist eindeutig, und der zweite Start
+  nimmt am ersten teil.
+- Wer nicht teilnimmt, bekommt `404`, so bleibt verborgen, dass es die Besprechung gibt. Wer teilnimmt, aber etwas nicht
+  darf, bekommt `Refused` (`403`), und eine Änderung, die zu spät kommt, `NotNow` (`409`), jeweils mit einer der
+  `MESSAGES`.
+- Das Lesen braucht dieselben Abfragen, wie viele Besprechungen und Teilnehmende es auch gibt: die Liste eine, eine
+  Besprechung vier, eine fünfte für die Gäste, wenn eine Leitung fragt.
+
+## Grenzen
+
+- Eine Datenbank je Anwendung: Die Tabellen haben keine Spalte für einen Mandanten.
+- Die Webhooks des Medienservers kommen über eine Adresse und einen Schlüssel für die ganze Anwendung.
+- Seiten, Aufnahme, Transkripte und der eigene Chat geplanter Besprechungen und Anrufe kommen in späteren Versionen.
+- Wer herausgenommen wurde, behält ein schon ausgegebenes Token bis zu seinem Ablauf, höchstens zehn Minuten, obwohl
+  der Medienserver ihn aus dem Raum genommen hat; ein neues bekommt er nicht.
+
+## Entwickeln
+
+- `cargo test --all-features --locked` gegen die Datenbank, die `DATABASE_URL` nennt: PostgreSQL, MySQL, MariaDB oder
+  SQLite (`-- --test-threads=1`), jeder Test auf einer eigenen Kopie.
+- Die Tests gleichzeitiger Änderungen leeren ihre Datenbank: Die Suite lässt sie aus, und sie laufen nur, wenn
+  `MEETINGS_CONCURRENCY` dieselbe Datenbank nennt wie `DATABASE_URL`. `scripts/concurrency.sh` lässt sie auf eigenen
+  Datenbanken laufen; CI lässt sie ebenfalls laufen.
+- `tests/meetings/live.rs` läuft gegen einen echten LiveKit-Server und seinen Client `lk`, wie seine Dokumentation
+  sagt; Suite und CI lassen ihn aus.
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE).

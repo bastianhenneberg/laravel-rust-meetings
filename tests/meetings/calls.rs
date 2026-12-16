@@ -1,0 +1,133 @@
+//! Calls: they ring for the callee, who accepts or declines; a call nobody answers is missed.
+
+use laravel::broadcast;
+use laravel::queue;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel_rust_meetings::{
+    CALL_TO_ONESELF, CallAnswer, CallAnswered, MarkMissed, MeetingAccount, MeetingEnded, MeetingKind, RING_SECONDS,
+    TellMediaServer, answer_call, call, join,
+};
+
+use crate::common::{assert_invalid, meeting_column, participant_column};
+use crate::web::{self, User};
+
+#[laravel::test(app = web::create_app)]
+async fn a_call_rings_for_the_callee_and_is_marked_missed_after_it_rang(_app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+
+    let called = call(ada.member(), grace.member()).await?;
+
+    assert_eq!(called.kind, MeetingKind::Call);
+    assert_eq!(
+        participant_column::<String>(called.id, grace.member(), "call_state").await?,
+        Some("ringing".to_owned())
+    );
+    queue.assert_pushed_where::<MarkMissed>(|job| {
+        job.job().meeting_id() == called.id && job.delay() == RING_SECONDS.seconds()
+    });
+    broadcasts.assert_broadcasted_where::<laravel_rust_meetings::MeetingCreated>(|event| {
+        event.channels == [format!("private-meetings.members.person.{}", grace.id)]
+    });
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn nobody_calls_themselves(_app: Application) -> laravel::Result<()> {
+    let ada = User::using("Ada").await?;
+
+    let error = call(ada.member(), ada.member()).await.unwrap_err();
+
+    assert_invalid(&error, "member", CALL_TO_ONESELF);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_call_that_rang_out_is_missed_and_ends(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let called = call(ada.member(), grace.member()).await?;
+
+    app.job(MarkMissed::of(called.id)).await.assert_succeeded();
+    app.job(MarkMissed::of(called.id)).await.assert_succeeded();
+
+    assert_eq!(
+        participant_column::<String>(called.id, grace.member(), "call_state").await?,
+        Some("missed".to_owned())
+    );
+    assert!(meeting_column::<Timestamp>(called.id, "ended_at").await?.is_some());
+    broadcasts.assert_broadcasted_times::<MeetingEnded>(1);
+    broadcasts.assert_broadcasted_where::<CallAnswered>(|event| event.payload["state"] == "missed");
+    queue.assert_pushed_where::<TellMediaServer>(|job| job.job().closes());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn accepting_lets_the_callee_in_and_ringing_out_changes_nothing_then(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let called = call(ada.member(), grace.member()).await?;
+
+    answer_call(called.id, grace.member(), CallAnswer::Accept).await?;
+    let again = answer_call(called.id, grace.member(), CallAnswer::Decline)
+        .await
+        .unwrap_err();
+    app.job(MarkMissed::of(called.id)).await.assert_succeeded();
+    join(called.id, &grace).await?;
+
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        participant_column::<String>(called.id, grace.member(), "call_state").await?,
+        Some("accepted".to_owned())
+    );
+    assert_eq!(meeting_column::<Timestamp>(called.id, "ended_at").await?, None);
+    broadcasts.assert_broadcasted_where::<CallAnswered>(|event| {
+        event.payload["state"] == "accepted"
+            && event.channels
+                == [
+                    format!("private-meetings.members.person.{}", ada.id),
+                    format!("private-meetings.members.person.{}", grace.id),
+                ]
+    });
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn joining_a_ringing_call_accepts_it(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let called = call(ada.member(), grace.member()).await?;
+
+    join(called.id, &grace).await?;
+
+    assert_eq!(
+        participant_column::<String>(called.id, grace.member(), "call_state").await?,
+        Some("accepted".to_owned())
+    );
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn declining_ends_the_call_and_keeps_the_callee_out(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let called = call(ada.member(), grace.member()).await?;
+
+    answer_call(called.id, grace.member(), CallAnswer::Decline).await?;
+    let joining = join(called.id, &grace).await.unwrap_err();
+
+    assert!(meeting_column::<Timestamp>(called.id, "ended_at").await?.is_some());
+    assert_eq!(joining.status(), StatusCode::CONFLICT);
+    Ok(())
+}

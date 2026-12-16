@@ -1,0 +1,502 @@
+//! The meetings' tools for MCP clients, on laravel-rust-mcp-access: what the routes do, for the same people and agents.
+//!
+//! The tools call the functions the routes call. An AI agent of the application uses them with its own token, as
+//! itself: it is called, invited and let into rooms as the agent it is.
+//!
+//! Each tool asks the application whether the token's holder may use meetings and do what the tool does, as every
+//! route does, and answers "you may not do that" to anyone who may not, before it reads its arguments. A tool that
+//! names a meeting then answers "not found" to anyone who doesn't take part in it, and "you may not do that" to anyone
+//! who doesn't host it where the tool is for hosts, and only then reads the rest of its arguments.
+//!
+//! A tool that changes something runs in the transaction the MCP server opens around it. It locks the meeting it
+//! names before it reads anything else, the application's answers included, so that two changes of one meeting wait
+//! for each other as they do on the routes.
+
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use laravel::db::{self, col};
+use laravel::prelude::*;
+use laravel_rust_chat::{ConversationId, Member};
+use laravel_rust_mcp_access::{Called, Effect, McpHolder, McpRequest, Tool, arguments};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::http::guests::guest_link;
+use crate::http::meetings::{self as routes, GuestLinkInput, ListQuery, hosts, taking_part};
+use crate::http::{consent_kind_argument, parsed};
+use crate::locking::lock_on_sqlite;
+use crate::messages::{
+    TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE, TOOL_MEETING_CONSENT_WITHDRAW,
+    TOOL_MEETING_CREATE, TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT, TOOL_MEETING_GUEST_LINK,
+    TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE, TOOL_MEETING_JOIN_TOKEN,
+    TOOL_MEETING_REMOVE, TOOL_MEETINGS_LIST,
+};
+use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId};
+
+/// A holder of MCP tokens who may be someone meetings ask: the application's account behind a token, a person or an
+/// AI agent.
+///
+/// ```ignore
+/// use laravel_rust_meetings::mcp::MeetingHolder;
+///
+/// impl MeetingHolder for User {
+///     fn meeting_account(&self) -> Option<impl MeetingAccount + '_> {
+///         Some(self)
+///     }
+/// }
+/// ```
+///
+/// The tools ask [`MeetingAccount::may`] of this account, not of the token, as the chat's tools do.
+pub trait MeetingHolder: McpHolder {
+    /// The account behind the token, a person or an agent; none for a holder meetings don't know, whom the tools
+    /// answer "you may not do that".
+    fn meeting_account(&self) -> Option<impl MeetingAccount + '_>;
+
+    /// A tool's description in the holder's language: translate it by its `name`, one of
+    /// [`MESSAGES`](crate::MESSAGES), or keep it in `english`.
+    fn translate_tool(&self, name: &str, english: &'static str) -> String {
+        let _ = name;
+        english.to_owned()
+    }
+}
+
+/// The meetings' tools in `area` of the application, one for each route of signed-in accounts:
+///
+/// | Tool | Ability besides `Use` | Does |
+/// |---|---|---|
+/// | `meetings_list` | | lists the holder's open or past meetings |
+/// | `meeting_get` | | shows a meeting with its participants, and its guests to a host |
+/// | `meeting_create` | `Schedule`, but not for a huddle | schedules a meeting, or starts a huddle in a conversation |
+/// | `meeting_call` | | calls a person or an agent |
+/// | `meeting_answer` | | accepts or declines a call |
+/// | `meeting_invite` | | invites people and agents, as a host |
+/// | `meeting_remove` | | takes a participant out, as a host, or leaves |
+/// | `meeting_join_token` | | gives the media server's address and a token to join |
+/// | `meeting_end` | | ends a meeting for everyone, as a host |
+/// | `meeting_guest_link` | `InviteGuests` | gives a signed link for guests, as a host |
+/// | `meeting_guests_list` | | lists the guests, as a host |
+/// | `meeting_guest_admit` | | lets a waiting guest in, as a host |
+/// | `meeting_guest_turn_away` | | turns a guest away, as a host |
+/// | `meeting_consent_give` | | gives the holder's consent to a recording or a transcript |
+/// | `meeting_consent_withdraw` | | withdraws it |
+///
+/// ```ignore
+/// let tools = laravel_rust_meetings::mcp::tools::<User>(Area::Meetings);
+/// ```
+#[must_use]
+pub fn tools<H: MeetingHolder>(area: H::Area) -> Vec<Arc<dyn Tool<H>>> {
+    Action::ALL
+        .into_iter()
+        .map(|action| {
+            Arc::new(MeetingTool::<H> {
+                action,
+                area,
+                holder: PhantomData,
+            }) as Arc<dyn Tool<H>>
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    MeetingsList,
+    MeetingGet,
+    MeetingCreate,
+    MeetingCall,
+    MeetingAnswer,
+    MeetingInvite,
+    MeetingRemove,
+    MeetingJoinToken,
+    MeetingEnd,
+    MeetingGuestLink,
+    MeetingGuestsList,
+    MeetingGuestAdmit,
+    MeetingGuestTurnAway,
+    MeetingConsentGive,
+    MeetingConsentWithdraw,
+}
+
+impl Action {
+    const ALL: [Self; 15] = [
+        Self::MeetingsList,
+        Self::MeetingGet,
+        Self::MeetingCreate,
+        Self::MeetingCall,
+        Self::MeetingAnswer,
+        Self::MeetingInvite,
+        Self::MeetingRemove,
+        Self::MeetingJoinToken,
+        Self::MeetingEnd,
+        Self::MeetingGuestLink,
+        Self::MeetingGuestsList,
+        Self::MeetingGuestAdmit,
+        Self::MeetingGuestTurnAway,
+        Self::MeetingConsentGive,
+        Self::MeetingConsentWithdraw,
+    ];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::MeetingsList => "meetings_list",
+            Self::MeetingGet => "meeting_get",
+            Self::MeetingCreate => "meeting_create",
+            Self::MeetingCall => "meeting_call",
+            Self::MeetingAnswer => "meeting_answer",
+            Self::MeetingInvite => "meeting_invite",
+            Self::MeetingRemove => "meeting_remove",
+            Self::MeetingJoinToken => "meeting_join_token",
+            Self::MeetingEnd => "meeting_end",
+            Self::MeetingGuestLink => "meeting_guest_link",
+            Self::MeetingGuestsList => "meeting_guests_list",
+            Self::MeetingGuestAdmit => "meeting_guest_admit",
+            Self::MeetingGuestTurnAway => "meeting_guest_turn_away",
+            Self::MeetingConsentGive => "meeting_consent_give",
+            Self::MeetingConsentWithdraw => "meeting_consent_withdraw",
+        }
+    }
+
+    const fn description(self) -> &'static str {
+        match self {
+            Self::MeetingsList => TOOL_MEETINGS_LIST,
+            Self::MeetingGet => TOOL_MEETING_GET,
+            Self::MeetingCreate => TOOL_MEETING_CREATE,
+            Self::MeetingCall => TOOL_MEETING_CALL,
+            Self::MeetingAnswer => TOOL_MEETING_ANSWER,
+            Self::MeetingInvite => TOOL_MEETING_INVITE,
+            Self::MeetingRemove => TOOL_MEETING_REMOVE,
+            Self::MeetingJoinToken => TOOL_MEETING_JOIN_TOKEN,
+            Self::MeetingEnd => TOOL_MEETING_END,
+            Self::MeetingGuestLink => TOOL_MEETING_GUEST_LINK,
+            Self::MeetingGuestsList => TOOL_MEETING_GUESTS_LIST,
+            Self::MeetingGuestAdmit => TOOL_MEETING_GUEST_ADMIT,
+            Self::MeetingGuestTurnAway => TOOL_MEETING_GUEST_TURN_AWAY,
+            Self::MeetingConsentGive => TOOL_MEETING_CONSENT_GIVE,
+            Self::MeetingConsentWithdraw => TOOL_MEETING_CONSENT_WITHDRAW,
+        }
+    }
+
+    /// What the holder may do besides using meetings, as the matching route asks.
+    const fn ability(self) -> MeetingAbility {
+        match self {
+            Self::MeetingGuestLink => MeetingAbility::InviteGuests,
+            _ => MeetingAbility::Use,
+        }
+    }
+
+    /// A join token and a guest link write little themselves, but let their holder in: a token that only reads gets
+    /// neither.
+    const fn effect(self) -> Effect {
+        match self {
+            Self::MeetingsList | Self::MeetingGet | Self::MeetingGuestsList => Effect::Reads,
+            Self::MeetingCreate | Self::MeetingCall | Self::MeetingGuestLink => Effect::Creates,
+            Self::MeetingAnswer
+            | Self::MeetingInvite
+            | Self::MeetingJoinToken
+            | Self::MeetingGuestAdmit
+            | Self::MeetingGuestTurnAway
+            | Self::MeetingConsentGive => Effect::Updates,
+            Self::MeetingRemove | Self::MeetingEnd | Self::MeetingConsentWithdraw => Effect::Deletes,
+        }
+    }
+
+    const fn names_a_meeting(self) -> bool {
+        !matches!(self, Self::MeetingsList | Self::MeetingCreate | Self::MeetingCall)
+    }
+
+    /// The arguments it takes, and which of them it needs.
+    const fn fields(self) -> (&'static [&'static str], &'static [&'static str]) {
+        const MEETING: &[&str] = &["meeting"];
+        match self {
+            Self::MeetingsList => (&["past", "before"], &[]),
+            Self::MeetingGet | Self::MeetingJoinToken | Self::MeetingEnd | Self::MeetingGuestsList => {
+                (MEETING, MEETING)
+            }
+            Self::MeetingCreate => (
+                &[
+                    "title",
+                    "starts_at",
+                    "ends_at",
+                    "members",
+                    "context_kind",
+                    "context_id",
+                    "allows_guests",
+                    "conversation",
+                ],
+                &[],
+            ),
+            Self::MeetingCall => (&["member"], &["member"]),
+            Self::MeetingAnswer => (&["meeting", "answer"], &["meeting", "answer"]),
+            Self::MeetingInvite => (&["meeting", "members"], &["meeting", "members"]),
+            Self::MeetingRemove => (&["meeting", "member"], &["meeting", "member"]),
+            Self::MeetingGuestLink => (&["meeting", "valid_for_hours"], MEETING),
+            Self::MeetingGuestAdmit | Self::MeetingGuestTurnAway => (&["meeting", "guest"], &["meeting", "guest"]),
+            Self::MeetingConsentGive | Self::MeetingConsentWithdraw => (&["meeting", "kind"], &["meeting", "kind"]),
+        }
+    }
+
+    /// The JSON Schema of its arguments.
+    fn schema(self) -> Map<String, Value> {
+        let (fields, required) = self.fields();
+        let properties: Map<String, Value> = fields
+            .iter()
+            .map(|field| ((*field).to_owned(), property(field)))
+            .collect();
+        let mut schema = Map::new();
+        schema.insert("type".to_owned(), json!("object"));
+        schema.insert("properties".to_owned(), Value::Object(properties));
+        schema.insert("required".to_owned(), json!(required));
+        schema
+    }
+
+    /// Locks what it changes first, then asks for the rights, then whether the holder takes part, then reads the
+    /// arguments, then does what the route does.
+    async fn run<H: MeetingHolder>(self, holder: &H, input: Value) -> laravel::Result<Value> {
+        let account = holder.meeting_account().or_abort(403)?;
+        let user = &account;
+        if self.effect() != Effect::Reads {
+            lock_ahead(&input).await?;
+        }
+        let may = user.may(MeetingAbility::Use).await?
+            && (self.ability() == MeetingAbility::Use || user.may(self.ability()).await?);
+        laravel::abort_unless(may, 403)?;
+        if !self.names_a_meeting() {
+            return self.alone(user, input).await;
+        }
+        let MeetingKey { meeting } = key(&input).await?;
+        self.on_meeting(user, meeting, input).await
+    }
+
+    /// What a tool that names no meeting does.
+    async fn alone(self, user: &impl MeetingAccount, input: Value) -> laravel::Result<Value> {
+        match self {
+            Self::MeetingsList => {
+                let asked: ListQuery = arguments(input).await?;
+                answer(&Listing {
+                    meetings: routes::listed(user.member(), &asked).await?,
+                })
+            }
+            Self::MeetingCreate if input.get("conversation").is_some() => {
+                answer(&routes::huddle(user, arguments(input).await?).await?)
+            }
+            Self::MeetingCreate => {
+                laravel::abort_unless(user.may(MeetingAbility::Schedule).await?, 403)?;
+                answer(&routes::scheduled(user, arguments(input).await?).await?)
+            }
+            Self::MeetingCall => answer(&routes::called(user, arguments(input).await?).await?),
+            _ => unreachable!("{} names a meeting", self.name()),
+        }
+    }
+
+    /// What a tool does with the meeting `id` it names: who doesn't take part hears `404` before it reads the rest.
+    async fn on_meeting(self, user: &impl MeetingAccount, id: MeetingId, input: Value) -> laravel::Result<Value> {
+        let member = user.member();
+        match self {
+            Self::MeetingGet => answer(&crate::meeting(id, user).await?),
+            Self::MeetingJoinToken => answer(&crate::join(id, user).await?),
+            Self::MeetingEnd => crate::end(id, user).await.map(nothing),
+            Self::MeetingGuestsList => answer(&Guests {
+                guests: crate::guests_of(id, user).await?,
+            }),
+            Self::MeetingAnswer => {
+                taking_part(id, member).await?;
+                routes::answered(id, member, arguments(input).await?).await.map(nothing)
+            }
+            Self::MeetingInvite => {
+                hosts(id, user).await?;
+                answer(&routes::invited(id, user, arguments(input).await?).await?)
+            }
+            Self::MeetingRemove => {
+                taking_part(id, member).await?;
+                let MemberKey { member: removed } = arguments(input).await?;
+                let removed = parsed("member", removed.parse::<Member>())?;
+                crate::remove(id, user, removed).await.map(nothing)
+            }
+            Self::MeetingGuestLink => {
+                crate::guests::check_guest_link(id, user).await?;
+                let GuestLinkInput { valid_for_hours } = arguments(input).await?;
+                answer(&guest_link(id, valid_for_hours)?)
+            }
+            Self::MeetingGuestAdmit | Self::MeetingGuestTurnAway => {
+                hosts(id, user).await?;
+                let GuestKey { guest } = arguments(input).await?;
+                if self == Self::MeetingGuestAdmit {
+                    crate::admit(id, user, guest).await.map(nothing)
+                } else {
+                    crate::turn_away(id, user, guest).await.map(nothing)
+                }
+            }
+            Self::MeetingConsentGive | Self::MeetingConsentWithdraw => {
+                taking_part(id, member).await?;
+                let KindKey { kind } = arguments(input).await?;
+                let kind = consent_kind_argument(&kind)?;
+                let attendee = Attendee::Member(member);
+                if self == Self::MeetingConsentGive {
+                    crate::give_consent(id, attendee, kind).await.map(nothing)
+                } else {
+                    crate::withdraw_consent(id, attendee, kind).await.map(nothing)
+                }
+            }
+            _ => unreachable!("{} names no meeting", self.name()),
+        }
+    }
+}
+
+/// The JSON Schema of the argument `field`.
+fn property(field: &str) -> Value {
+    let key = |of: &str| json!({ "type": "integer", "minimum": 1, "description": format!("the {of}'s key") });
+    let member = json!({
+        "type": "string",
+        "pattern": "^[pa]:[0-9]+$",
+        "description": "p:12 for a person, a:3 for an agent",
+    });
+    let moment = json!({ "type": "string", "format": "date-time" });
+    match field {
+        "meeting" => key("meeting"),
+        "guest" => key("guest"),
+        "conversation" => json!({
+            "type": "integer",
+            "minimum": 1,
+            "description": "starts a huddle in this conversation of the chat instead of scheduling a meeting",
+        }),
+        "past" => json!({ "type": "boolean", "default": false, "description": "the meetings that have ended" }),
+        "before" => json!({ "type": "integer", "description": "the page before this meeting" }),
+        "title" => json!({ "type": "string", "maxLength": 120 }),
+        "starts_at" | "ends_at" => moment,
+        "member" => member,
+        "members" => json!({ "type": "array", "items": member, "maxItems": crate::MAX_INVITED_AT_ONCE }),
+        "context_kind" => json!({ "type": "string", "description": "such as project" }),
+        "context_id" => json!({ "type": "integer" }),
+        "allows_guests" => json!({ "type": "boolean", "default": false }),
+        "answer" => json!({ "type": "string", "enum": ["accept", "decline"] }),
+        "valid_for_hours" => json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": crate::MAX_GUEST_LINK_HOURS,
+            "default": 24,
+        }),
+        "kind" => json!({ "type": "string", "enum": ["recording", "transcript"] }),
+        _ => json!({}),
+    }
+}
+
+/// Locks what a change will change before anything else is read: the meeting it names, or the conversation a huddle
+/// starts in. A key that names nothing locks nothing and is refused later.
+async fn lock_ahead(input: &Value) -> laravel::Result<()> {
+    let meeting = input
+        .get("meeting")
+        .and_then(Value::as_i64)
+        .filter(|id| *id > 0)
+        .map_or(MeetingId::new(0), MeetingId::new);
+    lock_on_sqlite(meeting).await?;
+    if meeting.get() > 0 {
+        db::table("meetings")
+            .filter(col("id").eq(meeting))
+            .lock_for_update()
+            .value::<MeetingId>("id")
+            .await?;
+    }
+    if let Some(conversation) = conversation_named(input) {
+        db::table("chat_conversations")
+            .filter(col("id").eq(conversation))
+            .lock_for_update()
+            .value::<i64>("id")
+            .await?;
+    }
+    Ok(())
+}
+
+/// The conversation the arguments name, when they name one by a key.
+fn conversation_named(input: &Value) -> Option<ConversationId> {
+    input
+        .get("conversation")
+        .and_then(Value::as_i64)
+        .filter(|id| *id > 0)
+        .map(ConversationId::new)
+}
+
+/// The key the arguments hold, read alone: a validation error for one that is missing or no key.
+async fn key<K: for<'de> Deserialize<'de> + laravel::validation::Validate + Sync>(input: &Value) -> laravel::Result<K> {
+    arguments(input.clone()).await
+}
+
+/// The answer of a tool that changes something and has nothing more to say.
+fn nothing((): ()) -> Value {
+    json!({})
+}
+
+/// The JSON of `value`, which a client gets as text and as structured content.
+fn answer(value: &impl Serialize) -> laravel::Result<Value> {
+    Ok(serde_json::to_value(value)?)
+}
+
+struct MeetingTool<H: McpHolder> {
+    action: Action,
+    area: H::Area,
+    holder: PhantomData<fn() -> H>,
+}
+
+impl<H: MeetingHolder> Tool<H> for MeetingTool<H> {
+    fn name(&self) -> &'static str {
+        self.action.name()
+    }
+
+    fn area(&self) -> H::Area {
+        self.area
+    }
+
+    fn effect(&self) -> Effect {
+        self.action.effect()
+    }
+
+    fn description(&self, user: &H) -> String {
+        let name = format!("meetings_tool_{}", self.action.name());
+        user.translate_tool(&name, self.action.description())
+    }
+
+    fn input_schema(&self) -> Map<String, Value> {
+        self.action.schema()
+    }
+
+    fn call<'a>(&'a self, user: &'a H, arguments: Value, _: &'a McpRequest) -> Called<'a> {
+        Box::pin(self.action.run(user, arguments))
+    }
+}
+
+/// The meeting a tool names.
+#[laravel::input]
+struct MeetingKey {
+    #[validate(required)]
+    meeting: MeetingId,
+}
+
+/// The participant to take out, such as `p:12`.
+#[laravel::input]
+struct MemberKey {
+    #[validate(required)]
+    member: String,
+}
+
+/// The guest a host lets in or turns away.
+#[laravel::input]
+struct GuestKey {
+    #[validate(required)]
+    guest: GuestId,
+}
+
+/// The kind of a consent.
+#[laravel::input]
+struct KindKey {
+    #[validate(required)]
+    kind: String,
+}
+
+#[derive(Serialize)]
+struct Listing {
+    meetings: Vec<crate::Meeting>,
+}
+
+#[derive(Serialize)]
+struct Guests {
+    guests: Vec<crate::Guest>,
+}

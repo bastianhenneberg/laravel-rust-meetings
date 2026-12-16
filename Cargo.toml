@@ -1,0 +1,121 @@
+[package]
+name = "laravel-rust-meetings"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Meetings for Laravel for Rust applications: huddles, scheduled meetings and calls for people, AI agents and guests, on a media server such as LiveKit."
+license = "MIT"
+repository = "https://github.com/bastianhenneberg/laravel-rust-meetings"
+readme = "README.md"
+keywords = ["laravel", "meetings", "video", "livekit", "webrtc"]
+categories = ["web-programming"]
+# A product package never goes to crates.io: an application takes a release by its tag in this repository.
+publish = false
+include = ["/src/**", "/database/**", "/build.rs", "/Cargo.toml", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+
+# Without a database driver the framework's database crate doesn't build: an application picks one, docs.rs gets
+# Postgres.
+[package.metadata.docs.rs]
+all-features = true
+features = ["laravel-rust/database-postgres"]
+
+# The migrations are loaded by `laravel::db::migrations!` from their folder, not through `mod` lines.
+[package.metadata.cargo-shear]
+ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
+
+[features]
+# The meetings' tools for MCP clients, on laravel-rust-mcp-access.
+mcp = ["dep:laravel-rust-mcp-access", "laravel-rust-chat/mcp"]
+
+[dependencies]
+laravel-rust = { version = "0.3.0", default-features = false, features = ["database"] }
+# What the Laravel for Rust packages share (MIT, laravel-rust-support, with no dependency the framework doesn't
+# bring): the messages the package answers with, under their names, and random tokens.
+laravel-rust-support = "0.1.2"
+# Our chat (MIT): a meeting's people and agents are the chat's members, and a huddle starts in a conversation.
+laravel-rust-chat = { git = "https://github.com/bastianhenneberg/laravel-rust-chat.git", tag = "v0.3.1" }
+# serde and serde_json (MIT/Apache-2.0) come with the framework: rows, webhooks and broadcasts are JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# JSON Web Tokens (MIT, the JWT crate most Rust projects use): a media server's join tokens and the signature of its
+# webhooks are JWTs (RFC 7519) signed with HS256. Its RustCrypto backend uses the hmac and sha2 the framework brings;
+# without `use_pem`, as the keys are shared secrets.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
+# SHA-256 and base64 (RustCrypto, MIT/Apache-2.0), which the framework brings: a webhook's token names the SHA-256 of
+# its body in base64.
+sha2 = "0.11"
+base64 = "0.23"
+# Our own MCP server with tokens, areas and its log (MIT), as the other Laravel for Rust packages use it.
+laravel-rust-mcp-access = { version = "0.10.0", optional = true }
+
+[dev-dependencies]
+# The tests run on every database the framework supports.
+laravel-rust = { version = "0.3.0", default-features = false, features = [
+    "database",
+    "database-postgres",
+    "database-mysql",
+    "database-sqlite",
+] }
+# Runs two changes at the same time in a test, and in the live test listens for the media server's webhooks and
+# starts its command-line client (MIT, comes with the framework).
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util", "process", "time"] }
+# The tokens the MCP tests sign in with, as an application issues them (MIT, our own).
+laravel-rust-api-tokens = "0.6"
+
+[lints.rust]
+unsafe_code = "forbid"
+rust_2018_idioms = { level = "warn", priority = -1 }
+ambiguous_negative_literals = "warn"
+missing_debug_implementations = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+cargo = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+correctness = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+
+# Restriction lints from the guidelines.
+allow_attributes_without_reason = "warn"
+as_pointer_underscore = "warn"
+assertions_on_result_states = "warn"
+clone_on_ref_ptr = "warn"
+deref_by_slicing = "warn"
+disallowed_script_idents = "warn"
+empty_drop = "warn"
+empty_enum_variants_with_brackets = "warn"
+empty_structs_with_brackets = "warn"
+fn_to_numeric_cast_any = "warn"
+if_then_some_else_none = "warn"
+map_err_ignore = "warn"
+redundant_type_annotations = "warn"
+renamed_function_params = "warn"
+semicolon_outside_block = "warn"
+undocumented_unsafe_blocks = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
+unneeded_field_pattern = "warn"
+unused_result_ok = "warn"
+too_long_first_doc_paragraph = "warn"
+
+# Our own: overrides go through `#[expect(.., reason = ..)]`, and library code never panics.
+allow_attributes = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "warn"
+print_stderr = "warn"
+
+# Laravel for Rust pulls several versions of some crates (e.g. through sqlx and axum); we can't unify them.
+multiple_crate_versions = "allow"
+# The guidelines allow it because structured `tracing` fields look like format arguments.
+literal_string_with_formatting_args = "allow"
