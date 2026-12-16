@@ -6,7 +6,7 @@ import { type ChatEmbedded, type PageProps } from '@/wayfinder/pages';
 
 import Room from '../../pages/vendor/meetings/Room';
 import { MeetingSlots } from '../../vendor/meetings/slots';
-import { FakeRoom } from '../livekit';
+import { device, FakeRoom } from '../livekit';
 import {
     ada,
     base,
@@ -215,5 +215,236 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
             'panel of /chat',
         );
         expect(screen.queryByRole('button', { name: text(locale, 'meetings.show.end') })).toBeNull();
+    });
+
+    it('raises the reader’s hand for everyone, lists the hands in order, and tells who comes in later', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+        const me = FakeRoom.last.localParticipant;
+        const sent = () =>
+            me.publishData.mock.calls.map(([payload, options]) => [new TextDecoder().decode(payload), options]);
+        act(() => FakeRoom.last.arrive('p:2'));
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.raise_hand') }));
+        act(() => FakeRoom.last.signal('p:2', { hand: true }));
+
+        expect(sent()).toEqual([
+            ['{"hand":true}', { reliable: true, topic: 'meetings', destinationIdentities: undefined }],
+        ]);
+        expect(
+            screen.getByRole('button', { name: text(locale, 'meetings.room.lower_hand') }).getAttribute('aria-pressed'),
+        ).toBe('true');
+        expect(
+            screen.getByText(
+                text(locale, 'meetings.room.hands', { names: `${text(locale, 'meetings.you')}, Grace Hopper` }),
+            ),
+        ).toBeTruthy();
+        const grace = screen.getByRole('figure', { name: 'Grace Hopper' });
+        expect(
+            within(grace).getByRole('img', {
+                name: text(locale, 'meetings.room.hand_raised', { name: 'Grace Hopper' }),
+            }),
+        ).toBeTruthy();
+
+        act(() => FakeRoom.last.arrive('p:3', 'Barbara'));
+        act(() => {
+            FakeRoom.last.signal('p:2', { hand: 'up' });
+            FakeRoom.last.signal('p:3', { hand: true }, 'elsewhere');
+        });
+
+        expect(sent()[1]).toEqual([
+            '{"hand":true}',
+            { reliable: true, topic: 'meetings', destinationIdentities: ['p:3'] },
+        ]);
+        expect(
+            screen.queryByRole('img', { name: text(locale, 'meetings.room.hand_raised', { name: 'Barbara' }) }),
+        ).toBeNull();
+
+        act(() => FakeRoom.last.signal('p:2', { hand: false }));
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.lower_hand') }));
+
+        expect(sent()[2][0]).toBe('{"hand":false}');
+        expect(screen.queryByText(text(locale, 'meetings.room.hands', { names: 'Grace Hopper' }))).toBeNull();
+        expect(
+            within(grace).queryByRole('img', {
+                name: text(locale, 'meetings.room.hand_raised', { name: 'Grace Hopper' }),
+            }),
+        ).toBeNull();
+    });
+
+    it('puts the hand down again when the others never heard of it', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+        FakeRoom.last.localParticipant.publishData.mockRejectedValueOnce(new Error('closed'));
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.raise_hand') }));
+
+        expect(
+            screen.getByRole('button', { name: text(locale, 'meetings.room.raise_hand') }).getAttribute('aria-pressed'),
+        ).toBe('false');
+    });
+
+    it('shows a reaction on the tile of who sent it for a moment, and sends the reader’s own', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            inLocale(locale);
+            serve(() => ({ status: 200, body: joined }));
+            render(<Room {...props()} />);
+            await connected();
+            act(() => FakeRoom.last.arrive('p:2'));
+            const reacted = (name: string, reaction: string) =>
+                screen.queryByRole('img', { name: text(locale, 'meetings.room.reacted', { name, reaction }) });
+
+            act(() => {
+                FakeRoom.last.signal('p:2', { reaction: '👍' });
+                FakeRoom.last.signal('p:2', { reaction: '<b>hi</b>' });
+            });
+            await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.react') }));
+            await userEvent.click(
+                within(screen.getByRole('group', { name: text(locale, 'meetings.room.reactions') })).getByRole(
+                    'button',
+                    {
+                        name: text(locale, 'meetings.room.react_with', { reaction: '🎉' }),
+                    },
+                ),
+            );
+
+            expect(reacted('Grace Hopper', '👍')).toBeTruthy();
+            expect(screen.queryByText('<b>hi</b>')).toBeNull();
+            expect(reacted(text(locale, 'meetings.you'), '🎉')).toBeTruthy();
+            expect(new TextDecoder().decode(FakeRoom.last.localParticipant.publishData.mock.calls[0][0])).toBe(
+                '{"reaction":"🎉"}',
+            );
+            expect(screen.queryByRole('group', { name: text(locale, 'meetings.room.reactions') })).toBeNull();
+
+            act(() => {
+                vi.advanceTimersByTime(4000);
+            });
+
+            expect(reacted('Grace Hopper', '👍')).toBeNull();
+            expect(reacted(text(locale, 'meetings.you'), '🎉')).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('shows nine tiles a page, and in the speaker view who speaks large with four beside', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+        act(() => {
+            for (let number = 10; number < 20; number++) {
+                FakeRoom.last.arrive(`p:${number}`, `Person ${number}`);
+            }
+        });
+        const tiles = () => screen.getAllByRole('figure').map((tile) => tile.getAttribute('aria-label'));
+        const pages = () => screen.getByRole('navigation', { name: text(locale, 'meetings.room.pages') });
+
+        expect(tiles()).toHaveLength(9);
+        expect(pages().textContent).toContain(text(locale, 'meetings.room.page', { page: 1, pages: 2 }));
+        expect(
+            (
+                within(pages()).getByRole('button', {
+                    name: text(locale, 'meetings.room.previous_page'),
+                }) as HTMLButtonElement
+            ).disabled,
+        ).toBe(true);
+
+        await userEvent.click(within(pages()).getByRole('button', { name: text(locale, 'meetings.room.next_page') }));
+
+        expect(tiles()).toEqual(['Person 18', 'Person 19']);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.speaker_view') }));
+        act(() => {
+            FakeRoom.last.activeSpeakers = [FakeRoom.last.remoteParticipants.get('p:15')!];
+            FakeRoom.last.emit('activeSpeakersChanged');
+        });
+
+        expect(tiles()[0]).toBe('Person 15');
+        expect(tiles()).toHaveLength(5);
+        expect(pages().textContent).toContain(text(locale, 'meetings.room.page', { page: 1, pages: 3 }));
+
+        act(() => {
+            FakeRoom.last.activeSpeakers = [];
+            FakeRoom.last.remoteParticipants.get('p:12')?.shareScreen();
+            FakeRoom.last.emit('trackSubscribed');
+        });
+
+        expect(tiles()[0]).toBe(text(locale, 'meetings.room.screen_of', { name: 'Person 12' }));
+        expect(tiles()).toHaveLength(5);
+    });
+
+    it('switches the reader’s microphone in the room, and says when a device can’t be switched', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        FakeRoom.getLocalDevices.mockImplementation(async (kind) =>
+            kind === 'audioinput'
+                ? [device(kind, 'desk', 'Desk microphone'), device(kind, 'headset', '')]
+                : [device(kind, 'front', 'Front camera')],
+        );
+        render(<Room {...props()} />);
+        await connected();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.devices') }));
+        const panel = screen.getByRole('complementary', { name: text(locale, 'meetings.room.devices') });
+        const microphone = await within(panel).findByLabelText(text(locale, 'meetings.devices.microphone'));
+        await waitFor(() =>
+            expect(
+                within(microphone).getByRole('option', {
+                    name: text(locale, 'meetings.devices.unnamed', { number: 2 }),
+                }),
+            ).toBeTruthy(),
+        );
+        await userEvent.selectOptions(microphone, 'headset');
+
+        expect(FakeRoom.last.switchActiveDevice).toHaveBeenCalledWith('audioinput', 'headset');
+        expect(within(panel).queryByRole('alert')).toBeNull();
+        expect(within(panel).getByLabelText(text(locale, 'meetings.devices.camera'))).toBeTruthy();
+
+        FakeRoom.last.switchActiveDevice.mockResolvedValueOnce(false);
+        await userEvent.selectOptions(microphone, 'desk');
+
+        expect(within(panel).getByRole('alert').textContent).toBe(text(locale, 'meetings.devices.switch_failed'));
+    });
+
+    it('offers to turn the sound on when the browser holds it back', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+
+        act(() => {
+            FakeRoom.last.canPlaybackAudio = false;
+            FakeRoom.last.emit('audioPlaybackChanged');
+        });
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.start_audio') }));
+
+        expect(FakeRoom.last.startAudio).toHaveBeenCalled();
+        expect(screen.queryByText(text(locale, 'meetings.room.audio_blocked'))).toBeNull();
+    });
+
+    it('keeps the screen on while in the room, and lets it go after', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        const release = vi.fn(async () => undefined);
+        const request = vi.fn(async () => ({ release }));
+        Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true });
+        try {
+            const { unmount } = render(<Room {...props()} />);
+            await connected();
+
+            expect(request).toHaveBeenCalledWith('screen');
+
+            unmount();
+
+            expect(release).toHaveBeenCalled();
+        } finally {
+            Reflect.deleteProperty(navigator, 'wakeLock');
+        }
     });
 });

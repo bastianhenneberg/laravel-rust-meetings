@@ -232,6 +232,14 @@ once a host let them in.
 | `vendor/meetings/Room` | everyone's camera and screen with sound, the reader's buttons, the chat and the people beside it |
 | `vendor/meetings/Guest` | a guest's name and consent, waiting until a host lets them in, then the room |
 
+In the room, cameras come a page at a time, nine at a desk and four on a phone; a shared screen, or in the speaker
+view whoever speaks, is shown large with four cameras beside it. A tile that isn't shown has no element for its video,
+so the client subscribes to no video it doesn't draw. Raised hands and reactions go from browser to browser over the
+room's data channel, and the application keeps none of them; someone who comes in later hears of a raised hand from
+its owner. The reader switches microphone, camera and, where the browser allows it, speaker without leaving; is
+offered a button when the browser holds the sound back until a click, as Safari does; and a phone's screen stays on
+while the room is open.
+
 What the application puts into its own frame comes from `resources/js/vendor/meetings/`:
 
 - `IncomingCall` (`ringing.tsx`): the call that rings, over every page, with who calls; it opens the room on accept.

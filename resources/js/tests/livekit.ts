@@ -38,12 +38,27 @@ export class FakeParticipant {
     async setScreenShareEnabled(on: boolean) {
         this.isScreenShareEnabled = on;
     }
+
+    readonly publishData = vi.fn(async (_payload: Uint8Array, _options: unknown) => undefined);
+}
+
+/** A device of the reader's browser, as the media devices list it. */
+export function device(kind: string, deviceId: string, label: string) {
+    return { kind, deviceId, label, groupId: '' };
 }
 
 export class FakeRoom {
     static last: FakeRoom;
+    static readonly getLocalDevices = vi.fn(async (_kind: string, _ask: boolean): Promise<unknown[]> => []);
     readonly localParticipant = new FakeParticipant('p:1');
     readonly remoteParticipants = new Map<string, FakeParticipant>();
+    activeSpeakers: FakeParticipant[] = [];
+    canPlaybackAudio = true;
+    readonly startAudio = vi.fn(async () => {
+        this.canPlaybackAudio = true;
+    });
+    readonly switchActiveDevice = vi.fn(async (_kind: string, _deviceId: string) => true);
+    readonly getActiveDevice = vi.fn((_kind: string): string | undefined => undefined);
     private readonly listeners = new Map<string, Set<Listener>>();
     readonly connect = vi.fn(async (_url: string, _token: string) => undefined);
     readonly disconnect = vi.fn(async () => this.emit('disconnected'));
@@ -68,8 +83,15 @@ export class FakeRoom {
 
     /** `identity` comes into the room, called `name` as their token says. */
     arrive(identity: string, name = '') {
-        this.remoteParticipants.set(identity, new FakeParticipant(identity, name));
-        this.emit('participantConnected');
+        const participant = new FakeParticipant(identity, name);
+        this.remoteParticipants.set(identity, participant);
+        this.emit('participantConnected', participant);
+    }
+
+    /** `identity` sends the others what the meetings send over the data channel. */
+    signal(identity: string, signal: unknown, topic = 'meetings') {
+        const payload = new TextEncoder().encode(JSON.stringify(signal));
+        this.emit('dataReceived', payload, this.remoteParticipants.get(identity), undefined, topic);
     }
 }
 
@@ -85,6 +107,9 @@ export const livekit = {
         LocalTrackPublished: 'localTrackPublished',
         LocalTrackUnpublished: 'localTrackUnpublished',
         ActiveSpeakersChanged: 'activeSpeakersChanged',
+        AudioPlaybackStatusChanged: 'audioPlaybackChanged',
+        DataReceived: 'dataReceived',
+        MediaDevicesChanged: 'mediaDevicesChanged',
         Reconnecting: 'reconnecting',
         Reconnected: 'reconnected',
         Disconnected: 'disconnected',

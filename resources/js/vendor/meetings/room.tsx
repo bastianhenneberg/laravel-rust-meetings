@@ -1,5 +1,5 @@
-import { type Participant, type RemoteTrack, Room, RoomEvent, Track, type TrackPublication } from 'livekit-client';
-import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react';
+import { type Participant, Room, RoomEvent } from 'livekit-client';
+import { lazy, type ReactNode, Suspense, useEffect, useReducer, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -7,12 +7,29 @@ import { Button } from '@/components/ui/button';
 import { type MeetingJoined } from './answers';
 import { chosenDevices } from './devices';
 import { useTranslation } from './i18n';
-import { CameraIcon, ChatIcon, CloseIcon, MicrophoneIcon, PeopleIcon, PhoneIcon, ScreenIcon } from './icons';
+import {
+    CameraIcon,
+    ChatIcon,
+    CloseIcon,
+    DevicesIcon,
+    HandIcon,
+    MicrophoneIcon,
+    PeopleIcon,
+    PhoneIcon,
+    ReactionIcon,
+    ScreenIcon,
+    SpeakerViewIcon,
+} from './icons';
+import { REACTIONS, useSignals } from './signals';
+import { Sounds, Stage, type View } from './stage';
 
 // The room of a meeting on the media server, with livekit-client: everyone's camera and screen, their sound, and the
 // buttons for the reader's own. Only the room's page loads it, so no other page carries the client.
 
 type Connection = 'connecting' | 'connected' | 'reconnecting' | 'failed';
+
+// Few open the devices while in the room, so their select comes only then, not with every room.
+const RoomDevices = lazy(async () => ({ default: (await import('./room-devices')).RoomDevices }));
 
 /** What the room shows beside the videos: the meeting's chat, and its people with a host's controls. */
 export type RoomPanels = { chat?: ReactNode; people: ReactNode };
@@ -38,6 +55,7 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
             RoomEvent.LocalTrackPublished,
             RoomEvent.LocalTrackUnpublished,
             RoomEvent.ActiveSpeakersChanged,
+            RoomEvent.AudioPlaybackStatusChanged,
         ];
         changes.forEach((change) => room.on(change, refresh));
         const reconnecting = () => setConnection('reconnecting');
@@ -96,85 +114,53 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
     return { room, connection, retry, refresh, leave };
 }
 
-/** A track shown in its element while both are there. */
-function Media({ track, kind, label }: { track: Track; kind: 'video' | 'audio'; label?: string }) {
-    const element = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+/** Keeps a phone's screen on while the reader is in the room; where the browser refuses, it may still go dark. */
+function useScreenAwake(awake: boolean) {
     useEffect(() => {
-        const shown = element.current;
-        if (!shown) {
+        if (!awake || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
             return;
         }
-        track.attach(shown);
-        return () => {
-            track.detach(shown);
+        let lock: WakeLockSentinel | undefined;
+        let done = false;
+        const request = () => {
+            if (document.visibilityState !== 'visible') {
+                return;
+            }
+            navigator.wakeLock.request('screen').then(
+                (granted) => {
+                    if (done) {
+                        void granted.release();
+                    } else {
+                        lock = granted;
+                    }
+                },
+                () => undefined,
+            );
         };
-    }, [track]);
-    return kind === 'video' ? (
-        <video ref={element} aria-label={label} autoPlay playsInline muted className="size-full object-contain" />
-    ) : (
-        <audio ref={element} autoPlay />
-    );
+        request();
+        document.addEventListener('visibilitychange', request);
+        return () => {
+            done = true;
+            document.removeEventListener('visibilitychange', request);
+            void lock?.release();
+        };
+    }, [awake]);
 }
 
-function shownTrack(publication: TrackPublication | undefined): Track | undefined {
-    return publication && !publication.isMuted ? publication.track : undefined;
-}
-
-function Tile({
-    participant,
-    name,
-    source,
-    local,
-}: {
-    participant: Participant;
-    name: string;
-    source: Track.Source.Camera | Track.Source.ScreenShare;
-    local: boolean;
-}) {
-    const { t } = useTranslation();
-    const video = shownTrack(participant.getTrackPublication(source));
-    const microphone = participant.getTrackPublication(Track.Source.Microphone);
-    const muted = !microphone || microphone.isMuted;
-    const screen = source === Track.Source.ScreenShare;
-    const label = screen ? (local ? t('meetings.room.own_screen') : t('meetings.room.screen_of', { name })) : name;
-    const identity = participant.identity;
-
-    return (
-        <figure
-            aria-label={label}
-            className={`relative grid aspect-video min-h-0 place-items-center overflow-hidden rounded-lg bg-muted ${
-                participant.isSpeaking && !screen ? 'ring-2 ring-primary' : ''
-            } ${screen ? 'sm:col-span-2' : ''}`}
-        >
-            {video ? (
-                <div className={`size-full ${local && !screen ? '-scale-x-100' : ''}`}>
-                    <Media track={video} kind="video" label={label} />
-                </div>
-            ) : (
-                <span
-                    aria-hidden
-                    className="grid size-16 place-items-center rounded-full bg-background text-xl font-medium"
-                >
-                    {name.slice(0, 1).toUpperCase()}
-                </span>
-            )}
-            <figcaption className="absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] items-center gap-1 rounded bg-background/80 px-2 py-0.5 text-sm">
-                {!screen && muted && (
-                    <span role="img" aria-label={t('meetings.room.muted', { name })}>
-                        <MicrophoneIcon off />
-                    </span>
-                )}
-                <span className="truncate">{label}</span>
-                {identity.startsWith('g:') && <Badge variant="outline">{t('meetings.guest')}</Badge>}
-                {identity.startsWith('a:') && <Badge variant="outline">{t('meetings.agent')}</Badge>}
-            </figcaption>
-        </figure>
-    );
+/** Who is shown large in the speaker view: who speaks now or spoke last, else the first other one, else the reader. */
+function useSpeaker(room: Room): Participant {
+    const last = useRef<string | null>(null);
+    const talking = room.activeSpeakers.find((participant) => participant !== room.localParticipant);
+    if (talking) {
+        last.current = talking.identity;
+    }
+    const others = [...room.remoteParticipants.values()];
+    return others.find((participant) => participant.identity === last.current) ?? others[0] ?? room.localParticipant;
 }
 
 /**
- * The room: the videos of everyone in it, their screens first, the reader's own buttons below, and beside it the
- * meeting's chat or its people. `names` names members by their key; a guest is named as they gave it. `waiting` names
+ * The room: the videos of everyone in it, a shared screen large, the reader's own buttons below, and beside it the
+ * meeting's chat, its people or the reader's devices. `names` names members by their key; a guest is named as they gave it. `waiting` names
  * the guests a host could let in, who are shown above the videos until the people beside them are.
  */
 export function MeetingRoom({
@@ -196,20 +182,27 @@ export function MeetingRoom({
 }) {
     const { t } = useTranslation();
     const { room, connection, retry, refresh, leave } = useLiveRoom(join, onLeft);
-    const [panel, setPanel] = useState<'chat' | 'people' | null>(null);
+    const signals = useSignals(room);
+    const speaker = useSpeaker(room);
+    useScreenAwake(connection === 'connected');
+    const [panel, setPanel] = useState<'chat' | 'people' | 'devices' | null>(null);
+    const [view, setView] = useState<View>('grid');
+    const [reacting, setReacting] = useState(false);
     const local = room.localParticipant;
     const everyone: Participant[] = [local, ...room.remoteParticipants.values()];
     const nameOf = (participant: Participant) =>
         participant === local
             ? t('meetings.you')
             : (names[participant.identity] ?? (participant.name || t('meetings.someone')));
-    const screens = everyone.filter((participant) =>
-        shownTrack(participant.getTrackPublication(Track.Source.ScreenShare)),
-    );
-    const sounds = [...room.remoteParticipants.values()].flatMap((participant) => {
-        const sound = shownTrack(participant.getTrackPublication(Track.Source.Microphone));
-        return sound ? [{ key: participant.identity, track: sound as RemoteTrack }] : [];
+    const raised = signals.hands.flatMap((identity) => {
+        const participant = everyone.find((someone) => someone.identity === identity);
+        return participant ? [nameOf(participant)] : [];
     });
+    const panelTitle = {
+        chat: t('meetings.room.chat'),
+        people: t('meetings.room.people'),
+        devices: t('meetings.room.devices'),
+    };
 
     const toggle = async (device: 'microphone' | 'camera' | 'screen') => {
         try {
@@ -243,6 +236,22 @@ export function MeetingRoom({
                             </Button>
                         </div>
                     )}
+                    {raised.length > 0 && (
+                        <p role="status" className="mb-3 rounded-lg border p-3 text-sm">
+                            {t('meetings.room.hands', { names: raised.join(', ') })}
+                        </p>
+                    )}
+                    {connection === 'connected' && !room.canPlaybackAudio && (
+                        <div
+                            role="status"
+                            className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted p-3 text-sm"
+                        >
+                            <span>{t('meetings.room.audio_blocked')}</span>
+                            <Button type="button" size="sm" onClick={() => void room.startAudio().then(refresh)}>
+                                {t('meetings.room.start_audio')}
+                            </Button>
+                        </div>
+                    )}
                     {connection !== 'connected' && (
                         <div role="status" className="grid place-items-center gap-3 p-8 text-center">
                             <p>
@@ -260,43 +269,27 @@ export function MeetingRoom({
                         </div>
                     )}
                     {connection !== 'failed' && (
-                        <div className="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                            {screens.map((participant) => (
-                                <Tile
-                                    key={`${participant.identity}-screen`}
-                                    participant={participant}
-                                    name={nameOf(participant)}
-                                    source={Track.Source.ScreenShare}
-                                    local={participant === local}
-                                />
-                            ))}
-                            {everyone.map((participant) => (
-                                <Tile
-                                    key={participant.identity || 'me'}
-                                    participant={participant}
-                                    name={nameOf(participant)}
-                                    source={Track.Source.Camera}
-                                    local={participant === local}
-                                />
-                            ))}
-                        </div>
+                        <Stage
+                            everyone={everyone}
+                            local={local}
+                            nameOf={nameOf}
+                            view={view}
+                            speaker={speaker}
+                            signals={signals}
+                        />
                     )}
                     {connection === 'connected' && room.remoteParticipants.size === 0 && (
                         <p className="mt-3 text-center text-sm text-muted-foreground">{t('meetings.room.alone')}</p>
                     )}
-                    {sounds.map((sound) => (
-                        <Media key={sound.key} track={sound.track} kind="audio" />
-                    ))}
+                    <Sounds participants={[...room.remoteParticipants.values()]} />
                 </div>
                 {shownPanel && (
                     <aside
-                        aria-label={shownPanel === 'chat' ? t('meetings.room.chat') : t('meetings.room.people')}
+                        aria-label={panelTitle[shownPanel]}
                         className="fixed inset-0 z-40 flex min-h-0 flex-col gap-2 bg-background p-3 md:static md:z-auto md:w-96 md:rounded-lg md:border md:p-3"
                     >
                         <div className="flex items-center justify-between gap-2">
-                            <h2 className="font-medium">
-                                {shownPanel === 'chat' ? t('meetings.room.chat') : t('meetings.room.people')}
-                            </h2>
+                            <h2 className="font-medium">{panelTitle[shownPanel]}</h2>
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -308,11 +301,40 @@ export function MeetingRoom({
                             </Button>
                         </div>
                         <div className="min-h-0 flex-1 overflow-y-auto">
-                            {shownPanel === 'chat' ? panels.chat : panels.people}
+                            {shownPanel === 'chat' && panels.chat}
+                            {shownPanel === 'people' && panels.people}
+                            {shownPanel === 'devices' && (
+                                <Suspense fallback={null}>
+                                    <RoomDevices room={room} />
+                                </Suspense>
+                            )}
                         </div>
                     </aside>
                 )}
             </div>
+            {reacting && (
+                <div
+                    role="group"
+                    aria-label={t('meetings.room.reactions')}
+                    className="flex flex-wrap justify-center gap-1"
+                >
+                    {REACTIONS.map((reaction) => (
+                        <Button
+                            key={reaction}
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={t('meetings.room.react_with', { reaction })}
+                            onClick={() => {
+                                signals.react(reaction);
+                                setReacting(false);
+                            }}
+                        >
+                            <span className="text-xl">{reaction}</span>
+                        </Button>
+                    ))}
+                </div>
+            )}
             <div
                 role="toolbar"
                 aria-label={title}
@@ -326,7 +348,7 @@ export function MeetingRoom({
                     onClick={() => void toggle('microphone')}
                 >
                     <MicrophoneIcon off={!local.isMicrophoneEnabled} />
-                    <span className="@max-5xl:sr-only">
+                    <span className="@max-7xl:sr-only">
                         {local.isMicrophoneEnabled
                             ? t('meetings.devices.microphone_off')
                             : t('meetings.devices.microphone_on')}
@@ -340,7 +362,7 @@ export function MeetingRoom({
                     onClick={() => void toggle('camera')}
                 >
                     <CameraIcon off={!local.isCameraEnabled} />
-                    <span className="@max-5xl:sr-only">
+                    <span className="@max-7xl:sr-only">
                         {local.isCameraEnabled ? t('meetings.devices.camera_off') : t('meetings.devices.camera_on')}
                     </span>
                 </Button>
@@ -353,11 +375,42 @@ export function MeetingRoom({
                         onClick={() => void toggle('screen')}
                     >
                         <ScreenIcon />
-                        <span className="@max-5xl:sr-only">
+                        <span className="@max-7xl:sr-only">
                             {local.isScreenShareEnabled ? t('meetings.room.screen_off') : t('meetings.room.screen_on')}
                         </span>
                     </Button>
                 )}
+                <Button
+                    type="button"
+                    variant={signals.handUp ? 'secondary' : 'outline'}
+                    aria-pressed={signals.handUp}
+                    disabled={connection !== 'connected'}
+                    onClick={() => void signals.raise(!signals.handUp)}
+                >
+                    <HandIcon />
+                    <span className="@max-7xl:sr-only">
+                        {signals.handUp ? t('meetings.room.lower_hand') : t('meetings.room.raise_hand')}
+                    </span>
+                </Button>
+                <Button
+                    type="button"
+                    variant={reacting ? 'secondary' : 'outline'}
+                    aria-expanded={reacting}
+                    disabled={connection !== 'connected'}
+                    onClick={() => setReacting(!reacting)}
+                >
+                    <ReactionIcon />
+                    <span className="@max-7xl:sr-only">{t('meetings.room.react')}</span>
+                </Button>
+                <Button
+                    type="button"
+                    variant={view === 'speaker' ? 'secondary' : 'outline'}
+                    aria-pressed={view === 'speaker'}
+                    onClick={() => setView(view === 'speaker' ? 'grid' : 'speaker')}
+                >
+                    <SpeakerViewIcon />
+                    <span className="@max-7xl:sr-only">{t('meetings.room.speaker_view')}</span>
+                </Button>
                 {panels.chat && (
                     <Button
                         type="button"
@@ -366,7 +419,7 @@ export function MeetingRoom({
                         onClick={() => setPanel(shownPanel === 'chat' ? null : 'chat')}
                     >
                         <ChatIcon />
-                        <span className="@max-5xl:sr-only">{t('meetings.room.chat')}</span>
+                        <span className="@max-7xl:sr-only">{t('meetings.room.chat')}</span>
                     </Button>
                 )}
                 <Button
@@ -376,8 +429,18 @@ export function MeetingRoom({
                     onClick={() => setPanel(shownPanel === 'people' ? null : 'people')}
                 >
                     <PeopleIcon />
-                    <span className="@max-5xl:sr-only">{t('meetings.room.people')}</span>
+                    <span className="@max-7xl:sr-only">{t('meetings.room.people')}</span>
                     {waiting.length > 0 && <Badge aria-hidden>{waiting.length}</Badge>}
+                </Button>
+                <Button
+                    type="button"
+                    variant={shownPanel === 'devices' ? 'secondary' : 'outline'}
+                    aria-pressed={shownPanel === 'devices'}
+                    disabled={connection !== 'connected'}
+                    onClick={() => setPanel(shownPanel === 'devices' ? null : 'devices')}
+                >
+                    <DevicesIcon />
+                    <span className="@max-7xl:sr-only">{t('meetings.room.devices')}</span>
                 </Button>
                 {hostActions}
                 <Button

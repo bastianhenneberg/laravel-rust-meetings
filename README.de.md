@@ -245,6 +245,14 @@ lädt ihn, sobald die Leitung ihn hereingelassen hat.
 | `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen |
 | `vendor/meetings/Guest` | Name und Einwilligung eines Gastes, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
 
+Im Raum kommen die Kameras seitenweise, neun am Rechner und vier am Handy; ein geteilter Bildschirm, in der
+Sprecheransicht wer gerade spricht, steht groß mit vier Kameras daneben. Eine Kachel, die nicht zu sehen ist, hat kein
+Element für ihr Video, also abonniert der Client kein Video, das er nicht zeigt. Gehobene Hände und Reaktionen gehen
+über den Datenkanal des Raums von Browser zu Browser, die Anwendung speichert keine davon; wer später kommt, erfährt
+von einer gehobenen Hand von ihrem Besitzer. Mikrofon, Kamera und, wo der Browser es erlaubt, Lautsprecher wechselt
+man, ohne den Raum zu verlassen; hält der Browser den Ton bis zu einem Klick zurück wie Safari, bietet der Raum einen
+Knopf dafür an; und der Bildschirm eines Handys bleibt an, solange der Raum offen ist.
+
 Was die Anwendung in ihren eigenen Rahmen setzt, kommt aus `resources/js/vendor/meetings/`:
 
 - `IncomingCall` (`ringing.tsx`): der Anruf, der klingelt, über jeder Seite, mit wer anruft; Annehmen öffnet den Raum.

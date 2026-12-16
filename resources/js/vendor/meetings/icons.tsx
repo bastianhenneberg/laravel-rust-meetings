@@ -90,3 +90,47 @@ export function LinkIcon() {
         </Icon>
     );
 }
+
+export function HandIcon() {
+    return (
+        <Icon>
+            <path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8" />
+            <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+        </Icon>
+    );
+}
+
+export function ReactionIcon() {
+    return (
+        <Icon>
+            <circle cx="12" cy="12" r="10" />
+            <path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01" />
+        </Icon>
+    );
+}
+
+export function SpeakerViewIcon() {
+    return (
+        <Icon>
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <circle cx="12" cy="10" r="3" />
+            <path d="M7 21v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2" />
+        </Icon>
+    );
+}
+
+export function DevicesIcon() {
+    return (
+        <Icon>
+            <path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" />
+        </Icon>
+    );
+}
+
+export function ChevronIcon({ back = false }: { back?: boolean }) {
+    return (
+        <Icon>
+            <path d={back ? 'm15 18-6-6 6-6' : 'm9 18 6-6-6-6'} />
+        </Icon>
+    );
+}

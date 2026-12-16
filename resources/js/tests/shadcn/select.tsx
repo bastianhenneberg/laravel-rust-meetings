@@ -34,7 +34,7 @@ export function SelectTrigger(_props: ComponentProps<'button'>) {
     return null;
 }
 
-export function SelectValue() {
+export function SelectValue(_props: { placeholder?: string }) {
     return null;
 }
 
