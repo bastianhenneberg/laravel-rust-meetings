@@ -55,6 +55,36 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
         expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.screen_on') })).toBeNull();
     });
 
+    it.each([
+        ['turned_away', 'meetings.lobby.taken_out'],
+        ['ended', 'meetings.lobby.ended'],
+        ['admitted', 'meetings.lobby.left'],
+    ] as const)('says why the room closed for a guest whose state is now %s', async (state, says) => {
+        inLocale(locale);
+        const asked = serve((request) => {
+            if (request.url === link) {
+                return { status: 201, body: { guest: { ...charles, state: 'admitted' }, ...own } };
+            }
+            if (request.url === own.state_url) {
+                return { status: 200, body: { state } };
+            }
+            return {
+                status: 200,
+                body: { meeting_id: 5, attendee: 'g:7', url: 'wss://media.test', token: 't', expires_at: '' },
+            };
+        });
+        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} />);
+        await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
+        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent')));
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
+        await vi.waitFor(() => expect(FakeRoom.last?.connect).toHaveBeenCalled());
+
+        await act(async () => FakeRoom.last?.emit('disconnected'));
+
+        await vi.waitFor(() => expect(screen.getByRole('status').textContent).toBe(text(locale, says)));
+        expect(asked.at(-1)?.url).toBe(own.state_url);
+    });
+
     it('shows the field a refused arrival names, and that a turned-away guest wasn’t let in', async () => {
         vi.useFakeTimers({ shouldAdvanceTime: true });
         inLocale(locale);

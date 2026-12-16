@@ -10,7 +10,7 @@ import { guestApi, MeetingRefusal } from '../../../vendor/meetings/api';
 import { type MeetingArrived } from '../../../vendor/meetings/answers';
 import { DeviceCheck } from '../../../vendor/meetings/devices';
 import { PageHeader } from '../../../vendor/meetings/frame';
-import { errorText, useTranslation } from '../../../vendor/meetings/i18n';
+import { errorText, type MessageKey, useTranslation } from '../../../vendor/meetings/i18n';
 
 // The room comes with its media client only once a host let the guest in: the lobby stays small.
 const MeetingRoom = lazy(() => import('../../../vendor/meetings/room').then((room) => ({ default: room.MeetingRoom })));
@@ -18,7 +18,17 @@ const MeetingRoom = lazy(() => import('../../../vendor/meetings/room').then((roo
 /** How often the lobby asks whether a host let the guest in. */
 const ASK_EVERY_MS = 3000;
 
-type Stage = 'arriving' | 'waiting' | 'admitted' | 'turned_away' | 'ended' | 'left' | 'expired';
+type Stage = 'arriving' | 'waiting' | 'admitted' | 'turned_away' | 'taken_out' | 'ended' | 'left' | 'expired';
+
+/** What the lobby says at each stage of a guest who isn't in the room. */
+const SAID: Partial<Record<Stage, MessageKey>> = {
+    waiting: 'meetings.lobby.waiting',
+    turned_away: 'meetings.lobby.turned_away',
+    taken_out: 'meetings.lobby.taken_out',
+    ended: 'meetings.lobby.ended',
+    left: 'meetings.lobby.left',
+    expired: 'meetings.lobby.expired',
+};
 
 /** A guest sees nothing of the application around the meeting, so their page frames itself, as a sign-in page does. */
 function GuestFrame({ children, fill = false }: { children: ReactNode; fill?: boolean }) {
@@ -77,6 +87,13 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
         }
     };
 
+    const leftRoom = (state_url: string) => {
+        void guestApi.state(state_url).then(
+            ({ state }) => setStage(state === 'turned_away' ? 'taken_out' : state === 'ended' ? 'ended' : 'left'),
+            () => setStage('left'),
+        );
+    };
+
     if (stage === 'admitted' && arrived) {
         return (
             <GuestFrame fill>
@@ -88,7 +105,7 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
                             join={() => guestApi.token(arrived.token_url)}
                             names={{}}
                             panels={{ people: <p className="text-sm">{arrived.guest.name}</p> }}
-                            onLeft={() => setStage('left')}
+                            onLeft={() => leftRoom(arrived.state_url)}
                             sharesScreens={false}
                         />
                     </Suspense>
@@ -97,18 +114,8 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
         );
     }
 
-    const message =
-        stage === 'waiting'
-            ? t('meetings.lobby.waiting')
-            : stage === 'turned_away'
-              ? t('meetings.lobby.turned_away')
-              : stage === 'ended'
-                ? t('meetings.lobby.ended')
-                : stage === 'left'
-                  ? t('meetings.lobby.left')
-                  : stage === 'expired'
-                    ? t('meetings.lobby.expired')
-                    : null;
+    const said = SAID[stage];
+    const message = said ? t(said) : null;
 
     return (
         <GuestFrame>
