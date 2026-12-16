@@ -62,11 +62,24 @@ pub(crate) async fn show(Params(id): Params<MeetingId>, request: Request) -> lar
     Ok(Json(crate::meeting_for_guests(id).await?))
 }
 
-/// `GET /guests/{meeting}`: the lobby; as JSON, the meeting the guest link leads to.
+/// `GET /guests/{meeting}`: the lobby; as JSON, the meeting the guest link leads to. A link that ran out shows the
+/// lobby saying so with `410`, a meeting that ended with `409`, rather than an error page a guest can't place.
 #[cfg(feature = "ui")]
 pub(crate) async fn show(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Response> {
-    signed(&request)?;
-    Ok(super::pages::guest(crate::meeting_for_guests(id).await?, &request))
+    use super::pages::{LobbyClosed, guest};
+
+    if request.wants_json() {
+        signed(&request)?;
+        return Ok(Json(crate::meeting_for_guests(id).await?).into_response());
+    }
+    match request.validate_signature(&[]) {
+        Ok(()) => {}
+        Err(InvalidSignature::Expired) => return Ok(guest(None, &request, Some(LobbyClosed::Expired))),
+        Err(_) => return Err(laravel::abort(403)),
+    }
+    let meeting = crate::guests::meeting_behind_link(id).await?;
+    let closed = meeting.ended_at.is_some().then_some(LobbyClosed::Ended);
+    Ok(guest(Some(meeting.into_meeting()?), &request, closed))
 }
 
 /// What a guest gives when they arrive.

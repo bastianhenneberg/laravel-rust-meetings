@@ -6,6 +6,7 @@ use laravel::inertia::Page;
 use laravel::prelude::*;
 use laravel_rust_chat::{Embedded, Member, Profiled};
 use laravel_rust_wayfinder::Deferred;
+use serde::Serialize;
 
 use super::meetings::{ListQuery, listed};
 use crate::{Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingRoutesUser, Present, Shelf};
@@ -100,18 +101,34 @@ async fn in_chat<U: MeetingRoutesUser>(
     }
 }
 
-/// `GET /guests/{meeting}`: the lobby, where a guest gives their name and waits until a host lets them in, then the
-/// room; as JSON, the meeting as without the feature `ui`. The signature was checked before.
-pub(crate) fn guest(meeting: Meeting, request: &Request) -> Response {
-    if request.wants_json() {
-        return Json(meeting).into_response();
-    }
-    GuestPage {
+/// Why a guest's lobby lets no one in any more.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingLobbyClosed"))]
+pub(crate) enum LobbyClosed {
+    /// The meeting ended.
+    Ended,
+    /// The guest link ran out.
+    Expired,
+}
+
+/// The lobby of `meeting`, where a guest gives their name and waits until a host lets them in, then the room; or, when
+/// it is `closed`, why not, with the status that says so. A link that ran out shows no meeting.
+pub(crate) fn guest(meeting: Option<Meeting>, request: &Request, closed: Option<LobbyClosed>) -> Response {
+    let status = match closed {
+        None => StatusCode::OK,
+        Some(LobbyClosed::Ended) => StatusCode::CONFLICT,
+        Some(LobbyClosed::Expired) => StatusCode::GONE,
+    };
+    let mut response = GuestPage {
         arrive_url: request.full_url(),
         meeting,
+        closed,
     }
     .render()
-    .into_response()
+    .into_response();
+    *response.status_mut() = status;
+    response
 }
 
 /// The participants of `present`, as the application shows them.
@@ -197,8 +214,10 @@ struct RoomPage {
 #[derive(laravel_rust_wayfinder::Page)]
 #[page("vendor/meetings/Guest")]
 struct GuestPage {
-    /// The meeting the link leads to.
-    meeting: Meeting,
+    /// The meeting the link leads to, unless the link ran out.
+    meeting: Option<Meeting>,
     /// The signed address the guest came by, where they ask to join.
     arrive_url: String,
+    /// Why the lobby lets no one in, when it doesn't.
+    closed: Option<LobbyClosed>,
 }

@@ -183,7 +183,7 @@ Ohne Sitzung und ohne CSRF-Token:
 
 | Route | Öffnet mit | Tut |
 |---|---|---|
-| `GET /guests/{meeting}` | dem Gastlink | den Titel der Besprechung; mit dem Feature `ui` die Lobby |
+| `GET /guests/{meeting}` | dem Gastlink | den Titel der Besprechung; mit dem Feature `ui` die Lobby, die nach dem Ende (`409`) oder nach Ablauf des Links (`410`) das sagt |
 | `POST /guests/{meeting}` | dem Gastlink | ein Gast kommt an, höchstens 10 je Minute von einer Adresse |
 | `GET /guests/{meeting}/{guest}` | der Adresse des Gasts | wo der Gast steht |
 | `POST /guests/{meeting}/{guest}/token` | der Adresse des Gasts | ein Token, sobald er eingelassen wurde |

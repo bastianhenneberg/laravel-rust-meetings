@@ -20,6 +20,7 @@ All notable changes to this crate are documented here. The format follows
   pages its cameras (nine at a desk, four on a phone), has a speaker view and shows a shared screen large; raised
   hands and reactions over the data channel; switching devices in the room; a button for sound a browser holds back;
   and a phone's screen kept on.
+  A guest who comes by the link after the meeting ended or the link ran out sees the lobby say so (`409`, `410`).
 - With the feature `typescript`: the types the pages show, with a `Meeting` prefix.
 - `MeetingCreated::by_profile`, how the application shows who created the meeting, for a page that shows who calls.
 

@@ -226,10 +226,50 @@ async fn a_guest_link_opens_the_lobby(app: Application) -> laravel::Result<()> {
         .component("vendor/meetings/Guest")
         .equals("meeting.title", "Office hour")
         .equals("arrive_url", format!("http://localhost{link}"))
+        .equals("closed", Value::Null)
         .etc();
     app.get(link.replacen("signature=", "signature=0", 1))
         .await
         .assert_forbidden();
+    Ok(())
+}
+
+// A guest who comes by the link after the meeting ended, or after the link ran out, sees the lobby say so rather than
+// an error page; a link that ran out shows nothing of the meeting. As JSON the answers stay `409` and `410`.
+#[laravel::test(app = web::create_app)]
+async fn a_guest_link_after_the_end_or_its_time_says_so_in_the_lobby(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = laravel::queue::fake();
+    let (ada, id) = open_to_guests().await?;
+    let link = link(&app, &ada, id, Some(1)).await;
+    end(id, &ada).await?;
+
+    app.get(&link)
+        .await
+        .assert_status(409)
+        .assert_inertia()
+        .component("vendor/meetings/Guest")
+        .equals("closed", "ended")
+        .equals("meeting.title", "Office hour")
+        .etc();
+    app.get(&link)
+        .header("accept", "application/json")
+        .await
+        .assert_status(409);
+
+    app.travel(61.minutes());
+    app.get(&link)
+        .await
+        .assert_status(410)
+        .assert_inertia()
+        .component("vendor/meetings/Guest")
+        .equals("closed", "expired")
+        .equals("meeting", Value::Null)
+        .etc();
+    app.get(&link)
+        .header("accept", "application/json")
+        .await
+        .assert_status(410);
     Ok(())
 }
 

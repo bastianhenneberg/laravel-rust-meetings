@@ -81,14 +81,20 @@ impl std::error::Error for GuestNameInvalid {}
 /// - [`NotNow`](crate::NotNow) (`409`) once it has ended.
 /// - The database's error.
 pub async fn meeting_for_guests(id: MeetingId) -> laravel::Result<Meeting> {
+    let meeting = meeting_behind_link(id).await?;
+    still_running(&meeting)?;
+    meeting.into_meeting()
+}
+
+/// The meeting `id` a guest link leads to, ended or not; `404` when it isn't there or doesn't let guests in.
+pub(crate) async fn meeting_behind_link(id: MeetingId) -> laravel::Result<MeetingRow> {
     let meeting: MeetingRow = db::table("meetings")
         .filter(col("id").eq(id))
         .first()
         .await?
         .or_abort(404)?;
     laravel::abort_unless(meeting.allows_guests, 404)?;
-    still_running(&meeting)?;
-    meeting.into_meeting()
+    Ok(meeting)
 }
 
 /// Whether `by` may hand out guest links for the meeting `id`: they host it, and it lets guests in.

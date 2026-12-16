@@ -172,7 +172,7 @@ Without a session, and without CSRF tokens:
 
 | Route | Opens with | Does |
 |---|---|---|
-| `GET /guests/{meeting}` | the guest link | the meeting's title; with the feature `ui`, the lobby |
+| `GET /guests/{meeting}` | the guest link | the meeting's title; with the feature `ui`, the lobby, which after the end (`409`) or once the link ran out (`410`) says so |
 | `POST /guests/{meeting}` | the guest link | a guest arrives, at most 10 a minute from one address |
 | `GET /guests/{meeting}/{guest}` | the guest's address | where the guest stands |
 | `POST /guests/{meeting}/{guest}/token` | the guest's address | a token, once a host let them in |

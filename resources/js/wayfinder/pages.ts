@@ -701,6 +701,11 @@ export type MeetingGuestState = "waiting" | "admitted" | "turned_away" | "ended"
 export type MeetingKind = "instant" | "scheduled" | "call";
 
 /**
+ * Why a guest's lobby lets no one in any more.
+ */
+export type MeetingLobbyClosed = "ended" | "expired";
+
+/**
  * A person or an agent who takes part in a meeting.
  */
 export type MeetingParticipant = { 
@@ -791,10 +796,12 @@ export type VendorChatIndex = {
 
 /** A guest's lobby. */
 export type VendorMeetingsGuest = {
-    /** The meeting the link leads to. */
-    meeting: Meeting;
+    /** The meeting the link leads to, unless the link ran out. */
+    meeting: Meeting | null;
     /** The signed address the guest came by, where they ask to join. */
     arrive_url: string;
+    /** Why the lobby lets no one in, when it doesn't. */
+    closed: MeetingLobbyClosed | null;
 };
 
 /** The user's meetings. */

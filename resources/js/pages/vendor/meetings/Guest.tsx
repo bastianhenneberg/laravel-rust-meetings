@@ -21,14 +21,14 @@ const ASK_EVERY_MS = 3000;
 type Stage = 'arriving' | 'waiting' | 'admitted' | 'turned_away' | 'ended' | 'left' | 'expired';
 
 /** A guest's way into a meeting: their name, waiting until a host lets them in, then the room. */
-export default function Guest({ meeting, arrive_url }: PageProps<'vendor/meetings/Guest'>) {
+export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor/meetings/Guest'>) {
     const { t } = useTranslation();
-    const [stage, setStage] = useState<Stage>('arriving');
+    const [stage, setStage] = useState<Stage>(closed ?? 'arriving');
     const [arrived, setArrived] = useState<MeetingArrived | null>(null);
     const [name, setName] = useState('');
     const [consent, setConsent] = useState(false);
     const [errors, setErrors] = useState<Record<string, string>>({});
-    const title = meeting.title ? t('meetings.lobby.title', { title: meeting.title }) : t('meetings.lobby.untitled');
+    const title = meeting?.title ? t('meetings.lobby.title', { title: meeting.title }) : t('meetings.lobby.untitled');
 
     useEffect(() => {
         if (stage !== 'waiting' || !arrived) {
@@ -75,10 +75,10 @@ export default function Guest({ meeting, arrive_url }: PageProps<'vendor/meeting
     if (stage === 'admitted' && arrived) {
         return (
             <div className="h-[calc(100dvh-4rem)] min-h-96">
-                <h1 className="sr-only">{meeting.title ?? t('meetings.lobby.untitled')}</h1>
+                <h1 className="sr-only">{meeting?.title ?? t('meetings.lobby.untitled')}</h1>
                 <Suspense fallback={<p role="status">{t('meetings.room.connecting')}</p>}>
                     <MeetingRoom
-                        title={meeting.title ?? t('meetings.lobby.untitled')}
+                        title={meeting?.title ?? t('meetings.lobby.untitled')}
                         join={() => guestApi.token(arrived.token_url)}
                         names={{}}
                         panels={{ people: <p className="text-sm">{arrived.guest.name}</p> }}
@@ -104,7 +104,10 @@ export default function Guest({ meeting, arrive_url }: PageProps<'vendor/meeting
 
     return (
         <div className="grid gap-6">
-            <PageHeader title={title} description={t('meetings.lobby.description')} />
+            <PageHeader
+                title={title}
+                description={stage === 'arriving' || stage === 'waiting' ? t('meetings.lobby.description') : undefined}
+            />
             <div className="grid gap-6 md:grid-cols-2">
                 {stage === 'arriving' || stage === 'waiting' ? <DeviceCheck /> : null}
                 {message ? (
