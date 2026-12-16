@@ -330,7 +330,7 @@ async fn invalid_arguments_are_refused_by_field(app: Application) -> laravel::Re
     let before = rows().await?;
 
     for (tool, arguments, field) in [
-        ("meetings_list", json!({ "past": "yes" }), "past"),
+        ("meetings_list", json!({ "shelf": "yesterday" }), "shelf"),
         ("meeting_create", json!({ "title": "" }), "title"),
         (
             "meeting_create",
@@ -530,5 +530,28 @@ async fn the_room_opens_once_the_tools_transaction_let_go_of_the_meeting(app: Ap
         "{asked:?}"
     );
     assert!(meeting_column::<Timestamp>(meeting.id, "started_at").await?.is_some());
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn the_list_tool_shows_the_huddles_that_run_in_the_holders_conversations(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let conversation = group_of(&ada, &[&grace]).await?;
+    let huddle = laravel_rust_meetings::start_huddle(conversation, ada.member())
+        .await?
+        .meeting
+        .id;
+    let token = token(&grace).await?;
+
+    let running = done(&app, &token, "meetings_list", json!({ "shelf": "running" })).await;
+    let open = done(&app, &token, "meetings_list", json!({})).await;
+
+    assert_eq!(running["meetings"][0]["id"], huddle.get());
+    assert_eq!(running["meetings"].as_array().map(Vec::len), Some(1));
+    assert_eq!(open["meetings"].as_array().map(Vec::len), Some(0));
     Ok(())
 }

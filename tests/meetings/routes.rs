@@ -10,6 +10,7 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     CALL_TO_ONESELF, MEMBER_UNREACHABLE, MeetingAbility, MeetingAccount, MeetingId, NewMeeting, call, schedule,
+    start_huddle,
 };
 use serde_json::{Value, json};
 
@@ -96,6 +97,7 @@ async fn hosted_by(ada: &User) -> laravel::Result<MeetingId> {
 
 #[laravel::test(app = web::create_app)]
 async fn a_guest_is_turned_away_everywhere(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
     let ada = User::organizer("Ada").await?;
     let m = hosted_by(&ada).await?;
 
@@ -110,6 +112,7 @@ async fn a_guest_is_turned_away_everywhere(app: Application) -> laravel::Result<
 
 #[laravel::test(app = web::create_app)]
 async fn an_account_that_may_not_use_meetings_is_refused_everywhere(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
     let ada = User::organizer("Ada").await?;
     let m = hosted_by(&ada).await?;
     db::table("users")
@@ -128,6 +131,7 @@ async fn an_account_that_may_not_use_meetings_is_refused_everywhere(app: Applica
 
 #[laravel::test(app = web::create_app)]
 async fn a_route_with_an_ability_of_its_own_takes_it(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
     let ada = User::using("Ada").await?;
     let organizer = User::organizer("Organizer").await?;
     let m = hosted_by(&organizer).await?;
@@ -149,6 +153,7 @@ async fn a_route_with_an_ability_of_its_own_takes_it(app: Application) -> larave
 
 #[laravel::test(app = web::create_app)]
 async fn who_doesnt_take_part_hears_not_found_before_their_input_is_read(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
     let ada = User::organizer("Ada").await?;
     let outsider = User::organizer("Outsider").await?;
     let m = hosted_by(&ada).await?;
@@ -408,6 +413,34 @@ async fn a_huddle_and_a_call_start_from_their_routes(app: Application) -> larave
     Ok(())
 }
 
+// The list's shelf comes from the query: the huddles that run in the account's conversations are on `running`, which it
+// may join, and the open meetings stay on the open shelf.
+#[laravel::test(app = web::create_app)]
+async fn the_list_shows_the_shelf_the_query_names(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let m = hosted_by(&ada).await?;
+    let conversation = crate::common::group_of(&ada, &[&grace]).await?;
+    let huddle = start_huddle(conversation, ada.member()).await?.meeting.id;
+
+    send(&app, "GET", "/meetings?shelf=running", Some(&grace), None)
+        .await
+        .assert_ok()
+        .assert_json_path("0.id", huddle.get())
+        .assert_json_count(1);
+    send(&app, "GET", "/meetings?shelf=open", Some(&ada), None)
+        .await
+        .assert_ok()
+        .assert_json_count(2)
+        .assert_json_path("1.id", m.get());
+    send(&app, "GET", "/meetings?shelf=past", Some(&ada), None)
+        .await
+        .assert_ok()
+        .assert_json_count(0);
+    Ok(())
+}
+
 #[laravel::test(app = web::create_app)]
 async fn the_list_reads_a_query_it_cant_use_as_none_and_a_path_without_a_member_finds_nothing(
     app: Application,
@@ -417,7 +450,7 @@ async fn the_list_reads_a_query_it_cant_use_as_none_and_a_path_without_a_member_
     let m = hosted_by(&ada).await?;
 
     // Query structs are lenient in the framework: a value that doesn't decode falls back to its default.
-    for query in ["past=maybe", "before=abc", "past=maybe&before=abc"] {
+    for query in ["shelf=maybe", "before=abc", "shelf=maybe&before=abc"] {
         send(&app, "GET", &format!("/meetings?{query}"), Some(&ada), None)
             .await
             .assert_ok()

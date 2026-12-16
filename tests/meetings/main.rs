@@ -2,6 +2,7 @@
 //! reports, and what each change leaves in the database.
 
 mod calls;
+mod chat;
 mod common;
 mod concurrency;
 mod consents;

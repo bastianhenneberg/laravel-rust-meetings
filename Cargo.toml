@@ -46,7 +46,7 @@ jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust
 sha2 = "0.11"
 base64 = "0.23"
 # Our own MCP server with tokens, areas and its log (MIT), as the other Laravel for Rust packages use it.
-laravel-rust-mcp-access = { version = "0.10.0", optional = true }
+laravel-rust-mcp-access = { version = "0.10.1", optional = true }
 
 [dev-dependencies]
 # The tests run on every database the framework supports.
@@ -119,3 +119,7 @@ print_stderr = "warn"
 multiple_crate_versions = "allow"
 # The guidelines allow it because structured `tracing` fields look like format arguments.
 literal_string_with_formatting_args = "allow"
+
+# Until laravel-rust-chat 0.4.0 is tagged.
+[patch."https://github.com/bastianhenneberg/laravel-rust-chat.git"]
+laravel-rust-chat = { path = "../chat" }

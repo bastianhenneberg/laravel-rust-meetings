@@ -94,6 +94,7 @@ async fn a_join_token_names_the_attendee_and_grants_what_their_role_may(_app: Ap
 
 #[laravel::test(app = create_app)]
 async fn each_join_opens_the_room_and_a_failing_room_service_doesnt_stop_it(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
     let http = client::fake().with("livekit.test/*", 503).prevent_stray_requests();
     let ada = User::organizer("Ada").await?;
     let id = review_of(&ada).await?;

@@ -143,7 +143,7 @@ der `MESSAGES`.
 
 | Route | Recht neben `Use` | Tut |
 |---|---|---|
-| `GET /` | | die offenen Besprechungen des Kontos, `?past=true` die beendeten, 50 je Seite, `?before=` die nächsten |
+| `GET /` | | die offenen Besprechungen des Kontos, `?shelf=past` die beendeten oder verpassten, `?shelf=running` die laufenden samt den Huddles seiner Unterhaltungen, 50 je Seite, `?before=` die nächsten |
 | `POST /` | `Schedule` | plant eine Besprechung |
 | `POST /huddles` | | startet ein Huddle in einer Unterhaltung oder nimmt am dort laufenden teil |
 | `POST /calls` | | ruft einen Menschen oder Agenten an |
@@ -177,7 +177,7 @@ Konto hinter einem Token ist `MeetingHolder::meeting_account`.
 
 | Werkzeug | Recht neben `Use` | Tut |
 |---|---|---|
-| `meetings_list` | | listet die offenen oder vergangenen Besprechungen des Inhabers |
+| `meetings_list` | | listet die offenen, vergangenen oder laufenden Besprechungen des Inhabers |
 | `meeting_get` | | zeigt eine Besprechung |
 | `meeting_create` | `Schedule`, außer für ein Huddle | plant eine Besprechung, mit `conversation` ein Huddle |
 | `meeting_call` | | ruft einen Menschen oder Agenten an |

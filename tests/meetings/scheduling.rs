@@ -7,7 +7,7 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::{Context, Member, Title};
 use laravel_rust_meetings::{
     ENDS_BEFORE_START, Invited, LAST_HOST, MAX_INVITED_AT_ONCE, MeetingAccount, MeetingKind, NewMeeting, Shelf,
-    TOO_MANY_INVITED, TellMediaServer, end, invite, join, meeting, meetings_of, remove, schedule,
+    TOO_MANY_INVITED, TellMediaServer, end, invite, join, meeting, meetings_of, remove, schedule, start_huddle,
 };
 
 use crate::common::{assert_invalid, count, participant_column};
@@ -159,5 +159,60 @@ async fn the_list_shows_only_the_own_meetings_newest_first_in_pages(_app: Applic
     assert_eq!(ids, [second.id, first.id]);
     assert_eq!(older.len(), 1);
     assert_eq!(older[0].id, first.id);
+    Ok(())
+}
+
+// A scheduled meeting that never started leaves the open ones when its time is over: at its planned end, or a day after
+// its planned start without one. One that started stays open until it ends, and one without a time stays open.
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_that_never_started_is_past_once_its_time_is_over(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let now = Timestamp::now();
+    let over = schedule(ada.member(), review().at(now - 2.hours(), Some(now - 1.hours()))).await?;
+    let a_day_ago = schedule(ada.member(), review().at(now - 25.hours(), None)).await?;
+    let today = schedule(ada.member(), review().at(now - 23.hours(), None)).await?;
+    let running_late = schedule(ada.member(), review().at(now - 2.hours(), Some(now - 1.hours()))).await?;
+    join(running_late.id, &ada).await?;
+    let untimed = schedule(ada.member(), review()).await?;
+
+    let ids = async |shelf| -> laravel::Result<Vec<_>> {
+        Ok(meetings_of(ada.member(), shelf, None)
+            .await?
+            .into_iter()
+            .map(|meeting| meeting.id)
+            .collect())
+    };
+    assert_eq!(ids(Shelf::Open).await?, [untimed.id, running_late.id, today.id]);
+    assert_eq!(ids(Shelf::Past).await?, [a_day_ago.id, over.id]);
+    Ok(())
+}
+
+// What runs now: the member's meetings that started and haven't ended, and the huddles of their conversations they
+// haven't joined; not one that hasn't started, has ended, or runs in a conversation they left.
+#[laravel::test(app = web::create_app)]
+async fn the_running_shelf_holds_what_runs_now_for_the_member(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let started = schedule(ada.member(), review().with_members([grace.member()])).await?;
+    join(started.id, &ada).await?;
+    schedule(ada.member(), review().with_members([grace.member()])).await?;
+    let ended = schedule(ada.member(), review().with_members([grace.member()])).await?;
+    join(ended.id, &ada).await?;
+    end(ended.id, &ada).await?;
+    let conversation = crate::common::group_of(&ada, &[&grace]).await?;
+    let huddle = start_huddle(conversation, ada.member()).await?.meeting;
+    let left = crate::common::group_of(&ada, &[&grace]).await?;
+    start_huddle(left, ada.member()).await?;
+    laravel_rust_chat::remove_member(left, grace.member(), grace.member()).await?;
+
+    let running: Vec<_> = meetings_of(grace.member(), Shelf::Running, None)
+        .await?
+        .into_iter()
+        .map(|meeting| meeting.id)
+        .collect();
+
+    assert_eq!(running, [huddle.id, started.id]);
     Ok(())
 }

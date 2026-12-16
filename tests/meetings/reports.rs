@@ -31,6 +31,7 @@ async fn meeting_of(ada: &User) -> laravel::Result<MeetingId> {
 
 #[laravel::test(app = web::create_app)]
 async fn a_report_without_the_signature_changes_nothing(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
     let ada = User::organizer("Ada").await?;
     let id = meeting_of(&ada).await?;
     let room = room_of(id).await?;

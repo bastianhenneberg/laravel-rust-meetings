@@ -135,7 +135,7 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 
 | Route | Ability besides `Use` | Does |
 |---|---|---|
-| `GET /` | | the account's open meetings, `?past=true` those that ended, 50 a page, `?before=` the next |
+| `GET /` | | the account's open meetings, `?shelf=past` those that ended or missed their time, `?shelf=running` those that run now with the huddles of their conversations, 50 a page, `?before=` the next |
 | `POST /` | `Schedule` | schedules a meeting |
 | `POST /huddles` | | starts a huddle in a conversation, or takes part in the one running there |
 | `POST /calls` | | calls a person or an agent |
@@ -169,7 +169,7 @@ behind a token is `MeetingHolder::meeting_account`.
 
 | Tool | Ability besides `Use` | Does |
 |---|---|---|
-| `meetings_list` | | lists the holder's open or past meetings |
+| `meetings_list` | | lists the holder's open, past or running meetings |
 | `meeting_get` | | shows a meeting |
 | `meeting_create` | `Schedule`, but not for a huddle | schedules a meeting, or starts a huddle with `conversation` |
 | `meeting_call` | | calls a person or an agent |

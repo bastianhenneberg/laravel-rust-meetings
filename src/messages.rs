@@ -50,7 +50,7 @@ laravel_rust_support::messages! {
     LAST_HOST = "A meeting keeps at least one host.";
 
     /// The description of the MCP tool `meetings_list`.
-    TOOL_MEETINGS_LIST = "Lists the meetings of the token's holder, the open ones or those that have ended, newest first.";
+    TOOL_MEETINGS_LIST = "Lists the meetings of the token's holder, the open ones, those that have ended, or those that run now, newest first.";
     /// The description of the MCP tool `meeting_get`.
     TOOL_MEETING_GET = "Shows a meeting with its participants and, to a host, its guests.";
     /// The description of the MCP tool `meeting_create`.

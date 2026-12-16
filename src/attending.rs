@@ -172,6 +172,11 @@ pub async fn invite(id: MeetingId, by: &impl MeetingAccount, members: &[Member])
                 added.push(*member);
             }
         }
+        if let Some(conversation) = meeting.conversation_id
+            && meeting.kind != MeetingKind::Instant
+        {
+            crate::conversation::invited(conversation, by_member, &added).await?;
+        }
         if !added.is_empty() {
             Invited {
                 meeting: meeting.into_meeting()?,
@@ -220,6 +225,11 @@ pub async fn remove(id: MeetingId, by: &impl MeetingAccount, member: Member) -> 
             .filter(col("id").eq(removed.id))
             .delete()
             .await?;
+        if let Some(conversation) = meeting.conversation_id
+            && meeting.kind != MeetingKind::Instant
+        {
+            crate::conversation::removed(conversation, by_member, member).await?;
+        }
         ParticipantRemoved {
             meeting_id: id,
             member,

@@ -18,6 +18,10 @@ use crate::{CallState, Meeting, MeetingId, MeetingKind, Role};
 /// The most people and agents invited in one call.
 pub const MAX_INVITED_AT_ONCE: usize = 100;
 
+/// The most members of a conversation who hear at once that a huddle started there; a larger conversation shows it the
+/// next time its members look.
+pub const HUDDLE_ANNOUNCED_TO_AT_MOST: usize = 200;
+
 /// How long a call rings before it is missed.
 pub const RING_SECONDS: i64 = 45;
 
@@ -123,13 +127,14 @@ pub async fn schedule(by: Member, meeting: NewMeeting) -> laravel::Result<Meetin
         for member in &members {
             add_participant(id, *member, Role::Member, None, now).await?;
         }
+        crate::conversation::open(id, by, &members, Some(&meeting.title)).await?;
         created(id, by, members).await
     })
     .await
 }
 
 /// Starts a huddle in `conversation` of the chat, as `by`, a member of it, who hosts it; the conversation's members
-/// hear of it and take part once they join.
+/// hear of it, up to [`HUDDLE_ANNOUNCED_TO_AT_MOST`] of them, and take part once they join.
 ///
 /// When one runs there already, `by` takes part in that one: a conversation has one running huddle, however many
 /// start one at the same time.
@@ -140,7 +145,10 @@ pub async fn schedule(by: Member, meeting: NewMeeting) -> laravel::Result<Meetin
 /// - The database's error.
 pub async fn start_huddle(conversation: ConversationId, by: Member) -> laravel::Result<Started> {
     let present = laravel_rust_chat::conversation(conversation, by).await?;
-    let others: Vec<Member> = present.members.into_iter().filter(|member| *member != by).collect();
+    let mut others: Vec<Member> = present.members.into_iter().filter(|member| *member != by).collect();
+    if others.len() > HUDDLE_ANNOUNCED_TO_AT_MOST {
+        others.clear();
+    }
     let running = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         lock_conversation(conversation).await?;
         if let Some(id) = running_in(conversation).await? {
@@ -215,6 +223,7 @@ pub async fn call(by: Member, callee: Member) -> laravel::Result<Meeting> {
         );
         add_participant(id, by, Role::Host, Some(CallState::Accepted), now).await?;
         add_participant(id, callee, Role::Member, Some(CallState::Ringing), now).await?;
+        crate::conversation::open(id, by, &[callee], None).await?;
         MarkMissed::of(id).dispatch().delay(RING_SECONDS.seconds()).await?;
         created(id, by, vec![callee]).await
     })

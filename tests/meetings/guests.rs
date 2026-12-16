@@ -215,9 +215,16 @@ async fn only_a_host_hands_out_links_and_only_for_a_meeting_open_to_guests(app: 
     Ok(())
 }
 
-/// `path` with `guest`'s id swapped for `other`'s, its signature kept.
+/// `path`, `/guests/{meeting}/{guest}…?…`, with the guest's segment swapped for `other`, its signature kept: the
+/// meeting's segment stays when both ids are the same.
 fn for_another_guest(path: &str, guest: i64, other: i64) -> String {
-    path.replacen(&format!("/{guest}"), &format!("/{other}"), 1)
+    let (route, query) = path.split_once('?').unwrap();
+    let mut segments: Vec<&str> = route.split('/').collect();
+    let at = segments.iter().position(|segment| *segment == "guests").unwrap() + 2;
+    assert_eq!(segments[at], guest.to_string());
+    let other = other.to_string();
+    segments[at] = &other;
+    format!("{}?{query}", segments.join("/"))
 }
 
 /// `path` with its signature changed.

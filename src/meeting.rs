@@ -178,7 +178,8 @@ pub struct Meeting {
     pub kind: MeetingKind,
     /// A scheduled meeting's title.
     pub title: Option<String>,
-    /// The conversation a huddle runs in.
+    /// The meeting's conversation in the chat: the one a huddle runs in, a group of its participants for a scheduled
+    /// meeting or a call.
     pub conversation_id: Option<ConversationId>,
     /// The record of the application a scheduled meeting belongs to.
     pub context: Option<Context>,

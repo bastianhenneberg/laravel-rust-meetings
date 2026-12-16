@@ -21,12 +21,12 @@ use crate::{
     Shelf, Started,
 };
 
-/// Which meetings of the list: the open ones or the past ones, and before which.
+/// Which meetings of the list: the open ones, the past ones or those that run now, and before which.
 #[laravel::query]
 pub(crate) struct ListQuery {
-    /// The meetings that have ended instead of the open ones.
+    /// `open`, `past` or `running`.
     #[default]
-    past: bool,
+    shelf: Shelf,
     /// The last meeting of the page before.
     before: Option<MeetingId>,
 }
@@ -40,8 +40,7 @@ pub(crate) async fn index<U: MeetingUser>(
 }
 
 pub(crate) async fn listed(member: Member, asked: &ListQuery) -> laravel::Result<Vec<Meeting>> {
-    let shelf = if asked.past { Shelf::Past } else { Shelf::Open };
-    crate::meetings_of(member, shelf, asked.before).await
+    crate::meetings_of(member, asked.shelf, asked.before).await
 }
 
 /// A meeting to schedule.

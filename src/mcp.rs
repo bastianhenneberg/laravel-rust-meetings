@@ -65,7 +65,7 @@ pub trait MeetingHolder: McpHolder {
 ///
 /// | Tool | Ability besides `Use` | Does |
 /// |---|---|---|
-/// | `meetings_list` | | lists the holder's open or past meetings |
+/// | `meetings_list` | | lists the holder's open, past or running meetings |
 /// | `meeting_get` | | shows a meeting with its participants, and its guests to a host |
 /// | `meeting_create` | `Schedule`, but not for a huddle | schedules a meeting, or starts a huddle in a conversation |
 /// | `meeting_call` | | calls a person or an agent |
@@ -208,7 +208,7 @@ impl Action {
     const fn fields(self) -> (&'static [&'static str], &'static [&'static str]) {
         const MEETING: &[&str] = &["meeting"];
         match self {
-            Self::MeetingsList => (&["past", "before"], &[]),
+            Self::MeetingsList => (&["shelf", "before"], &[]),
             Self::MeetingGet | Self::MeetingJoinToken | Self::MeetingEnd | Self::MeetingGuestsList => {
                 (MEETING, MEETING)
             }
@@ -359,7 +359,12 @@ fn property(field: &str) -> Value {
             "minimum": 1,
             "description": "starts a huddle in this conversation of the chat instead of scheduling a meeting",
         }),
-        "past" => json!({ "type": "boolean", "default": false, "description": "the meetings that have ended" }),
+        "shelf" => json!({
+            "type": "string",
+            "enum": ["open", "past", "running"],
+            "default": "open",
+            "description": "open: running or to come; past: ended or missed; running: running now, with the huddles of the holder's conversations",
+        }),
         "before" => json!({ "type": "integer", "description": "the page before this meeting" }),
         "title" => json!({ "type": "string", "maxLength": 120 }),
         "starts_at" | "ends_at" => moment,
