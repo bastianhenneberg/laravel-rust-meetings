@@ -49,6 +49,8 @@ export function device(kind: string, deviceId: string, label: string) {
 
 export class FakeRoom {
     static last: FakeRoom;
+    /** Whether the next connection fails as LiveKit's does when no media path is found: it disconnects, then throws. */
+    static failNextConnect = false;
     static readonly getLocalDevices = vi.fn(async (_kind: string, _ask: boolean): Promise<unknown[]> => []);
     readonly localParticipant = new FakeParticipant('p:1');
     readonly remoteParticipants = new Map<string, FakeParticipant>();
@@ -60,7 +62,13 @@ export class FakeRoom {
     readonly switchActiveDevice = vi.fn(async (_kind: string, _deviceId: string) => true);
     readonly getActiveDevice = vi.fn((_kind: string): string | undefined => undefined);
     private readonly listeners = new Map<string, Set<Listener>>();
-    readonly connect = vi.fn(async (_url: string, _token: string) => undefined);
+    readonly connect = vi.fn(async (_url: string, _token: string) => {
+        if (FakeRoom.failNextConnect) {
+            FakeRoom.failNextConnect = false;
+            this.emit('disconnected');
+            throw new Error('could not establish pc connection');
+        }
+    });
     readonly disconnect = vi.fn(async () => this.emit('disconnected'));
 
     constructor() {

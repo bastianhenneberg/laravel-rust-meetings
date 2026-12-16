@@ -41,6 +41,8 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
     const [, refresh] = useReducer((count: number) => count + 1, 0);
     const [room] = useState(() => new Room({ adaptiveStream: true, dynacast: true }));
     const leaving = useRef(false);
+    // Only a room the reader was in can let them go; one that drops them while joining failed to join.
+    const joined = useRef(false);
     const disconnected = useRef(onDisconnected);
     disconnected.current = onDisconnected;
 
@@ -61,7 +63,7 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
         const reconnecting = () => setConnection('reconnecting');
         const reconnected = () => setConnection('connected');
         const gone = () => {
-            if (!leaving.current) {
+            if (joined.current && !leaving.current) {
                 disconnected.current();
             }
         };
@@ -73,14 +75,15 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
         setConnection('connecting');
         void (async () => {
             try {
-                const joined = await join();
+                const token = await join();
                 if (cancelled) {
                     return;
                 }
-                await room.connect(joined.url, joined.token);
+                await room.connect(token.url, token.token);
                 if (cancelled) {
                     return;
                 }
+                joined.current = true;
                 setConnection('connected');
                 const choice = chosenDevices();
                 // A device the browser refuses leaves the reader in the room without it; the button says it is off.
@@ -96,6 +99,7 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
 
         return () => {
             cancelled = true;
+            joined.current = false;
             leaving.current = true;
             changes.forEach((change) => room.off(change, refresh));
             room.off(RoomEvent.Reconnecting, reconnecting);

@@ -107,6 +107,23 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(visits()).toHaveBeenCalledWith(`${base}/5`);
     });
 
+    it('says when the room can’t be joined and tries again on request, staying on the page', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        FakeRoom.failNextConnect = true;
+        render(<Room {...props()} />);
+
+        await screen.findByText(text(locale, 'meetings.room.failed'));
+        expect(visits()).not.toHaveBeenCalled();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.retry') }));
+
+        await waitFor(() => expect(FakeRoom.last.connect).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(screen.queryByText(text(locale, 'meetings.room.failed'))).toBeNull());
+        expect(screen.getByText(text(locale, 'meetings.room.alone'))).toBeTruthy();
+        expect(visits()).not.toHaveBeenCalled();
+    });
+
     it('says when a host ended the meeting, and lets a host end it', async () => {
         inLocale(locale);
         const asked = serve(() => ({ status: 200, body: joined }));
