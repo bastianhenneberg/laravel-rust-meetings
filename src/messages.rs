@@ -61,6 +61,8 @@ laravel_rust_support::messages! {
     TOOL_MEETING_ANSWER = "Accepts or declines a call that rings for the token's holder.";
     /// The description of the MCP tool `meeting_invite`.
     TOOL_MEETING_INVITE = "Invites people and agents to a meeting, as a host.";
+    /// The description of the MCP tool `meeting_message`.
+    TOOL_MEETING_MESSAGE = "Writes in a meeting's chat, as a participant; a call's first message opens its chat.";
     /// The description of the MCP tool `meeting_remove`.
     TOOL_MEETING_REMOVE = "Takes a participant out of a meeting, as a host, or leaves it.";
     /// The description of the MCP tool `meeting_join_token`.

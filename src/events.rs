@@ -7,7 +7,7 @@
 
 use laravel::broadcast::{Broadcast, Channel};
 use laravel::event::Event;
-use laravel_rust_chat::{Member, Profiled};
+use laravel_rust_chat::{ConversationId, Member, Profiled};
 
 use crate::rows::{MemberKind, columns_of};
 use crate::{Attendee, CallState, ConsentKind, Guest, GuestId, Meeting, MeetingId};
@@ -71,6 +71,22 @@ pub struct CallAnswered {
     /// How it ended for them: accepted, declined or missed.
     pub state: CallState,
     /// Who hears of it: the caller and the callee.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// The chat of a call came into being with its first message.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct ChatOpened {
+    /// The call.
+    pub meeting_id: MeetingId,
+    /// Its group in the chat.
+    pub conversation_id: ConversationId,
+    /// Who wrote the first message.
+    pub by: Member,
+    /// Who hears of it: its participants but the one who wrote.
     #[event(skip)]
     pub recipients: Vec<Member>,
 }
@@ -177,6 +193,7 @@ heard_by_their_recipients!(
     Invited,
     ParticipantRemoved,
     CallAnswered,
+    ChatOpened,
     MeetingEnded,
     GuestWaiting,
     GuestAnswered,

@@ -6,7 +6,7 @@ use laravel::db::{self, col};
 use laravel::http::{Created, NoContent};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel_rust_chat::{Context, ConversationId, Member, Title};
+use laravel_rust_chat::{Body, Context, ConversationId, Member, Message, Title};
 use serde::Serialize;
 
 use crate::application::Application;
@@ -232,6 +232,29 @@ pub(crate) async fn invited(
     Ok(InvitedNow {
         invited: crate::invite(id, account, &members).await?,
     })
+}
+
+/// What to write in the meeting's chat.
+#[laravel::input]
+pub(crate) struct MessageInput {
+    /// The text, as the chat takes it.
+    #[validate(required)]
+    body: String,
+}
+
+/// `POST /{meeting}/messages`: writes in the meeting's chat, as a participant; a call's first message opens it.
+pub(crate) async fn store_message<U: MeetingUser>(
+    user: Authenticated<U>,
+    Params(id): Params<MeetingId>,
+    request: Request,
+) -> laravel::Result<Created<Message>> {
+    taking_part(id, user.member()).await?;
+    Ok(Created(written(id, user.member(), request.parse()?).await?))
+}
+
+pub(crate) async fn written(id: MeetingId, by: Member, input: MessageInput) -> laravel::Result<Message> {
+    let body = parsed("body", Body::parse(&input.body))?;
+    Ok(crate::send_message(id, by, body).await?.message)
 }
 
 /// `DELETE /{meeting}/participants/{member}`: takes a participant out, as a host, or leaves.

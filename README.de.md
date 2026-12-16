@@ -55,10 +55,11 @@ einem offenen Raum nichts ändert; ein Beitritt nach dem Ende antwortet `409`.
 ## Der Chat der Besprechung
 
 Jede Besprechung hat eine Unterhaltung im Chat. Die eines Huddles ist die, in der er läuft. Eine geplante Besprechung
-und ein Anruf eröffnen eine eigene Gruppe mit ihren Teilnehmenden, die folgt, wer eingeladen, herausgenommen wird oder
-geht, und nach dem Ende bleibt; Leitende ändern ihre Mitglieder als Moderierende des Chats
-(`add_members_as_moderator`), ohne sie zu besitzen. Wer die Gruppe verlassen hat, behält seinen Platz in der
-Besprechung, und deren Änderungen gehen weiter.
+eröffnet beim Planen eine eigene Gruppe mit ihren Teilnehmenden; ein Anruf erst mit seiner ersten Nachricht
+(`send_message`), benannt nach denen, die teilnehmen, damit Anrufe ohne Nachricht keine leeren Gruppen hinterlassen. Die
+Gruppe folgt, wer eingeladen, herausgenommen wird oder geht, und bleibt nach dem Ende; Leitende ändern ihre Mitglieder
+als Moderierende des Chats (`add_members_as_moderator`), ohne sie zu besitzen. Wer die Gruppe verlassen hat, behält
+seinen Platz in der Besprechung, und deren Änderungen gehen weiter.
 
 Ein Huddle, der startet, meldet sich bei den Mitgliedern seiner Unterhaltung, bei höchstens
 `HUDDLE_ANNOUNCED_TO_AT_MOST` (200); eine größere Unterhaltung findet ihn beim nächsten Blick in der Liste dessen, was
@@ -170,6 +171,7 @@ der `MESSAGES`.
 | `POST /{meeting}/token` | | die Adresse des Medienservers und ein Token |
 | `PUT /{meeting}/answer` | | nimmt einen Anruf an oder lehnt ihn ab |
 | `POST /{meeting}/participants` | | lädt ein, als Leitung |
+| `POST /{meeting}/messages` | | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
 | `DELETE /{meeting}/participants/{member}` | | nimmt heraus, als Leitung, oder geht |
 | `POST /{meeting}/end` | | beendet die Besprechung, als Leitung |
 | `POST /{meeting}/guest-link` | `InviteGuests` | ein Gastlink, als Leitung |
@@ -202,6 +204,7 @@ Konto hinter einem Token ist `MeetingHolder::meeting_account`.
 | `meeting_call` | | ruft einen Menschen oder Agenten an |
 | `meeting_answer` | | nimmt einen Anruf an oder lehnt ihn ab |
 | `meeting_invite` | | lädt ein, als Leitung |
+| `meeting_message` | | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
 | `meeting_remove` | | nimmt heraus, als Leitung, oder geht |
 | `meeting_join_token` | | die Adresse des Medienservers und ein Token |
 | `meeting_end` | | beendet eine Besprechung, als Leitung |
@@ -220,7 +223,7 @@ bekommt `meetings_list`, `meeting_get` und `meeting_guests_list`. Die Beschreibu
 `channels::<User>` erlaubt den privaten Kanal `meetings.members.person.{id}` nur dieser Person, solange sie
 Besprechungen nutzen darf. Jede Änderung meldet sich der Anwendung als Event, sobald ihre Transaktion festgeschrieben
 ist, gesendet auf den Kanälen der Mitglieder, die sie betrifft: `MeetingCreated`, `Invited`, `ParticipantRemoved`,
-`CallAnswered`, `MeetingEnded`, `GuestWaiting`, `GuestAnswered` (an die Leitenden) und `ConsentChanged`.
+`CallAnswered`, `ChatOpened`, `MeetingEnded`, `GuestWaiting`, `GuestAnswered` (an die Leitenden) und `ConsentChanged`.
 `MeetingCreated` nennt, wie die Anwendung die Person zeigt, die sie angelegt hat (`by_profile`), damit eine Seite ohne
 Nachfrage zeigt, wer anruft.
 `AttendeeJoined` und `AttendeeLeft`, aus den Meldungen des Medienservers, sind für eigene Listener der Anwendung und

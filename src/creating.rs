@@ -127,7 +127,7 @@ pub async fn schedule(by: Member, meeting: NewMeeting) -> laravel::Result<Meetin
         for member in &members {
             add_participant(id, *member, Role::Member, None, now).await?;
         }
-        crate::conversation::open(id, by, &members, Some(&meeting.title)).await?;
+        crate::conversation::open(id, by, &members, &meeting.title).await?;
         created(id, by, members).await
     })
     .await
@@ -223,7 +223,6 @@ pub async fn call(by: Member, callee: Member) -> laravel::Result<Meeting> {
         );
         add_participant(id, by, Role::Host, Some(CallState::Accepted), now).await?;
         add_participant(id, callee, Role::Member, Some(CallState::Ringing), now).await?;
-        crate::conversation::open(id, by, &[callee], None).await?;
         MarkMissed::of(id).dispatch().delay(RING_SECONDS.seconds()).await?;
         created(id, by, vec![callee]).await
     })

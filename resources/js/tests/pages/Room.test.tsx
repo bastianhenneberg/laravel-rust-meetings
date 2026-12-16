@@ -7,7 +7,21 @@ import { type ChatEmbedded, type PageProps } from '@/wayfinder/pages';
 import Room from '../../pages/vendor/meetings/Room';
 import { MeetingSlots } from '../../vendor/meetings/slots';
 import { FakeRoom } from '../livekit';
-import { ada, base, grace, hear, inLocale, people, present, serve, text, toasts, visits } from '../meetings';
+import {
+    ada,
+    base,
+    grace,
+    hear,
+    inLocale,
+    meeting,
+    people,
+    present,
+    reloads,
+    serve,
+    text,
+    toasts,
+    visits,
+} from '../meetings';
 
 vi.mock('livekit-client', async () => (await import('../livekit')).livekit);
 
@@ -113,6 +127,32 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
             message: 'meetings.toasts.ended_by_host',
             replace: {},
         });
+    });
+
+    it('opens a call’s chat with the first message, and loads it when another wrote first', async () => {
+        inLocale(locale);
+        const asked = serve(() => ({ status: 200, body: joined }));
+        const reloaded = reloads();
+        const call = present(5, 'member', {
+            meeting: meeting(5, { kind: 'call', title: null, conversation_id: null }),
+        });
+        render(<Room {...props({ present: call })} />);
+        await connected();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.chat') }));
+        const chat = screen.getByRole('complementary', { name: text(locale, 'meetings.room.chat') });
+        expect(chat.textContent).toContain(text(locale, 'meetings.room.first_message'));
+        const send = within(chat).getByRole('button', { name: text(locale, 'meetings.room.send') });
+        expect(send).toHaveProperty('disabled', true);
+        await userEvent.type(within(chat).getByRole('textbox', { name: text(locale, 'meetings.room.message') }), 'Hi!');
+        await userEvent.click(send);
+
+        expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/messages`, data: { body: 'Hi!' } });
+        expect(reloaded).toHaveBeenLastCalledWith({ only: ['present', 'chat'] });
+
+        reloaded.mockClear();
+        await hear('ChatOpened', { meeting_id: 5, conversation_id: 9, by: grace });
+        expect(reloaded).toHaveBeenCalledWith({ only: ['present', 'chat'] });
     });
 
     it('shows a host who waits in the lobby above the videos, and lets them in from the people', async () => {

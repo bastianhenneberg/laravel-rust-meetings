@@ -30,7 +30,7 @@ use crate::messages::{
     TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE, TOOL_MEETING_CONSENT_WITHDRAW,
     TOOL_MEETING_CREATE, TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT, TOOL_MEETING_GUEST_LINK,
     TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE, TOOL_MEETING_JOIN_TOKEN,
-    TOOL_MEETING_REMOVE, TOOL_MEETINGS_LIST,
+    TOOL_MEETING_MESSAGE, TOOL_MEETING_REMOVE, TOOL_MEETINGS_LIST,
 };
 use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId};
 
@@ -71,6 +71,7 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_call` | | calls a person or an agent |
 /// | `meeting_answer` | | accepts or declines a call |
 /// | `meeting_invite` | | invites people and agents, as a host |
+/// | `meeting_message` | | writes in the meeting's chat; a call's first message opens it |
 /// | `meeting_remove` | | takes a participant out, as a host, or leaves |
 /// | `meeting_join_token` | | gives the media server's address and a token to join |
 /// | `meeting_end` | | ends a meeting for everyone, as a host |
@@ -106,6 +107,7 @@ enum Action {
     MeetingCall,
     MeetingAnswer,
     MeetingInvite,
+    MeetingMessage,
     MeetingRemove,
     MeetingJoinToken,
     MeetingEnd,
@@ -118,13 +120,14 @@ enum Action {
 }
 
 impl Action {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::MeetingsList,
         Self::MeetingGet,
         Self::MeetingCreate,
         Self::MeetingCall,
         Self::MeetingAnswer,
         Self::MeetingInvite,
+        Self::MeetingMessage,
         Self::MeetingRemove,
         Self::MeetingJoinToken,
         Self::MeetingEnd,
@@ -144,6 +147,7 @@ impl Action {
             Self::MeetingCall => "meeting_call",
             Self::MeetingAnswer => "meeting_answer",
             Self::MeetingInvite => "meeting_invite",
+            Self::MeetingMessage => "meeting_message",
             Self::MeetingRemove => "meeting_remove",
             Self::MeetingJoinToken => "meeting_join_token",
             Self::MeetingEnd => "meeting_end",
@@ -164,6 +168,7 @@ impl Action {
             Self::MeetingCall => TOOL_MEETING_CALL,
             Self::MeetingAnswer => TOOL_MEETING_ANSWER,
             Self::MeetingInvite => TOOL_MEETING_INVITE,
+            Self::MeetingMessage => TOOL_MEETING_MESSAGE,
             Self::MeetingRemove => TOOL_MEETING_REMOVE,
             Self::MeetingJoinToken => TOOL_MEETING_JOIN_TOKEN,
             Self::MeetingEnd => TOOL_MEETING_END,
@@ -189,7 +194,7 @@ impl Action {
     const fn effect(self) -> Effect {
         match self {
             Self::MeetingsList | Self::MeetingGet | Self::MeetingGuestsList => Effect::Reads,
-            Self::MeetingCreate | Self::MeetingCall | Self::MeetingGuestLink => Effect::Creates,
+            Self::MeetingCreate | Self::MeetingCall | Self::MeetingMessage | Self::MeetingGuestLink => Effect::Creates,
             Self::MeetingAnswer
             | Self::MeetingInvite
             | Self::MeetingJoinToken
@@ -228,6 +233,7 @@ impl Action {
             Self::MeetingCall => (&["member"], &["member"]),
             Self::MeetingAnswer => (&["meeting", "answer"], &["meeting", "answer"]),
             Self::MeetingInvite => (&["meeting", "members"], &["meeting", "members"]),
+            Self::MeetingMessage => (&["meeting", "body"], &["meeting", "body"]),
             Self::MeetingRemove => (&["meeting", "member"], &["meeting", "member"]),
             Self::MeetingGuestLink => (&["meeting", "valid_for_hours"], MEETING),
             Self::MeetingGuestAdmit | Self::MeetingGuestTurnAway => (&["meeting", "guest"], &["meeting", "guest"]),
@@ -306,6 +312,10 @@ impl Action {
                 hosts(id, user).await?;
                 answer(&routes::invited(id, user, arguments(input).await?).await?)
             }
+            Self::MeetingMessage => {
+                taking_part(id, member).await?;
+                answer(&routes::written(id, member, arguments(input).await?).await?)
+            }
             Self::MeetingRemove => {
                 taking_part(id, member).await?;
                 let MemberKey { member: removed } = arguments(input).await?;
@@ -374,6 +384,11 @@ fn property(field: &str) -> Value {
         "context_id" => json!({ "type": "integer" }),
         "allows_guests" => json!({ "type": "boolean", "default": false }),
         "answer" => json!({ "type": "string", "enum": ["accept", "decline"] }),
+        "body" => json!({
+            "type": "string",
+            "maxLength": laravel_rust_chat::MAX_BODY_CHARS,
+            "description": "Markdown, <@p:12> mentions someone in the chat",
+        }),
         "valid_for_hours" => json!({
             "type": "integer",
             "minimum": 1,

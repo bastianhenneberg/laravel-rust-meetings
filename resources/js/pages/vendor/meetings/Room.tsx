@@ -1,16 +1,54 @@
 import { router } from '@inertiajs/react';
-import { useMemo } from 'react';
+import { type FormEvent, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { type PageProps } from '@/wayfinder/pages';
 
-import { meetingsApi, memberKey, toast } from '../../../vendor/meetings/api';
+import { type MeetingsApi, meetingsApi, memberKey, toast } from '../../../vendor/meetings/api';
 import { useTranslation } from '../../../vendor/meetings/i18n';
 import { Guests, Participants } from '../../../vendor/meetings/people';
 import { meetingOf, useMeetingEvents } from '../../../vendor/meetings/realtime';
 import { MeetingRoom } from '../../../vendor/meetings/room';
 import { byKey, meetingName, nameOf, useRefusalToast } from '../../../vendor/meetings/shown';
 import { useMeetingSlots } from '../../../vendor/meetings/slots';
+
+/** Where the first message of a call is written: the call has no chat until then. */
+function FirstMessage({ meetingId, api, onSent }: { meetingId: number; api: MeetingsApi; onSent: () => void }) {
+    const { t } = useTranslation();
+    const refused = useRefusalToast();
+    const [body, setBody] = useState('');
+    const [sending, setSending] = useState(false);
+
+    const send = async (event: FormEvent) => {
+        event.preventDefault();
+        setSending(true);
+        try {
+            await api.write(meetingId, body);
+            onSent();
+        } catch (error) {
+            refused(error);
+        } finally {
+            setSending(false);
+        }
+    };
+
+    return (
+        <form className="grid gap-2" onSubmit={(event) => void send(event)}>
+            <p className="text-sm text-muted-foreground">{t('meetings.room.first_message')}</p>
+            <div className="flex gap-2">
+                <Input
+                    aria-label={t('meetings.room.message')}
+                    value={body}
+                    onChange={(event) => setBody(event.target.value)}
+                />
+                <Button type="submit" disabled={sending || body.trim() === ''}>
+                    {t('meetings.room.send')}
+                </Button>
+            </div>
+        </form>
+    );
+}
 
 /** The room of a meeting, with its chat and its people beside the videos. */
 export default function Room({ me, present, people, base, chat }: PageProps<'vendor/meetings/Room'>) {
@@ -30,6 +68,7 @@ export default function Room({ me, present, people, base, chat }: PageProps<'ven
     const hosts = guests !== null;
     const waiting = (guests ?? []).filter((guest) => guest.state === 'waiting').map((guest) => guest.name);
     const reload = () => router.reload({ only: ['present', 'people'] });
+    const reloadChat = () => router.reload({ only: ['present', 'chat'] });
     const toMeeting = () => router.visit(api.meetingUrl(meeting.id));
 
     useMeetingEvents(me, (event) => {
@@ -39,6 +78,10 @@ export default function Room({ me, present, people, base, chat }: PageProps<'ven
         if (event.name === 'MeetingEnded') {
             toast('success', 'meetings.toasts.ended_by_host');
             toMeeting();
+            return;
+        }
+        if (event.name === 'ChatOpened') {
+            reloadChat();
             return;
         }
         reload();
@@ -69,6 +112,8 @@ export default function Room({ me, present, people, base, chat }: PageProps<'ven
                             <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>
                         ) : chat && chatPanel ? (
                             chatPanel(chat)
+                        ) : meeting.kind === 'call' && meeting.conversation_id === null ? (
+                            <FirstMessage meetingId={meeting.id} api={api} onSent={reloadChat} />
                         ) : (
                             meeting.conversation_id !== null && (
                                 <p className="text-sm text-muted-foreground">{t('meetings.room.no_chat')}</p>

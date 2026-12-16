@@ -64,12 +64,13 @@ mod ui;
 pub use application::{MeetingAbility, MeetingAccount, MeetingDirectory, MeetingUser};
 pub use attending::{CallAnswer, JOIN_TOKEN_SECONDS, Joined, answer_call, end, invite, join, remove};
 pub use consents::{Consent, ConsentKind, give_consent, withdraw_consent};
+pub use conversation::send_message;
 pub use creating::{
     HUDDLE_ANNOUNCED_TO_AT_MOST, MAX_INVITED_AT_ONCE, NewMeeting, RING_SECONDS, Started, call, schedule, start_huddle,
 };
 pub use events::{
-    AttendeeJoined, AttendeeLeft, CallAnswered, ConsentChanged, GuestAnswered, GuestWaiting, Invited, MeetingCreated,
-    MeetingEnded, ParticipantRemoved,
+    AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered, GuestWaiting, Invited,
+    MeetingCreated, MeetingEnded, ParticipantRemoved,
 };
 pub use guests::{
     GuestName, GuestNameInvalid, MAX_GUEST_NAME_CHARS, admit, arrive, guest_join, guest_state, guests_of,
@@ -156,6 +157,7 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             route.post("/{meeting}/token", meetings::store_token::<U>);
             route.put("/{meeting}/answer", meetings::update_answer::<U>);
             route.post("/{meeting}/participants", meetings::store_participants::<U>);
+            route.post("/{meeting}/messages", meetings::store_message::<U>);
             route.delete("/{meeting}/participants/{member}", meetings::destroy_participant::<U>);
             route.post("/{meeting}/end", meetings::store_end::<U>);
             route

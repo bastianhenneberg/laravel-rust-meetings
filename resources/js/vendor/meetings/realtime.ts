@@ -18,6 +18,7 @@ export type MeetingEvents = {
     Invited: { meeting: Meeting; by: ChatMember };
     ParticipantRemoved: { meeting_id: number; member: ChatMember; by: ChatMember };
     CallAnswered: { meeting_id: number; callee: ChatMember; state: MeetingCallState };
+    ChatOpened: { meeting_id: number; conversation_id: number; by: ChatMember };
     MeetingEnded: { meeting_id: number; by: ChatMember | null };
     GuestWaiting: { meeting_id: number; guest: MeetingGuest };
     GuestAnswered: { meeting_id: number; guest_id: number; admitted: boolean; by: ChatMember };
@@ -50,6 +51,7 @@ export function useMeetingEvents(me: ChatMember, on: (event: MeetingEvent) => vo
     useEvent(channel, 'Invited', heard);
     useEvent(channel, 'ParticipantRemoved', heard);
     useEvent(channel, 'CallAnswered', heard);
+    useEvent(channel, 'ChatOpened', heard);
     useEvent(channel, 'MeetingEnded', heard);
     useEvent(channel, 'GuestWaiting', heard);
     useEvent(channel, 'GuestAnswered', heard);

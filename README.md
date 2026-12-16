@@ -51,10 +51,12 @@ that is open; joining after the end answers `409`.
 
 ## The meeting's chat
 
-Each meeting has a conversation of the chat. A huddle's is the one it runs in. A scheduled meeting and a call open a
-group of their own with their participants, which follows who is invited, taken out or leaves, and stays after the
-end; a host changes its members as a moderator of the chat (`add_members_as_moderator`), without owning it. Who left
-the group keeps their place in the meeting, and the meeting's changes go on.
+Each meeting has a conversation of the chat. A huddle's is the one it runs in. A scheduled meeting opens a group of its
+own with its participants when it is scheduled; a call only with its first message (`send_message`), titled with the
+names of who takes part, so that calls nobody wrote in leave no empty groups behind. The group follows who is invited,
+taken out or leaves, and stays after the end; a host changes its members as a moderator of the chat
+(`add_members_as_moderator`), without owning it. Who left the group keeps their place in the meeting, and the
+meeting's changes go on.
 
 A huddle that starts tells the members of its conversation, up to `HUDDLE_ANNOUNCED_TO_AT_MOST` (200) of them; a
 larger conversation finds it on the list of what runs, the next time it looks.
@@ -158,6 +160,7 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `POST /{meeting}/token` | | the media server's address and a token |
 | `PUT /{meeting}/answer` | | accepts or declines a call |
 | `POST /{meeting}/participants` | | invites, as a host |
+| `POST /{meeting}/messages` | | writes in the meeting's chat; a call's first message opens it |
 | `DELETE /{meeting}/participants/{member}` | | takes out, as a host, or leaves |
 | `POST /{meeting}/end` | | ends the meeting, as a host |
 | `POST /{meeting}/guest-link` | `InviteGuests` | a guest link, as a host |
@@ -190,6 +193,7 @@ behind a token is `MeetingHolder::meeting_account`.
 | `meeting_call` | | calls a person or an agent |
 | `meeting_answer` | | accepts or declines a call |
 | `meeting_invite` | | invites, as a host |
+| `meeting_message` | | writes in the meeting's chat; a call's first message opens it |
 | `meeting_remove` | | takes out, as a host, or leaves |
 | `meeting_join_token` | | the media server's address and a token |
 | `meeting_end` | | ends a meeting, as a host |
@@ -207,10 +211,10 @@ takes part and hosts where it is for hosts, and only then reads its arguments. A
 
 `channels::<User>` authorizes the private channel `meetings.members.person.{id}` for that person alone, while they may
 use meetings. Each change tells the application by an event once its transaction commits, broadcast on the channels of
-the members it is for: `MeetingCreated`, `Invited`, `ParticipantRemoved`, `CallAnswered`, `MeetingEnded`,
+the members it is for: `MeetingCreated`, `Invited`, `ParticipantRemoved`, `CallAnswered`, `ChatOpened`, `MeetingEnded`,
 `GuestWaiting`, `GuestAnswered` (to the hosts) and `ConsentChanged`. `MeetingCreated` names its creator as the
-application shows them (`by_profile`), so a page shows who calls without asking. `AttendeeJoined` and `AttendeeLeft`, from the
-media server's reports, are for the application's own listeners and aren't broadcast.
+application shows them (`by_profile`), so a page shows who calls without asking. `AttendeeJoined` and `AttendeeLeft`,
+from the media server's reports, are for the application's own listeners and aren't broadcast.
 
 ## Pages
 

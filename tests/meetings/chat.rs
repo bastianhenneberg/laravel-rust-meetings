@@ -1,15 +1,17 @@
 //! The chat of a meeting: a group of its participants for a scheduled meeting or a call, which follows them, and the
 //! conversation a huddle runs in, whose members hear of it up to a limit.
 
-use laravel::broadcast;
 use laravel::testing::prelude::*;
+use laravel::{broadcast, queue};
 use laravel_rust_chat::{ConversationId, ConversationKind, Member, NewGroup, Title, create_group};
 use laravel_rust_meetings::{
-    HUDDLE_ANNOUNCED_TO_AT_MOST, MeetingAbility, MeetingAccount, MeetingCreated, NewMeeting, call, invite, remove,
-    schedule, start_huddle,
+    ChatOpened, HUDDLE_ANNOUNCED_TO_AT_MOST, MeetingAbility, MeetingAccount, MeetingCreated, NewMeeting, call, end,
+    invite, meeting, remove, schedule, start_huddle,
 };
+use serde_json::json;
 
-use crate::web::{self, ASSISTANT, User};
+use crate::common::count;
+use crate::web::{self, ASSISTANT, User, send};
 
 /// The members of `conversation` who are in it now, ordered.
 async fn members_of(conversation: ConversationId, viewer: Member) -> laravel::Result<Vec<Member>> {
@@ -40,21 +42,53 @@ async fn a_scheduled_meeting_opens_a_group_of_its_participants(_app: Application
     Ok(())
 }
 
+// A call nobody wrote in leaves nothing in the chat: its group comes into being with its first message, titled with the
+// names of who takes part, and whoever else does hears of it to show the chat beside the videos.
 #[laravel::test(app = web::create_app)]
-async fn a_call_opens_a_group_of_caller_and_callee(_app: Application) -> laravel::Result<()> {
-    let _broadcasts = broadcast::fake();
+async fn a_call_opens_its_group_with_the_first_message(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
     let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
 
-    let placed = call(ada.member(), grace.member()).await?;
+    for _ in 0..3 {
+        let missed = call(ada.member(), grace.member()).await?;
+        assert_eq!(missed.conversation_id, None);
+        end(missed.id, &ada).await?;
+    }
+    assert_eq!(count("chat_conversations").await?, 0);
 
-    let conversation = placed.conversation_id.expect("a group of its own");
-    let present = laravel_rust_chat::conversation(conversation, grace.member()).await?;
+    let placed = call(ada.member(), grace.member()).await?;
+    for (author, text) in [(&grace, "Hi!"), (&ada, "Hello")] {
+        send(
+            &app,
+            "POST",
+            &format!("/meetings/{}/messages", placed.id),
+            Some(author),
+            Some(json!({ "body": text })),
+        )
+        .await
+        .assert_created();
+    }
+
+    assert_eq!(count("chat_conversations").await?, 1);
+    assert_eq!(count("chat_messages").await?, 2);
+    let conversation = meeting(placed.id, &ada)
+        .await?
+        .meeting
+        .conversation_id
+        .expect("its group");
+    let present = laravel_rust_chat::conversation(conversation, ada.member()).await?;
     assert_eq!(present.conversation.kind, ConversationKind::Group);
-    assert_eq!(present.conversation.title, None);
+    assert_eq!(present.conversation.title, Some(Title::parse("Ada, Grace")?));
     let mut expected = vec![ada.member(), grace.member()];
     expected.sort_unstable();
     assert_eq!(members_of(conversation, grace.member()).await?, expected);
+    broadcasts.assert_broadcasted_times::<ChatOpened>(1);
+    broadcasts.assert_broadcasted_where::<ChatOpened>(|event| {
+        event.channels == [format!("private-meetings.members.person.{}", ada.id)]
+            && event.payload["conversation_id"] == conversation.get()
+    });
     Ok(())
 }
 

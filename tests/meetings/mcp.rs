@@ -59,6 +59,7 @@ impl Scene {
                 "meeting_answer",
                 json!({ "meeting": self.call.get(), "answer": "accept" }),
             ),
+            ("meeting_message", json!({ "meeting": self.call.get(), "body": "Hi" })),
             (
                 "meeting_invite",
                 json!({ "meeting": m, "members": [alan.member().to_string()] }),
@@ -134,7 +135,7 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 15);
+    assert_eq!(names(&all).len(), 16);
     assert_eq!(names(&read), ["meetings_list", "meeting_get", "meeting_guests_list"]);
     for tool in all["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], json!("object"), "{}", tool["name"]);
@@ -350,6 +351,7 @@ async fn invalid_arguments_are_refused_by_field(app: Application) -> laravel::Re
             "answer",
         ),
         ("meeting_invite", json!({ "meeting": m, "members": ["x:1"] }), "members"),
+        ("meeting_message", json!({ "meeting": m, "body": "" }), "body"),
         ("meeting_remove", json!({ "meeting": m, "member": "nobody" }), "member"),
         (
             "meeting_guest_link",
@@ -419,6 +421,10 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
     assert_eq!(answer("meeting_guests_list")["guests"][0]["state"], "waiting");
     assert_eq!(answer("meeting_create")["is_new"], true);
     assert_eq!(answer("meeting_invite")["invited"][0]["id"], alan.id);
+    assert_eq!(
+        answer("meeting_message")["conversation_id"],
+        meeting_column::<i64>(scene.call, "conversation_id").await?.unwrap()
+    );
     assert_eq!(count("meetings").await?, 5);
     assert_eq!(
         participant_column::<String>(scene.call, ada.member(), "call_state").await?,

@@ -67,6 +67,12 @@ fn every_route(m: MeetingId) -> Vec<Route> {
             Some(json!({ "members": ["x:1"] })),
         ),
         route("DELETE", format!("/meetings/{m}/participants/p:999999"), true, None),
+        route(
+            "POST",
+            format!("/meetings/{m}/messages"),
+            true,
+            Some(json!({ "body": "" })),
+        ),
         route("POST", format!("/meetings/{m}/end"), true, None),
         Route {
             ability: MeetingAbility::InviteGuests,
@@ -348,6 +354,41 @@ async fn each_route_does_what_it_says(app: Application) -> laravel::Result<()> {
     assert!(meeting_column::<Timestamp>(m, "ended_at").await?.is_some());
     assert_eq!(participant_column::<String>(m, alan.member(), "role").await?, None);
     queue.assert_pushed_times::<laravel_rust_meetings::TellMediaServer>(2);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_participant_writes_in_the_meetings_chat_until_it_ends(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let review = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]),
+    )
+    .await?;
+    let path = format!("/meetings/{}/messages", review.id);
+
+    for invalid in [json!({}), json!({ "body": " " }), json!({ "body": "x".repeat(8_001) })] {
+        send(&app, "POST", &path, Some(&grace), Some(invalid))
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&["body"]);
+    }
+    send(&app, "POST", &path, Some(&grace), Some(json!({ "body": "Agenda?" })))
+        .await
+        .assert_created()
+        .assert_json_path("conversation_id", review.conversation_id.unwrap().get());
+    send(&app, "POST", &format!("/meetings/{}/end", review.id), Some(&ada), None)
+        .await
+        .assert_no_content();
+    send(&app, "POST", &path, Some(&grace), Some(json!({ "body": "Too late" })))
+        .await
+        .assert_status(409);
+
+    assert_eq!(count("chat_messages").await?, 1);
+    assert_eq!(count("chat_conversations").await?, 1);
     Ok(())
 }
 

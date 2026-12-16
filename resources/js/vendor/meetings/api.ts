@@ -87,6 +87,7 @@ export function meetingsApi(base: string) {
         answer: (id: number, answer: 'accept' | 'decline') => request<null>('put', `${of(id)}/answer`, { answer }),
         invite: (id: number, members: ChatMember[]) =>
             request<MeetingInvitedNow>('post', `${of(id)}/participants`, { members: members.map(memberKey) }),
+        write: (id: number, body: string) => request<unknown>('post', `${of(id)}/messages`, { body }),
         remove: (id: number, member: ChatMember) =>
             request<null>('delete', `${of(id)}/participants/${memberKey(member)}`),
         end: (id: number) => request<null>('post', `${of(id)}/end`),
