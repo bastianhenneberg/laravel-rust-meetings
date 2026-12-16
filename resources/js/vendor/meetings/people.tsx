@@ -13,11 +13,13 @@ import { nameOf, useRefusalToast } from './shown';
 
 /** People and agents the reader may invite whose names start with what they typed, from the chat's search. */
 export function MemberPicker({
+    label,
     peopleUrl,
     chosen,
     onChange,
     except = [],
 }: {
+    label?: string;
     peopleUrl: string;
     chosen: ChatProfiled[];
     onChange: (chosen: ChatProfiled[]) => void;
@@ -62,7 +64,7 @@ export function MemberPicker({
     return (
         <div className="grid gap-2">
             <label htmlFor={id} className="text-sm font-medium">
-                {t('meetings.people.label')}
+                {label ?? t('meetings.people.label')}
             </label>
             {chosen.length > 0 && (
                 <ul className="flex flex-wrap gap-1">

@@ -104,6 +104,44 @@ describe.each(['de', 'en'])('the list in %s', (locale) => {
         expect(visits()).toHaveBeenCalledWith(`${base}/9`);
     });
 
+    it('calls the one the reader picks, says it rings and waits in the call’s room; a refusal is told', async () => {
+        inLocale(locale);
+        let refuse = true;
+        const asked = serve((request) => {
+            if (request.url.startsWith(peopleUrl)) {
+                return { status: 200, body: [people[1]] };
+            }
+            return refuse
+                ? { status: 422, body: { message: 'x', errors: { member: ['Choose someone else to call.'] } } }
+                : { status: 201, body: meeting(5, { kind: 'call', title: null }) };
+        });
+        render(<Index {...props({ abilities: [] })} />);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.call.open') }));
+        const dialog = screen.getByRole('dialog', { name: text(locale, 'meetings.call.title') });
+        await userEvent.type(within(dialog).getByLabelText(text(locale, 'meetings.call.whom')), 'Gr');
+        await userEvent.click(await within(dialog).findByRole('button', { name: 'Grace Hopper' }));
+
+        expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/calls`, data: { member: 'p:2' } });
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'error',
+            message: 'meetings.toasts.refused',
+            replace: { reason: text(locale, 'meetings.errors.call_to_oneself') },
+        });
+        expect(visits()).not.toHaveBeenCalled();
+
+        refuse = false;
+        await userEvent.type(within(dialog).getByLabelText(text(locale, 'meetings.call.whom')), 'Gr');
+        await userEvent.click(await within(dialog).findByRole('button', { name: 'Grace Hopper' }));
+
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.calling',
+            replace: {},
+        });
+        expect(visits()).toHaveBeenCalledWith(`${base}/5/room`);
+    });
+
     it('reads the list again when one of the reader’s meetings changes', async () => {
         inLocale(locale);
         render(<Index {...props()} />);

@@ -39,6 +39,11 @@ const en = {
     'meetings.when.none': 'No time set',
     'meetings.when.from': 'from :start',
     'meetings.when.range': ':start – :end',
+    'meetings.call.open': 'Call',
+    'meetings.call.title': 'Call someone',
+    'meetings.call.description':
+        'It rings for them on every page and on their phone until they answer, for 45 seconds.',
+    'meetings.call.whom': 'Whom to call',
     'meetings.schedule.open': 'Schedule meeting',
     'meetings.schedule.title': 'Schedule a meeting',
     'meetings.schedule.description': 'Everyone you invite finds it in their meetings and gets its chat.',
@@ -191,6 +196,11 @@ const de: Record<MessageKey, string> = {
     'meetings.when.none': 'Ohne Zeit',
     'meetings.when.from': 'ab :start',
     'meetings.when.range': ':start – :end',
+    'meetings.call.open': 'Anrufen',
+    'meetings.call.title': 'Jemanden anrufen',
+    'meetings.call.description':
+        'Es klingelt bei der Person auf jeder Seite und auf dem Handy, bis sie abnimmt, 45 Sekunden lang.',
+    'meetings.call.whom': 'Wen anrufen',
     'meetings.schedule.open': 'Meeting planen',
     'meetings.schedule.title': 'Ein Meeting planen',
     'meetings.schedule.description': 'Alle, die du einlädst, finden es in ihren Meetings und bekommen seinen Chat.',

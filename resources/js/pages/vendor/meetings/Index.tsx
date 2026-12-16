@@ -7,6 +7,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { type Meeting, type MeetingShelf, type PageProps } from '@/wayfinder/pages';
 
 import { meetingsApi } from '../../../vendor/meetings/api';
+import { PlaceCall } from '../../../vendor/meetings/call';
 import { PageHeader } from '../../../vendor/meetings/frame';
 import { useTranslation } from '../../../vendor/meetings/i18n';
 import { useMeetingEvents } from '../../../vendor/meetings/realtime';
@@ -34,6 +35,7 @@ export default function Index({
     const names = useMemo(() => byKey(people), [people]);
     const join = useJoin(base);
     const [scheduling, setScheduling] = useState(false);
+    const [calling, setCalling] = useState(false);
     const last = meetings.at(-1);
 
     useMeetingEvents(me, () => router.reload({ only: ['meetings', 'people'] }));
@@ -54,11 +56,16 @@ export default function Index({
                 title={t('meetings.title')}
                 description={t('meetings.description')}
                 actions={
-                    abilities.includes('schedule') && (
-                        <Button type="button" onClick={() => setScheduling(true)}>
-                            {t('meetings.schedule.open')}
+                    <div className="flex flex-wrap gap-2">
+                        <Button type="button" variant="outline" onClick={() => setCalling(true)}>
+                            {t('meetings.call.open')}
                         </Button>
-                    )
+                        {abilities.includes('schedule') && (
+                            <Button type="button" onClick={() => setScheduling(true)}>
+                                {t('meetings.schedule.open')}
+                            </Button>
+                        )}
+                    </div>
                 }
             />
             <nav aria-label={t('meetings.shelves.label')} className="flex flex-wrap gap-2">
@@ -118,6 +125,7 @@ export default function Index({
                     </Button>
                 </div>
             )}
+            <PlaceCall api={api} peopleUrl={people_url} open={calling} onOpenChange={setCalling} />
             {abilities.includes('schedule') && (
                 <ScheduleMeeting
                     api={api}
