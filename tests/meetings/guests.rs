@@ -214,3 +214,190 @@ async fn only_a_host_hands_out_links_and_only_for_a_meeting_open_to_guests(app: 
     }
     Ok(())
 }
+
+/// `path` with `guest`'s id swapped for `other`'s, its signature kept.
+fn for_another_guest(path: &str, guest: i64, other: i64) -> String {
+    path.replacen(&format!("/{guest}"), &format!("/{other}"), 1)
+}
+
+/// `path` with its signature changed.
+fn with_changed_signature(path: &str) -> String {
+    path.replacen("signature=", "signature=0", 1)
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_guests_own_addresses_hold_only_for_them_and_only_for_their_time(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let (ada, id) = open_to_guests().await?;
+    let link = link(&app, &ada, id, None).await;
+    let charles = arrive(&app, &link, "Charles").await;
+    let dora = arrive(&app, &link, "Dora").await;
+    let (guest, other) = (
+        charles["guest"]["id"].as_i64().unwrap(),
+        dora["guest"]["id"].as_i64().unwrap(),
+    );
+    admit(id, &ada, laravel_rust_meetings::GuestId::new(guest)).await?;
+    let state = path_of(charles["state_url"].as_str().unwrap());
+    let token = path_of(charles["token_url"].as_str().unwrap());
+    let consents = path_of(charles["consents_url"].as_str().unwrap());
+    let consent = json!({ "kind": "recording", "given": true });
+
+    app.get(with_changed_signature(&state)).await.assert_status(403);
+    app.get(for_another_guest(&state, guest, other))
+        .await
+        .assert_status(403);
+    app.post(with_changed_signature(&token)).await.assert_status(403);
+    app.post(for_another_guest(&token, guest, other))
+        .await
+        .assert_status(403);
+    app.put(with_changed_signature(&consents))
+        .json(consent.clone())
+        .await
+        .assert_status(403);
+    app.put(for_another_guest(&consents, guest, other))
+        .json(consent.clone())
+        .await
+        .assert_status(403);
+    app.travel(13.hours());
+    app.get(&state).await.assert_status(410);
+    app.post(&token).await.assert_status(410);
+    app.put(&consents).json(consent).await.assert_status(410);
+
+    assert_eq!(count("meeting_consents").await?, 0);
+    assert_eq!(asked_about(&room_of(id).await?), Vec::<String>::new());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_guest_gives_and_withdraws_a_consent_through_their_own_address(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let (ada, id) = open_to_guests().await?;
+    let link = link(&app, &ada, id, None).await;
+    let arrived = arrive(&app, &link, "Charles").await;
+    let guest = arrived["guest"]["id"].as_i64().unwrap();
+    let consents = path_of(arrived["consents_url"].as_str().unwrap());
+    let put = |body: Value| app.put(&consents).header("accept", "application/json").json(body);
+    let recording = || {
+        laravel::db::table("meeting_consents")
+            .filter(laravel::db::col("meeting_id").eq(id))
+            .filter(laravel::db::col("attendee_kind").eq("guest"))
+            .filter(laravel::db::col("attendee_id").eq(guest))
+            .filter(laravel::db::col("kind").eq("recording"))
+    };
+
+    put(json!({ "kind": "recording", "given": true }))
+        .await
+        .assert_status(404);
+    admit(id, &ada, laravel_rust_meetings::GuestId::new(guest)).await?;
+    for (body, field) in [
+        (json!({ "kind": "film", "given": true }), "kind"),
+        (json!({ "given": true }), "kind"),
+        (json!({ "kind": "recording" }), "given"),
+    ] {
+        put(body).await.assert_unprocessable().assert_invalid(&[field]);
+    }
+    assert_eq!(count("meeting_consents").await?, 0);
+
+    put(json!({ "kind": "recording", "given": true }))
+        .await
+        .assert_no_content();
+    let given: Option<laravel::time::Timestamp> = recording().value("given_at").await?;
+    let withdrawn: Option<laravel::time::Timestamp> = recording().value("withdrawn_at").await?;
+    assert!(given.is_some() && withdrawn.is_none());
+
+    put(json!({ "kind": "recording", "given": false }))
+        .await
+        .assert_no_content();
+    let withdrawn: Option<laravel::time::Timestamp> = recording().value("withdrawn_at").await?;
+    assert!(withdrawn.is_some());
+    assert_eq!(count("meeting_consents").await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_host_lets_a_guest_in_and_turns_them_away_through_the_routes(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let (ada, id) = open_to_guests().await?;
+    let grace = User::using("Grace").await?;
+    laravel_rust_meetings::invite(id, &ada, &[grace.member()]).await?;
+    let own_link = link(&app, &ada, id, None).await;
+    let guest = arrive(&app, &own_link, "Charles").await["guest"]["id"]
+        .as_i64()
+        .unwrap();
+    let (other_host, elsewhere) = open_to_guests().await?;
+    let elsewhere_link = link(&app, &other_host, elsewhere, None).await;
+    let stranger = arrive(&app, &elsewhere_link, "Mallory").await["guest"]["id"]
+        .as_i64()
+        .unwrap();
+    let admission = |guest: i64| format!("/meetings/{id}/guests/{guest}/admission");
+    let column = |name: &'static str| async move {
+        laravel::db::table("meeting_guests")
+            .filter(laravel::db::col("id").eq(guest))
+            .value::<laravel::time::Timestamp>(name)
+            .await
+    };
+
+    send(&app, "PUT", &admission(guest), Some(&grace), None)
+        .await
+        .assert_status(403);
+    send(&app, "PUT", &admission(stranger), Some(&ada), None)
+        .await
+        .assert_status(404);
+    send(&app, "PUT", &admission(guest + 1000), Some(&ada), None)
+        .await
+        .assert_status(404);
+    assert!(column("admitted_at").await?.is_none());
+
+    send(&app, "PUT", &admission(guest), Some(&ada), None)
+        .await
+        .assert_no_content();
+    assert!(column("admitted_at").await?.is_some());
+    queue.assert_nothing_pushed();
+
+    send(&app, "DELETE", &admission(guest), Some(&grace), None)
+        .await
+        .assert_status(403);
+    send(&app, "DELETE", &admission(stranger), Some(&ada), None)
+        .await
+        .assert_status(404);
+    assert!(column("turned_away_at").await?.is_none());
+    send(&app, "DELETE", &admission(guest), Some(&ada), None)
+        .await
+        .assert_no_content();
+    assert!(column("turned_away_at").await?.is_some());
+    queue.assert_pushed_where::<TellMediaServer>(|job| {
+        job.removes()
+            == Some(laravel_rust_meetings::Attendee::Guest(
+                laravel_rust_meetings::GuestId::new(guest),
+            ))
+    });
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_guest_link_leads_nowhere_once_guests_are_shut_out_or_the_meeting_ended(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let (ada, id) = open_to_guests().await?;
+    let link = link(&app, &ada, id, None).await;
+    let arrival = json!({ "name": "Charles", "consent": true });
+
+    laravel::db::table("meetings")
+        .filter(laravel::db::col("id").eq(id))
+        .update(laravel::db::values! { allows_guests: false })
+        .await?;
+    app.get(&link).await.assert_status(404);
+    app.post(&link).json(arrival.clone()).await.assert_status(404);
+
+    laravel::db::table("meetings")
+        .filter(laravel::db::col("id").eq(id))
+        .update(laravel::db::values! { allows_guests: true })
+        .await?;
+    laravel_rust_meetings::end(id, &ada).await?;
+    app.post(&link).json(arrival).await.assert_status(409);
+
+    assert_eq!(count("meeting_guests").await?, 0);
+    Ok(())
+}

@@ -79,10 +79,7 @@ impl Scene {
                 json!({ "meeting": m, "guest": self.guest.get() }),
             ),
             ("meeting_consent_give", json!({ "meeting": m, "kind": "recording" })),
-            (
-                "meeting_consent_withdraw",
-                json!({ "meeting": m, "kind": "transcript" }),
-            ),
+            ("meeting_consent_withdraw", json!({ "meeting": m, "kind": "recording" })),
             ("meeting_create", json!({ "conversation": self.conversation.get() })),
             ("meeting_end", json!({ "meeting": m })),
         ]
@@ -370,6 +367,18 @@ async fn invalid_arguments_are_refused_by_field(app: Application) -> laravel::Re
             "kind",
         ),
         ("meeting_get", json!({ "meeting": "first" }), "meeting"),
+        ("meeting_join_token", json!({ "meeting": "first" }), "meeting"),
+        ("meeting_guests_list", json!({ "meeting": "first" }), "meeting"),
+        (
+            "meeting_guest_turn_away",
+            json!({ "meeting": m, "guest": "first" }),
+            "guest",
+        ),
+        (
+            "meeting_consent_withdraw",
+            json!({ "meeting": m, "kind": "photos" }),
+            "kind",
+        ),
         ("meeting_end", json!({}), "meeting"),
     ] {
         let errors = invalid(&app, &token, tool, arguments).await;
@@ -420,11 +429,44 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
         None
     );
     assert_eq!(count("meeting_consents").await?, 1);
-    let turned_away: Option<Timestamp> = laravel::db::table("meeting_guests")
-        .filter(laravel::db::col("id").eq(scene.guest))
-        .value("turned_away_at")
+    let withdrawn: Option<Timestamp> = laravel::db::table("meeting_consents")
+        .filter(laravel::db::col("meeting_id").eq(scene.meeting))
+        .filter(laravel::db::col("kind").eq("recording"))
+        .value("withdrawn_at")
         .await?;
-    assert!(turned_away.is_some());
+    assert!(withdrawn.is_some());
+    let guest = |column: &'static str| {
+        laravel::db::table("meeting_guests")
+            .filter(laravel::db::col("id").eq(scene.guest))
+            .value::<Timestamp>(column)
+    };
+    assert!(guest("admitted_at").await?.is_some());
+    assert!(guest("turned_away_at").await?.is_some());
+    let kinds: Vec<String> = laravel::db::table("meetings").order_by("id").pluck("kind").await?;
+    assert_eq!(kinds, ["scheduled", "call", "scheduled", "call", "instant"]);
+    let planning: Option<i64> = laravel::db::table("meetings")
+        .filter(laravel::db::col("title").eq("Planning"))
+        .value("id")
+        .await?;
+    let planning = MeetingId::new(planning.unwrap());
+    assert_eq!(
+        participant_column::<String>(planning, grace.member(), "role").await?,
+        Some("member".to_owned())
+    );
+    let called: Option<i64> = laravel::db::table("meetings")
+        .filter(laravel::db::col("kind").eq("call"))
+        .filter(laravel::db::col("created_by_id").eq(ada.id))
+        .value("id")
+        .await?;
+    assert_eq!(
+        participant_column::<String>(MeetingId::new(called.unwrap()), grace.member(), "call_state").await?,
+        Some("ringing".to_owned())
+    );
+    assert!(
+        meeting_column::<Timestamp>(scene.meeting, "started_at")
+            .await?
+            .is_some()
+    );
     assert!(meeting_column::<Timestamp>(scene.meeting, "ended_at").await?.is_some());
     queue.assert_pushed_times::<laravel_rust_meetings::TellMediaServer>(3);
     Ok(())

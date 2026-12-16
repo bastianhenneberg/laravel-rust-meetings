@@ -297,10 +297,12 @@ async fn each_route_does_what_it_says(app: Application) -> laravel::Result<()> {
         .assert_ok()
         .assert_json_path("role", "member")
         .assert_json_path("guests", Value::Null);
+    assert!(meeting_column::<Timestamp>(m, "started_at").await?.is_none());
     send(&app, "POST", &format!("/meetings/{m}/token"), Some(&grace), None)
         .await
         .assert_ok()
         .assert_json_path("url", "wss://media.test");
+    assert!(meeting_column::<Timestamp>(m, "started_at").await?.is_some());
     let alan = User::using("Alan").await?;
     send(
         &app,
@@ -403,5 +405,36 @@ async fn a_huddle_and_a_call_start_from_their_routes(app: Application) -> larave
         Some("declined".to_owned())
     );
     assert_eq!(count("meetings").await?, 3);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn the_list_reads_a_query_it_cant_use_as_none_and_a_path_without_a_member_finds_nothing(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let m = hosted_by(&ada).await?;
+
+    // Query structs are lenient in the framework: a value that doesn't decode falls back to its default.
+    for query in ["past=maybe", "before=abc", "past=maybe&before=abc"] {
+        send(&app, "GET", &format!("/meetings?{query}"), Some(&ada), None)
+            .await
+            .assert_ok()
+            .assert_json_path("0.id", m.get());
+    }
+    send(
+        &app,
+        "DELETE",
+        &format!("/meetings/{m}/participants/x:1"),
+        Some(&ada),
+        None,
+    )
+    .await
+    .assert_status(404);
+    assert_eq!(
+        participant_column::<String>(m, ada.member(), "role").await?,
+        Some("host".to_owned())
+    );
     Ok(())
 }
