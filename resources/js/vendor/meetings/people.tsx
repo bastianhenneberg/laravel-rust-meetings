@@ -259,14 +259,25 @@ export function Guests({
                         {t(`meetings.guests.${guest.state}`)}
                     </Badge>
                     {guest.state === 'waiting' && (
-                        <>
-                            <Button type="button" size="sm" onClick={() => void answer(guest, true)}>
-                                {t('meetings.guests.admit', { name: guest.name })}
+                        <div className="flex w-full gap-2">
+                            <Button
+                                type="button"
+                                size="sm"
+                                aria-label={t('meetings.guests.admit', { name: guest.name })}
+                                onClick={() => void answer(guest, true)}
+                            >
+                                {t('meetings.guests.let_in')}
                             </Button>
-                            <Button type="button" size="sm" variant="outline" onClick={() => void answer(guest, false)}>
-                                {t('meetings.guests.turn_away', { name: guest.name })}
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                aria-label={t('meetings.guests.turn_away', { name: guest.name })}
+                                onClick={() => void answer(guest, false)}
+                            >
+                                {t('meetings.guests.send_away')}
                             </Button>
-                        </>
+                        </div>
                     )}
                 </li>
             ))}

@@ -28,6 +28,7 @@ export default function Room({ me, present, people, base, chat }: PageProps<'ven
     );
     const { meeting, guests } = present;
     const hosts = guests !== null;
+    const waiting = (guests ?? []).filter((guest) => guest.state === 'waiting').map((guest) => guest.name);
     const reload = () => router.reload({ only: ['present', 'people'] });
     const toMeeting = () => router.visit(api.meetingUrl(meeting.id));
 
@@ -61,6 +62,7 @@ export default function Room({ me, present, people, base, chat }: PageProps<'ven
                 join={() => api.token(meeting.id)}
                 names={names}
                 onLeft={toMeeting}
+                waiting={waiting}
                 panels={{
                     chat:
                         chat === undefined ? (

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
@@ -113,6 +113,49 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
             message: 'meetings.toasts.ended_by_host',
             replace: {},
         });
+    });
+
+    it('shows a host who waits in the lobby above the videos, and lets them in from the people', async () => {
+        inLocale(locale);
+        const asked = serve(() => ({ status: 200, body: joined }));
+        const knocked = present(5, 'host');
+        knocked.guests = [
+            {
+                id: 3,
+                name: 'Charles',
+                state: 'waiting',
+                consent_at: '2026-12-16T10:00:00Z',
+                arrived_at: '2026-12-16T10:00:00Z',
+                joined_at: null,
+                is_present: false,
+            },
+        ];
+        render(<Room {...props({ present: knocked })} />);
+        await connected();
+
+        expect(screen.getByRole('status').textContent).toContain(
+            text(locale, 'meetings.room.waiting', { names: 'Charles' }),
+        );
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.show_waiting') }));
+        expect(screen.queryByText(text(locale, 'meetings.room.waiting', { names: 'Charles' }))).toBeNull();
+
+        const people = screen.getByRole('complementary', { name: text(locale, 'meetings.room.people') });
+        const admit = within(people).getByRole('button', {
+            name: text(locale, 'meetings.guests.admit', { name: 'Charles' }),
+        });
+        expect(admit.textContent).toBe(text(locale, 'meetings.guests.let_in'));
+        await userEvent.click(admit);
+        expect(asked.at(-1)).toEqual({ method: 'put', url: `${base}/5/guests/3/admission`, data: undefined });
+    });
+
+    it('shows no lobby to a member', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props({ present: present(5, 'member') })} />);
+        await connected();
+
+        expect(screen.queryByRole('status')).toBeNull();
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.show_waiting') })).toBeNull();
     });
 
     it('shows the meeting’s chat with the application’s panel, and a member sees no host buttons', async () => {

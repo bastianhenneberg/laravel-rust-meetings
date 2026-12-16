@@ -174,7 +174,8 @@ function Tile({
 
 /**
  * The room: the videos of everyone in it, their screens first, the reader's own buttons below, and beside it the
- * meeting's chat or its people. `names` names members by their key; a guest is named as they gave it.
+ * meeting's chat or its people. `names` names members by their key; a guest is named as they gave it. `waiting` names
+ * the guests a host could let in, who are shown above the videos until the people beside them are.
  */
 export function MeetingRoom({
     title,
@@ -183,6 +184,7 @@ export function MeetingRoom({
     panels,
     onLeft,
     hostActions,
+    waiting = [],
 }: {
     title: string;
     join: () => Promise<MeetingJoined>;
@@ -190,6 +192,7 @@ export function MeetingRoom({
     panels: RoomPanels;
     onLeft: () => void;
     hostActions?: ReactNode;
+    waiting?: string[];
 }) {
     const { t } = useTranslation();
     const { room, connection, retry, refresh, leave } = useLiveRoom(join, onLeft);
@@ -226,9 +229,20 @@ export function MeetingRoom({
     const shownPanel = panel === 'chat' && !panels.chat ? null : panel;
 
     return (
-        <section aria-label={t('meetings.room.label')} className="flex h-full min-h-0 flex-col gap-3">
+        <section aria-label={t('meetings.room.label')} className="@container flex h-full min-h-0 flex-col gap-3">
             <div className="flex min-h-0 flex-1 gap-3">
                 <div className="relative min-h-0 flex-1 overflow-y-auto">
+                    {waiting.length > 0 && shownPanel !== 'people' && (
+                        <div
+                            role="status"
+                            className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted p-3 text-sm"
+                        >
+                            <span>{t('meetings.room.waiting', { names: waiting.join(', ') })}</span>
+                            <Button type="button" size="sm" onClick={() => setPanel('people')}>
+                                {t('meetings.room.show_waiting')}
+                            </Button>
+                        </div>
+                    )}
                     {connection !== 'connected' && (
                         <div role="status" className="grid place-items-center gap-3 p-8 text-center">
                             <p>
@@ -312,7 +326,7 @@ export function MeetingRoom({
                     onClick={() => void toggle('microphone')}
                 >
                     <MicrophoneIcon off={!local.isMicrophoneEnabled} />
-                    <span className="max-sm:sr-only">
+                    <span className="@max-5xl:sr-only">
                         {local.isMicrophoneEnabled
                             ? t('meetings.devices.microphone_off')
                             : t('meetings.devices.microphone_on')}
@@ -326,7 +340,7 @@ export function MeetingRoom({
                     onClick={() => void toggle('camera')}
                 >
                     <CameraIcon off={!local.isCameraEnabled} />
-                    <span className="max-sm:sr-only">
+                    <span className="@max-5xl:sr-only">
                         {local.isCameraEnabled ? t('meetings.devices.camera_off') : t('meetings.devices.camera_on')}
                     </span>
                 </Button>
@@ -339,7 +353,7 @@ export function MeetingRoom({
                         onClick={() => void toggle('screen')}
                     >
                         <ScreenIcon />
-                        <span className="max-sm:sr-only">
+                        <span className="@max-5xl:sr-only">
                             {local.isScreenShareEnabled ? t('meetings.room.screen_off') : t('meetings.room.screen_on')}
                         </span>
                     </Button>
@@ -352,7 +366,7 @@ export function MeetingRoom({
                         onClick={() => setPanel(shownPanel === 'chat' ? null : 'chat')}
                     >
                         <ChatIcon />
-                        <span className="max-sm:sr-only">{t('meetings.room.chat')}</span>
+                        <span className="@max-5xl:sr-only">{t('meetings.room.chat')}</span>
                     </Button>
                 )}
                 <Button
@@ -362,7 +376,8 @@ export function MeetingRoom({
                     onClick={() => setPanel(shownPanel === 'people' ? null : 'people')}
                 >
                     <PeopleIcon />
-                    <span className="max-sm:sr-only">{t('meetings.room.people')}</span>
+                    <span className="@max-5xl:sr-only">{t('meetings.room.people')}</span>
+                    {waiting.length > 0 && <Badge aria-hidden>{waiting.length}</Badge>}
                 </Button>
                 {hostActions}
                 <Button
