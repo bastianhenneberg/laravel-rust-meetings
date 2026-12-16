@@ -257,7 +257,11 @@ export function Guests({
                 <li key={guest.id} className="flex flex-wrap items-center gap-2">
                     <span className="min-w-0 flex-1 truncate">{guest.name}</span>
                     <Badge variant={guest.state === 'waiting' ? 'default' : 'outline'}>
-                        {t(`meetings.guests.${guest.state}`)}
+                        {t(
+                            guest.state === 'turned_away' && guest.joined_at !== null
+                                ? 'meetings.guests.taken_out'
+                                : `meetings.guests.${guest.state}`,
+                        )}
                     </Badge>
                     {guest.state === 'waiting' && (
                         <div className="flex w-full gap-2">

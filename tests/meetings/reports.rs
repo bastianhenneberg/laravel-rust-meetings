@@ -120,6 +120,35 @@ async fn a_closed_room_ends_its_call_and_unknown_reports_change_nothing(app: App
 }
 
 #[laravel::test(app = web::create_app)]
+async fn who_was_in_the_room_is_no_longer_there_once_a_host_ends_the_meeting(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let id = meeting_of(&ada).await?;
+    invite(id, &ada, &[grace.member()]).await?;
+    let room = room_of(id).await?;
+    for user in [&ada, &grace] {
+        report(&app, &format!("joined {room} p:{}", user.id)).await;
+    }
+
+    end(id, &ada).await?;
+
+    for user in [&ada, &grace] {
+        assert_eq!(
+            participant_column::<bool>(id, user.member(), "is_present").await?,
+            Some(false)
+        );
+        assert!(
+            participant_column::<Timestamp>(id, user.member(), "left_at")
+                .await?
+                .is_some()
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
 async fn an_empty_room_leaves_a_scheduled_meeting_open_until_an_hour_past_its_end(
     app: Application,
 ) -> laravel::Result<()> {

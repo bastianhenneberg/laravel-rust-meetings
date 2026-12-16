@@ -245,6 +245,30 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(asked.at(-1)).toEqual({ method: 'put', url: `${base}/5/guests/3/admission`, data: undefined });
     });
 
+    it('names a guest a host took out apart from one never let in', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        const after = present(5, 'host');
+        const guest = {
+            consent_at: '2026-12-16T10:00:00Z',
+            arrived_at: '2026-12-16T10:00:00Z',
+            is_present: false,
+            state: 'turned_away' as const,
+        };
+        after.guests = [
+            { ...guest, id: 3, name: 'Charles', joined_at: '2026-12-16T10:01:00Z' },
+            { ...guest, id: 4, name: 'Dora', joined_at: null },
+        ];
+        render(<Room {...props({ present: after })} />);
+        await connected();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.people') }));
+        const people = screen.getByRole('complementary', { name: text(locale, 'meetings.room.people') });
+        const [charles, dora] = within(people).getAllByRole('listitem').slice(-2);
+        expect(charles?.textContent).toBe(`Charles${text(locale, 'meetings.guests.taken_out')}`);
+        expect(dora?.textContent).toBe(`Dora${text(locale, 'meetings.guests.turned_away')}`);
+    });
+
     it('lets a host take a guest who is in the room out of it', async () => {
         inLocale(locale);
         const asked = serve(() => ({ status: 200, body: joined }));

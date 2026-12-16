@@ -2,7 +2,7 @@
 
 use laravel::db::{self, col, values};
 
-use crate::attending::{Ending, end_now, participant};
+use crate::attending::{Ending, end_now, nobody_present, participant};
 use crate::events::{AttendeeJoined, AttendeeLeft};
 use crate::jobs::TellMediaServer;
 use crate::locking::{ATTEMPTS, locked, now};
@@ -126,14 +126,7 @@ async fn finished(room: &RoomName) -> laravel::Result<()> {
     };
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
-        let now = now()?;
-        for table in ["meeting_participants", "meeting_guests"] {
-            db::table(table)
-                .filter(col("meeting_id").eq(id))
-                .filter(col("is_present").eq(true))
-                .update(values! { is_present: false, left_at: now })
-                .await?;
-        }
+        nobody_present(id, now()?).await?;
         if meeting.ended_at.is_some() || meeting.kind == MeetingKind::Scheduled {
             return Ok(());
         }

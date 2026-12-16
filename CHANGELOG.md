@@ -34,6 +34,8 @@ All notable changes to this crate are documented here. The format follows
 - A scheduled meeting no longer ends when its room closes: the job `EndScheduled`, dispatched when it starts, ends it
   and closes its room `KEPT_OPEN_MINUTES` (60) past its planned end, or a day after its planned start without one.
   Calls and huddles still end with their room.
+- Ending a meeting marks who was in its room as gone at once, not when the media server reports the room closed; a
+  guest a host took out is shown as taken out, not as turned away.
 - laravel-rust-chat 0.4.0 and laravel-rust-mcp-access 0.10.1.
 
 ## 0.1.0 – 2026-12-16

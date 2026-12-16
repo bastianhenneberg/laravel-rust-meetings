@@ -2,6 +2,7 @@
 
 use laravel::db::{self, col, values};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel_rust_chat::Member;
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 
@@ -301,6 +302,18 @@ pub(crate) enum Ending {
     TimeOver,
 }
 
+/// Writes that nobody is in the room of the meeting `id` any more, as of `now`.
+pub(crate) async fn nobody_present(id: MeetingId, now: Timestamp) -> laravel::Result<()> {
+    for table in ["meeting_participants", "meeting_guests"] {
+        db::table(table)
+            .filter(col("meeting_id").eq(id))
+            .filter(col("is_present").eq(true))
+            .update(values! { is_present: false, left_at: now })
+            .await?;
+    }
+    Ok(())
+}
+
 /// Ends `meeting` now: calls that still ring are missed, and its room closes unless the media server closed it.
 pub(crate) async fn end_now(meeting: &MeetingRow, ending: Ending) -> laravel::Result<()> {
     let now = now()?;
@@ -308,6 +321,7 @@ pub(crate) async fn end_now(meeting: &MeetingRow, ending: Ending) -> laravel::Re
         .filter(col("id").eq(meeting.id))
         .update(values! { ended_at: now, running_key: None::<i64>, updated_at: now })
         .await?;
+    nobody_present(meeting.id, now).await?;
     for participant in &participant_rows_ringing(meeting.id).await? {
         answered(meeting, participant, CallState::Missed).await?;
     }
