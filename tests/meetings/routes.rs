@@ -39,7 +39,7 @@ fn route(method: &'static str, path: String, takes_part: bool, invalid: Option<V
 
 /// Every route, for the meeting `m`.
 fn every_route(m: MeetingId) -> Vec<Route> {
-    vec![
+    let mut routes = vec![
         route("GET", "/meetings".into(), false, None),
         Route {
             ability: MeetingAbility::Schedule,
@@ -88,7 +88,10 @@ fn every_route(m: MeetingId) -> Vec<Route> {
         route("DELETE", format!("/meetings/{m}/guests/1/admission"), true, None),
         route("PUT", format!("/meetings/{m}/consents/recording"), true, None),
         route("DELETE", format!("/meetings/{m}/consents/recording"), true, None),
-    ]
+    ];
+    #[cfg(feature = "ui")]
+    routes.push(route("GET", format!("/meetings/{m}/room"), true, None));
+    routes
 }
 
 /// A meeting Ada hosts, open to guests.

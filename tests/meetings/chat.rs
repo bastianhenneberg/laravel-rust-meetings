@@ -3,10 +3,10 @@
 
 use laravel::testing::prelude::*;
 use laravel::{broadcast, queue};
-use laravel_rust_chat::{ConversationId, ConversationKind, Member, NewGroup, Title, create_group};
+use laravel_rust_chat::{Body, ConversationId, ConversationKind, Member, NewGroup, Title, create_group};
 use laravel_rust_meetings::{
     ChatOpened, HUDDLE_ANNOUNCED_TO_AT_MOST, MeetingAbility, MeetingAccount, MeetingCreated, NewMeeting, call, end,
-    invite, meeting, remove, schedule, start_huddle,
+    invite, meeting, remove, schedule, send_message, start_huddle,
 };
 use serde_json::json;
 
@@ -179,5 +179,26 @@ async fn a_huddle_tells_a_conversation_up_to_the_limit_and_a_larger_one_not(_app
             .iter()
             .any(|event| event.payload["meeting"]["id"] == quiet.get())
     );
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn who_doesnt_take_part_in_a_call_can_neither_write_in_it_nor_open_its_chat(
+    _app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let mallory = User::using("Mallory").await?;
+    let placed = call(ada.member(), grace.member()).await?;
+
+    let refused = send_message(placed.id, mallory.member(), Body::parse("Hi!")?)
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    assert_eq!(count("chat_conversations").await?, 0);
+    broadcasts.assert_not_broadcasted::<ChatOpened>();
     Ok(())
 }
