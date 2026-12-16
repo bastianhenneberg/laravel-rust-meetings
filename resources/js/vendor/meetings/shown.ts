@@ -39,6 +39,13 @@ export function plannedTime(t: Translate, locale: string, meeting: Meeting): str
     return t('meetings.when.range', { start, end });
 }
 
+/** When a call or a huddle took place: when it started, or was placed, in the reader's language and time zone. */
+export function heldTime(locale: string, meeting: Meeting): string {
+    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(
+        new Date(meeting.started_at ?? meeting.created_at),
+    );
+}
+
 /** Says in a toast why a request of the page failed. */
 export function useRefusalToast() {
     const { t } = useTranslation();

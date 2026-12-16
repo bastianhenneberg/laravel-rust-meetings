@@ -51,6 +51,8 @@ describe.each(['de', 'en'])('the list in %s', (locale) => {
 
         const rows = screen.getAllByRole('listitem');
         expect(rows[0].textContent).toContain(text(locale, 'meetings.untitled_huddle', { name: 'Grace Hopper' }));
+        const started = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+        expect(rows[0].textContent).toContain(started.format(new Date('2026-12-16T08:00:00Z')));
         expect(within(rows[0]).getByText(text(locale, 'meetings.running'))).toBeTruthy();
         expect(rows[1].textContent).toContain('Sprint review');
         expect(

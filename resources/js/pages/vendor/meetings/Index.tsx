@@ -13,7 +13,7 @@ import { useTranslation } from '../../../vendor/meetings/i18n';
 import { useMeetingEvents } from '../../../vendor/meetings/realtime';
 import { useJoin } from '../../../vendor/meetings/running';
 import { ScheduleMeeting } from '../../../vendor/meetings/schedule';
-import { byKey, meetingName, plannedTime } from '../../../vendor/meetings/shown';
+import { byKey, heldTime, meetingName, plannedTime } from '../../../vendor/meetings/shown';
 
 const SHELVES: MeetingShelf[] = ['open', 'running', 'past'];
 
@@ -100,7 +100,10 @@ export default function Index({
                                 </Link>
                                 <span className="text-sm text-muted-foreground">
                                     {t(`meetings.kinds.${meeting.kind}`)}
-                                    {meeting.kind === 'scheduled' && ` · ${plannedTime(t, locale, meeting)}`}
+                                    {' · '}
+                                    {meeting.kind === 'scheduled'
+                                        ? plannedTime(t, locale, meeting)
+                                        : heldTime(locale, meeting)}
                                 </span>
                             </div>
                             {state(meeting)}
