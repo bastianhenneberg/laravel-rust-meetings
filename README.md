@@ -232,7 +232,7 @@ once a host let them in.
 
 | Page | Shows |
 |---|---|
-| `vendor/meetings/Index` | the reader's meetings on a shelf: upcoming, running now, past; scheduling, and calling someone |
+| `vendor/meetings/Index` | the reader's meetings on a shelf: open, running now, past; scheduling, and calling someone |
 | `vendor/meetings/Show` | camera and microphone before the room, the participants with a host's controls, guests, consents |
 | `vendor/meetings/Room` | everyone's camera and screen with sound, the reader's buttons, the chat and the people beside it |
 | `vendor/meetings/Guest` | a guest's name and consent, waiting until a host lets them in, then the room |
