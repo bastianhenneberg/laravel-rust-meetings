@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import {
     Dialog,
     DialogContent,
@@ -28,6 +29,19 @@ const LINK_HOURS = [1, 8, 24, 72, 168];
 const CONSENTS: MeetingConsentKind[] = ['recording', 'transcript'];
 
 /** A meeting before its room: the reader checks camera and microphone; a host invites, lets guests in and ends it. */
+/**
+ * Copies what `text` comes to. Handed the promise, the clipboard writes within the click: Safari forgets the click
+ * across an `await` and refuses then.
+ */
+async function copy(text: Promise<string>) {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const blob = text.then((each) => new Blob([each], { type: 'text/plain' }));
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+    } else {
+        await navigator.clipboard.writeText(await text);
+    }
+}
+
 export default function Show({ me, present, people, abilities, people_url, base }: PageProps<'vendor/meetings/Show'>) {
     const { t, tc, locale } = useTranslation();
     const refused = useRefusalToast();
@@ -63,13 +77,21 @@ export default function Show({ me, present, people, abilities, people_url, base 
         }
     };
 
+    const [madeLink, setMadeLink] = useState<string | null>(null);
+
     const copyLink = async () => {
+        setMadeLink(null);
+        const made = api.guestLink(meeting.id, Number(hours));
         try {
-            const link = await api.guestLink(meeting.id, Number(hours));
-            await navigator.clipboard.writeText(link.url);
+            await copy(made.then((link) => link.url));
             toast('success', 'meetings.toasts.link_copied');
-        } catch (error) {
-            refused(error);
+        } catch {
+            try {
+                setMadeLink((await made).url);
+                toast('success', 'meetings.toasts.link_made');
+            } catch (error) {
+                refused(error);
+            }
         }
     };
 
@@ -147,6 +169,14 @@ export default function Show({ me, present, people, abilities, people_url, base 
                                 <LinkIcon />
                                 {t('meetings.show.guest_link')}
                             </Button>
+                            {madeLink && (
+                                <Input
+                                    readOnly
+                                    value={madeLink}
+                                    aria-label={t('meetings.show.guest_link_made')}
+                                    onFocus={(event) => event.currentTarget.select()}
+                                />
+                            )}
                         </div>
                     )}
                     <Guests meetingId={meeting.id} guests={guests} api={api} onChanged={reload} />

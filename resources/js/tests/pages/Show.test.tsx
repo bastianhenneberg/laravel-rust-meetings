@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 import { type PageProps } from '@/wayfinder/pages';
 
@@ -73,6 +73,53 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
             expect(toasts()).toHaveBeenCalledWith('toast', { type: 'success', message, replace: {} });
         }
         expect(reloads()).toHaveBeenCalledWith({ only: ['present', 'people'] });
+    });
+
+    it('copies a guest link within the click, as Safari wants, and shows it when the clipboard refuses', async () => {
+        inLocale(locale);
+        const url = 'https://app.test/meetings/guests/5?signature=x';
+        serve(() => ({ status: 200, body: { url, expires_at: '' } }));
+        const items: Record<string, Promise<Blob>>[] = [];
+        let refuse = false;
+        vi.stubGlobal(
+            'ClipboardItem',
+            class {
+                constructor(readonly parts: Record<string, Promise<Blob>>) {
+                    items.push(parts);
+                }
+            },
+        );
+        onTestFinished(() => void vi.unstubAllGlobals());
+        const write = vi.fn(async () => {
+            if (refuse) {
+                throw Object.assign(new Error('not allowed'), { name: 'NotAllowedError' });
+            }
+        });
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } });
+        render(<Show {...props()} />);
+        const copy = () =>
+            userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.guest_link') }));
+
+        await copy();
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(await (await items[0]['text/plain']).text()).toBe(url);
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.link_copied',
+            replace: {},
+        });
+
+        refuse = true;
+        await copy();
+        expect(
+            await screen.findByLabelText<HTMLInputElement>(text(locale, 'meetings.show.guest_link_made')),
+        ).toHaveProperty('value', url);
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.link_made',
+            replace: {},
+        });
+        expect(toasts()).not.toHaveBeenCalledWith('toast', expect.objectContaining({ type: 'error' }));
     });
 
     it('asks before a host ends the meeting for everyone', async () => {
