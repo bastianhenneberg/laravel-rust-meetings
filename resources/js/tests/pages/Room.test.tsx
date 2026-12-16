@@ -7,7 +7,7 @@ import { type ChatEmbedded, type PageProps } from '@/wayfinder/pages';
 
 import Room from '../../pages/vendor/meetings/Room';
 import { MeetingSlots } from '../../vendor/meetings/slots';
-import { device, FakeRoom } from '../livekit';
+import { device, DisconnectReason, FakeRoom } from '../livekit';
 import {
     ada,
     base,
@@ -107,8 +107,24 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         visits().mockClear();
         render(<Room {...props()} />);
         await connected();
-        act(() => FakeRoom.last.emit('disconnected'));
+        act(() => FakeRoom.last.emit('disconnected', DisconnectReason.PARTICIPANT_REMOVED));
         expect(visits()).toHaveBeenCalledWith(`${base}/5`);
+    });
+
+    it('says the connection broke off, and reconnects on request, when the reader wasn’t sent out', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+        visits().mockClear();
+
+        act(() => FakeRoom.last.emit('disconnected', DisconnectReason.SIGNAL_CLOSE));
+
+        expect(screen.getByRole('status').textContent).toContain(text(locale, 'meetings.room.lost'));
+        expect(visits()).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.reconnect') }));
+        await vi.waitFor(() => expect(FakeRoom.last.connect).toHaveBeenCalledTimes(2));
+        expect(screen.queryByText(text(locale, 'meetings.room.lost'))).toBeNull();
     });
 
     it('says when the room can’t be joined and tries again on request, staying on the page', async () => {

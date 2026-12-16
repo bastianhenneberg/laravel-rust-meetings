@@ -21,6 +21,8 @@ All notable changes to this crate are documented here. The format follows
   hands and reactions over the data channel; switching devices in the room; a button for sound a browser holds back;
   and a phone's screen kept on.
   A guest who comes by the link after the meeting ended or the link ran out sees the lobby say so (`409`, `410`).
+  A connection the client can't win back leaves the reader, a guest too, in the room with "Reconnect"; only being
+  taken out, the room closing or joining elsewhere sends them out.
 - With the feature `typescript`: the types the pages show, with a `Meeting` prefix.
 - `MeetingCreated::by_profile`, how the application shows who created the meeting, for a page that shows who calls.
 

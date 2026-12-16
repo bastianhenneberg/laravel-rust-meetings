@@ -1,4 +1,4 @@
-import { type Participant, Room, RoomEvent } from 'livekit-client';
+import { DisconnectReason, type Participant, Room, RoomEvent } from 'livekit-client';
 import { lazy, type ReactNode, Suspense, useEffect, useReducer, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 
 import { type MeetingJoined } from './answers';
 import { chosenDevices } from './devices';
-import { useTranslation } from './i18n';
+import { type MessageKey, useTranslation } from './i18n';
 import {
     CameraIcon,
     ChatIcon,
@@ -26,7 +26,24 @@ import { Sounds, Stage, type View } from './stage';
 // The room of a meeting on the media server, with livekit-client: everyone's camera and screen, their sound, and the
 // buttons for the reader's own. Only the room's page loads it, so no other page carries the client.
 
-type Connection = 'connecting' | 'connected' | 'reconnecting' | 'failed';
+type Connection = 'connecting' | 'connected' | 'reconnecting' | 'failed' | 'lost';
+
+// Why the media server lets someone go for good: taken out, the room closed, or the same person joined elsewhere.
+// Any other end, such as a connection the client could not win back, leaves them a way back in.
+const SENT_OUT = [
+    DisconnectReason.PARTICIPANT_REMOVED,
+    DisconnectReason.ROOM_DELETED,
+    DisconnectReason.ROOM_CLOSED,
+    DisconnectReason.DUPLICATE_IDENTITY,
+];
+
+/** What the room says while it isn't connected. */
+const SAYS: Record<Exclude<Connection, 'connected'>, MessageKey> = {
+    connecting: 'meetings.room.connecting',
+    reconnecting: 'meetings.room.reconnecting',
+    failed: 'meetings.room.failed',
+    lost: 'meetings.room.lost',
+};
 
 // Few open the devices while in the room, so their select comes only then, not with every room.
 const RoomDevices = lazy(async () => ({ default: (await import('./room-devices')).RoomDevices }));
@@ -62,9 +79,15 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
         changes.forEach((change) => room.on(change, refresh));
         const reconnecting = () => setConnection('reconnecting');
         const reconnected = () => setConnection('connected');
-        const gone = () => {
-            if (joined.current && !leaving.current) {
+        const gone = (reason?: DisconnectReason) => {
+            if (!joined.current || leaving.current) {
+                return;
+            }
+            if (reason !== undefined && SENT_OUT.includes(reason)) {
                 disconnected.current();
+            } else {
+                joined.current = false;
+                setConnection('lost');
             }
         };
         room.on(RoomEvent.Reconnecting, reconnecting);
@@ -261,21 +284,20 @@ export function MeetingRoom({
                     )}
                     {connection !== 'connected' && (
                         <div role="status" className="grid place-items-center gap-3 p-8 text-center">
-                            <p>
-                                {connection === 'failed'
-                                    ? t('meetings.room.failed')
-                                    : connection === 'reconnecting'
-                                      ? t('meetings.room.reconnecting')
-                                      : t('meetings.room.connecting')}
-                            </p>
+                            <p>{t(SAYS[connection])}</p>
                             {connection === 'failed' && (
                                 <Button type="button" onClick={retry}>
                                     {t('meetings.room.retry')}
                                 </Button>
                             )}
+                            {connection === 'lost' && (
+                                <Button type="button" onClick={retry}>
+                                    {t('meetings.room.reconnect')}
+                                </Button>
+                            )}
                         </div>
                     )}
-                    {connection !== 'failed' && (
+                    {connection !== 'failed' && connection !== 'lost' && (
                         <Stage
                             everyone={everyone}
                             local={local}

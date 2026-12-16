@@ -103,6 +103,16 @@ export class FakeRoom {
     }
 }
 
+/** LiveKit's reasons for letting someone go, as many as the tests use. */
+export const DisconnectReason = {
+    CLIENT_INITIATED: 1,
+    DUPLICATE_IDENTITY: 2,
+    PARTICIPANT_REMOVED: 4,
+    ROOM_DELETED: 5,
+    SIGNAL_CLOSE: 9,
+    ROOM_CLOSED: 10,
+} as const;
+
 export const livekit = {
     Room: FakeRoom,
     RoomEvent: {
@@ -123,4 +133,5 @@ export const livekit = {
         Disconnected: 'disconnected',
     },
     Track: { Source: { Camera: 'camera', Microphone: 'microphone', ScreenShare: 'screen_share' } },
+    DisconnectReason,
 };
