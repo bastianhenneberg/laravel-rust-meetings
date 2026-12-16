@@ -8,8 +8,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    Attendee, AttendeeJoined, AttendeeLeft, GuestName, MeetingAccount, MeetingEnded, MeetingId, NewMeeting,
-    TellMediaServer, admit, arrive, end, invite, remove, schedule, turn_away,
+    Attendee, AttendeeJoined, AttendeeLeft, EndScheduled, GuestName, KEPT_OPEN_MINUTES, MeetingAccount, MeetingEnded,
+    MeetingId, NewMeeting, TellMediaServer, admit, arrive, call, end, invite, join, remove, schedule, turn_away,
 };
 
 use crate::common::{meeting_column, participant_column, room_of};
@@ -92,10 +92,11 @@ async fn who_comes_and_goes_is_kept_once_however_often_it_is_reported(app: Appli
 }
 
 #[laravel::test(app = web::create_app)]
-async fn a_closed_room_ends_its_meeting_and_unknown_reports_change_nothing(app: Application) -> laravel::Result<()> {
+async fn a_closed_room_ends_its_call_and_unknown_reports_change_nothing(app: Application) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
     let ada = User::organizer("Ada").await?;
-    let id = meeting_of(&ada).await?;
+    let grace = User::using("Grace").await?;
+    let id = call(ada.member(), grace.member()).await?.id;
     let room = room_of(id).await?;
     report(&app, &format!("joined {room} p:{}", ada.id)).await;
 
@@ -115,6 +116,102 @@ async fn a_closed_room_ends_its_meeting_and_unknown_reports_change_nothing(app: 
     );
     broadcasts.assert_broadcasted_times::<MeetingEnded>(1);
     broadcasts.assert_broadcasted_where::<MeetingEnded>(|event| event.payload["by"].is_null());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn an_empty_room_leaves_a_scheduled_meeting_open_until_an_hour_past_its_end(
+    app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let starts = Timestamp::from_second(Timestamp::now().as_second())?;
+    app.travel_to(starts);
+    let ada = User::organizer("Ada").await?;
+    let review = NewMeeting::titled(Title::parse("Review")?)
+        .at(starts, Some(starts + 1.hours()))
+        .letting_guests_in();
+    let id = schedule(ada.member(), review).await?.id;
+    let room = room_of(id).await?;
+    let ended = async || meeting_column::<Timestamp>(id, "ended_at").await;
+
+    join(id, &ada).await?;
+    queue.assert_pushed_where::<EndScheduled>(|job| {
+        job.job().meeting_id() == id && job.delay() == ((60 + KEPT_OPEN_MINUTES) * 60).seconds()
+    });
+    report(&app, &format!("joined {room} p:{}", ada.id)).await;
+    app.travel(10.minutes());
+    report(&app, &format!("finished {room}")).await.assert_no_content();
+    assert_eq!(ended().await?, None);
+    assert_eq!(
+        participant_column::<bool>(id, ada.member(), "is_present").await?,
+        Some(false)
+    );
+    arrive(id, GuestName::parse("Charles")?).await?;
+    join(id, &ada).await?;
+
+    app.travel((50 + KEPT_OPEN_MINUTES - 1).minutes());
+    app.job(EndScheduled::of(id)).await.assert_succeeded();
+    assert_eq!(ended().await?, None);
+    broadcasts.assert_not_broadcasted::<MeetingEnded>();
+    queue.assert_not_pushed::<TellMediaServer>();
+
+    app.travel(1.minutes());
+    app.job(EndScheduled::of(id)).await.assert_succeeded();
+    app.job(EndScheduled::of(id)).await.assert_succeeded();
+    assert!(ended().await?.is_some());
+    broadcasts.assert_broadcasted_times::<MeetingEnded>(1);
+    broadcasts.assert_broadcasted_where::<MeetingEnded>(|event| event.payload["by"].is_null());
+    queue.assert_pushed_where::<TellMediaServer>(|job| job.job().closes() && job.job().room().as_str() == room);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_scheduled_meeting_without_a_planned_end_ends_a_day_after_its_start(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let now = Timestamp::from_second(Timestamp::now().as_second())?;
+    app.travel_to(now);
+    let ada = User::organizer("Ada").await?;
+    let starts = now - 2.hours();
+    let id = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).at(starts, None),
+    )
+    .await?
+    .id;
+
+    join(id, &ada).await?;
+
+    queue.assert_pushed_where::<EndScheduled>(|job| {
+        job.job().meeting_id() == id && job.delay() == (22 * 60 * 60).seconds()
+    });
+    app.travel(22.hours());
+    app.job(EndScheduled::of(id)).await.assert_succeeded();
+    assert!(meeting_column::<Timestamp>(id, "ended_at").await?.is_some());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_scheduled_meeting_that_starts_late_runs_an_hour_at_least(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let now = Timestamp::from_second(Timestamp::now().as_second())?;
+    app.travel_to(now);
+    let ada = User::organizer("Ada").await?;
+    let starts = now - 3.hours();
+    let id = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).at(starts, Some(starts + 1.hours())),
+    )
+    .await?
+    .id;
+
+    join(id, &ada).await?;
+
+    queue.assert_pushed_where::<EndScheduled>(|job| {
+        job.job().meeting_id() == id && job.delay() == (KEPT_OPEN_MINUTES * 60).seconds()
+    });
     Ok(())
 }
 

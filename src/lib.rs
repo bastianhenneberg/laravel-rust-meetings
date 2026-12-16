@@ -77,7 +77,7 @@ pub use guests::{
     meeting_for_guests, turn_away,
 };
 pub use http::guests::MAX_GUEST_LINK_HOURS;
-pub use jobs::{MarkMissed, TellMediaServer};
+pub use jobs::{EndScheduled, KEPT_OPEN_MINUTES, MarkMissed, TellMediaServer};
 pub use listing::{PER_PAGE, Present, Shelf, meeting, meetings_of};
 pub use livekit::{ApiSecret, LiveKit};
 pub use media::{Grants, JoinToken, MediaEvent, MediaServer, RoomName, RoomOptions, Source, WebhookRejected};

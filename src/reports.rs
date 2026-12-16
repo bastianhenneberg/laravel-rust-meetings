@@ -8,7 +8,7 @@ use crate::jobs::TellMediaServer;
 use crate::locking::{ATTEMPTS, locked, now};
 use crate::media::{MediaEvent, RoomName};
 use crate::rows::{GuestRow, MeetingRow, is_member};
-use crate::{Attendee, GuestState, MeetingId};
+use crate::{Attendee, GuestState, MeetingId, MeetingKind};
 
 /// Keeps what the media server reported. A report of a room the package doesn't know changes nothing; a report that
 /// comes twice changes nothing the second time.
@@ -126,15 +126,15 @@ async fn finished(room: &RoomName) -> laravel::Result<()> {
     };
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
-        db::table("meeting_participants")
-            .filter(col("meeting_id").eq(id))
-            .update(values! { is_present: false })
-            .await?;
-        db::table("meeting_guests")
-            .filter(col("meeting_id").eq(id))
-            .update(values! { is_present: false })
-            .await?;
-        if meeting.ended_at.is_some() {
+        let now = now()?;
+        for table in ["meeting_participants", "meeting_guests"] {
+            db::table(table)
+                .filter(col("meeting_id").eq(id))
+                .filter(col("is_present").eq(true))
+                .update(values! { is_present: false, left_at: now })
+                .await?;
+        }
+        if meeting.ended_at.is_some() || meeting.kind == MeetingKind::Scheduled {
             return Ok(());
         }
         end_now(&meeting, Ending::RoomClosed).await

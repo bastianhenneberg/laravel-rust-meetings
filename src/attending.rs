@@ -7,7 +7,7 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 
 use crate::creating::{add_participant, others};
 use crate::events::{CallAnswered, Invited, MeetingEnded, ParticipantRemoved};
-use crate::jobs::TellMediaServer;
+use crate::jobs::{EndScheduled, TellMediaServer};
 use crate::locking::{ATTEMPTS, locked, now, still_running};
 use crate::media::{Grants, JoinToken, Media, RoomName};
 use crate::messages::{CALL_DECLINED, CALL_NOT_RINGING, LAST_HOST, ONLY_HOSTS};
@@ -79,10 +79,17 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
             _ => {}
         }
         if meeting.started_at.is_none() {
+            let now = now()?;
             db::table("meetings")
                 .filter(col("id").eq(id))
-                .update(values! { started_at: now()? })
+                .update(values! { started_at: now })
                 .await?;
+            if let Some(at) = meeting.ends_by_itself(now) {
+                EndScheduled::of(id)
+                    .dispatch()
+                    .delay((at.as_second() - now.as_second()).seconds())
+                    .await?;
+            }
         }
         Ok((meeting, participant.role))
     })
@@ -290,6 +297,8 @@ pub(crate) enum Ending {
     RangOut,
     /// The media server closed its room.
     RoomClosed,
+    /// A scheduled meeting's time is over.
+    TimeOver,
 }
 
 /// Ends `meeting` now: calls that still ring are missed, and its room closes unless the media server closed it.
@@ -306,14 +315,16 @@ pub(crate) async fn end_now(meeting: &MeetingRow, ending: Ending) -> laravel::Re
         meeting_id: meeting.id,
         by: match ending {
             Ending::By(member) => Some(member),
-            Ending::RangOut | Ending::RoomClosed => None,
+            Ending::RangOut | Ending::RoomClosed | Ending::TimeOver => None,
         },
         recipients: members_of(meeting.id).await?,
     }
     .dispatch()
     .await?;
     match ending {
-        Ending::By(_) | Ending::RangOut => TellMediaServer::close(meeting.room()).dispatch().await.map(drop),
+        Ending::By(_) | Ending::RangOut | Ending::TimeOver => {
+            TellMediaServer::close(meeting.room()).dispatch().await.map(drop)
+        }
         Ending::RoomClosed => Ok(()),
     }
 }

@@ -1,4 +1,5 @@
-//! What runs in queued jobs: a call that rings out, and the media server's part of a change, which may be slow.
+//! What runs in queued jobs: a call that rings out, a scheduled meeting whose time is over, and the media server's part
+//! of a change, which may be slow.
 
 use laravel::db;
 use laravel::prelude::*;
@@ -6,7 +7,7 @@ use laravel::queue::{Queueable, job};
 use serde::{Deserialize, Serialize};
 
 use crate::attending::{Ending, answered, end_now, participant_rows_ringing};
-use crate::locking::{ATTEMPTS, locked};
+use crate::locking::{ATTEMPTS, locked, now};
 use crate::media::{Media, RoomName};
 use crate::{Attendee, CallState, MeetingId, MeetingKind};
 
@@ -57,6 +58,60 @@ impl MarkMissed {
                 answered(&meeting, participant, CallState::Missed).await?;
             }
             Ok(())
+        })
+        .await
+    }
+}
+
+/// How long a scheduled meeting runs past its planned end before it ends by itself, and how long at least once it
+/// started.
+///
+/// Until then an empty room leaves it open: who drops out, everyone at once included, comes back into the same meeting.
+/// Calls and huddles end with their empty room instead.
+pub const KEPT_OPEN_MINUTES: i64 = 60;
+
+/// Ends a scheduled meeting at its time: [`KEPT_OPEN_MINUTES`] past its planned end, or a day after its planned start
+/// without one, and closes its room.
+///
+/// The package dispatches it when the meeting starts; an application runs it on its queue worker.
+#[derive(Debug, Queueable)]
+pub struct EndScheduled {
+    meeting_id: MeetingId,
+}
+
+impl EndScheduled {
+    /// The job for the scheduled meeting `meeting_id`.
+    #[must_use]
+    pub const fn of(meeting_id: MeetingId) -> Self {
+        Self { meeting_id }
+    }
+
+    /// The meeting it is about.
+    #[must_use]
+    pub const fn meeting_id(&self) -> MeetingId {
+        self.meeting_id
+    }
+}
+
+#[job(name = "meetings.end_scheduled", tries = 3, backoff = 10.seconds())]
+impl EndScheduled {
+    async fn handle(self) -> laravel::Result<()> {
+        let id = self.meeting_id;
+        db::transaction_with_attempts(ATTEMPTS, async move |_| {
+            let meeting = match locked(id).await {
+                Ok(meeting) => meeting,
+                Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
+                Err(error) => return Err(error),
+            };
+            let now = now()?;
+            let due = meeting
+                .started_at
+                .and_then(|started| meeting.ends_by_itself(started))
+                .is_some_and(|at| at <= now);
+            if meeting.ended_at.is_some() || !due {
+                return Ok(());
+            }
+            end_now(&meeting, Ending::TimeOver).await
         })
         .await
     }

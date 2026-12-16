@@ -62,6 +62,9 @@ async fn reading_takes_the_same_statements_for_many_meetings_and_participants(
     assert_eq!(present.participants.len(), 51);
     assert_eq!(listing, 1);
     assert_eq!(showing, 5);
-    assert!(joining <= 5, "{joining}");
+    assert!(
+        joining <= 6,
+        "{joining}, the first join planning the meeting's end among them"
+    );
     Ok(())
 }

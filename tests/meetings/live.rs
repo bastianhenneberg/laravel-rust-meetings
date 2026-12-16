@@ -15,13 +15,14 @@ use std::time::Duration;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use laravel::broadcast;
 use laravel::http::client;
+use laravel::queue;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    ApiSecret, Attendee, LiveKit, MeetingAccount, MeetingsServiceProvider, NewMeeting, RoomName, TellMediaServer, join,
-    schedule,
+    ApiSecret, Attendee, EndScheduled, LiveKit, MeetingAccount, MeetingsServiceProvider, NewMeeting, RoomName,
+    TellMediaServer, join, schedule,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -186,6 +187,7 @@ async fn deliver(app: &Application, arrived: &Arrived) -> TestResponse {
 #[ignore = "needs a live LiveKit server, see the module's documentation"]
 async fn live_livekit_takes_the_tokens_and_its_webhooks_change_the_meeting(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
     let live = live();
     let mut webhooks = listen().await;
     let ada = User::organizer("Ada").await?;
@@ -265,6 +267,7 @@ async fn live_livekit_takes_the_tokens_and_its_webhooks_change_the_meeting(app: 
         .assert_succeeded();
     let finished = next(&mut webhooks, "room_finished", &room).await;
     deliver(&app, &finished).await.assert_no_content();
-    assert!(meeting_column::<Timestamp>(meeting.id, "ended_at").await?.is_some());
+    assert_eq!(meeting_column::<Timestamp>(meeting.id, "ended_at").await?, None);
+    queue.assert_pushed_where::<EndScheduled>(|job| job.job().meeting_id() == meeting.id);
     Ok(())
 }

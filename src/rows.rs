@@ -2,10 +2,13 @@
 
 use laravel::Enum;
 use laravel::db::{Condition, FromRow, col};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Context, ConversationId, Member};
 use serde::{Deserialize, Serialize};
 
+use crate::jobs::KEPT_OPEN_MINUTES;
+use crate::listing::UNSTARTED_OPEN_HOURS;
 use crate::media::RoomName;
 use crate::{CallState, Guest, GuestId, GuestState, Meeting, MeetingId, MeetingKind, Participant, Role};
 
@@ -62,6 +65,21 @@ pub(crate) struct MeetingRow {
 impl MeetingRow {
     pub(crate) fn room(&self) -> RoomName {
         RoomName::named(self.room_name.clone())
+    }
+
+    /// When a scheduled meeting that started at `started` ends by itself: [`KEPT_OPEN_MINUTES`] past its planned end, or
+    /// a day after its planned start without one, and never before it ran [`KEPT_OPEN_MINUTES`]. Other meetings end
+    /// with their room.
+    pub(crate) fn ends_by_itself(&self, started: Timestamp) -> Option<Timestamp> {
+        if self.kind != MeetingKind::Scheduled {
+            return None;
+        }
+        let planned = match (self.ends_at, self.starts_at) {
+            (Some(ends_at), _) => ends_at + KEPT_OPEN_MINUTES.minutes(),
+            (None, Some(starts_at)) => starts_at + UNSTARTED_OPEN_HOURS.hours(),
+            (None, None) => started + UNSTARTED_OPEN_HOURS.hours(),
+        };
+        Some(planned.max(started + KEPT_OPEN_MINUTES.minutes()))
     }
 
     pub(crate) fn into_meeting(self) -> laravel::Result<Meeting> {

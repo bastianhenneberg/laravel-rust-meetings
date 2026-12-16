@@ -34,7 +34,7 @@ pub enum Shelf {
 }
 
 /// How long after its planned start a scheduled meeting without a planned end, which never started, stays open.
-const UNSTARTED_OPEN_HOURS: i64 = 24;
+pub(crate) const UNSTARTED_OPEN_HOURS: i64 = 24;
 
 /// A meeting as one of its participants sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

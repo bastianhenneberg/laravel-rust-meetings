@@ -118,12 +118,15 @@ room:
   auto_create: false
 ```
 
-With `auto_create: false`, LiveKit opens only the rooms the package opens, so a token kept from before doesn't open
-the room of a meeting that ended. A webhook passes only with a token of that key, neither expired nor early, whose
-claim `sha256` is the SHA-256 of the body it came with; anything else answers `401` and changes nothing. A report
-comes once or more often: who came, who left and that a room closed are kept once, and a room that closed ends its
-meeting. Who comes into a room without a place in its meeting, taken out, turned away or never let in, is
-taken out again, and a room that opens for a meeting that ended is closed again.
+With `auto_create: false`, LiveKit opens only the rooms the package opens, so a token kept from before doesn't open the
+room of a meeting that ended. A webhook passes only with a token of that key, neither expired nor early, whose claim
+`sha256` is the SHA-256 of the body it came with; anything else answers `401` and changes nothing. A report comes once
+or more often: who came, who left and that a room closed are kept once, and a room that closed ends its call or huddle.
+A scheduled meeting stays open while its room is empty: who drops out, everyone at once included, comes back into the
+same meeting. The job `EndScheduled`, dispatched when it starts, ends it and closes its room `KEPT_OPEN_MINUTES` (60)
+past its planned end, a day after its planned start without one, and never before it ran that long. Who comes into a
+room without a place in its meeting, taken out, turned away or never let in, is taken out again, and a room that opens
+for a meeting that ended is closed again.
 
 The package tells the media server what a change means for its room, closing it or taking someone out, in a queued
 job (`TellMediaServer`) after the change is committed: the request doesn't wait for it, and a media server that is down
