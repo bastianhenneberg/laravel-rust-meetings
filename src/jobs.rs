@@ -3,7 +3,8 @@
 
 use laravel::db;
 use laravel::prelude::*;
-use laravel::queue::{Queueable, job};
+use laravel::queue::{Attempt, Queueable, job};
+use laravel::time::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::attending::{Ending, answered, end_now, participant_rows_ringing};
@@ -95,26 +96,38 @@ impl EndScheduled {
 
 #[job(name = "meetings.end_scheduled", tries = 3, backoff = 10.seconds())]
 impl EndScheduled {
-    async fn handle(self) -> laravel::Result<()> {
+    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
         let id = self.meeting_id;
-        db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        let early = db::transaction_with_attempts(ATTEMPTS, async move |_| {
             let meeting = match locked(id).await {
                 Ok(meeting) => meeting,
-                Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
+                Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(None),
                 Err(error) => return Err(error),
             };
             let now = now()?;
-            let due = meeting
-                .started_at
-                .and_then(|started| meeting.ends_by_itself(started))
-                .is_some_and(|at| at <= now);
-            if meeting.ended_at.is_some() || !due {
-                return Ok(());
+            if meeting.ended_at.is_some() {
+                return Ok(None);
             }
-            end_now(&meeting, Ending::TimeOver).await
+            match meeting.started_at.and_then(|started| meeting.ends_by_itself(started)) {
+                Some(at) if at <= now => end_now(&meeting, Ending::TimeOver).await.map(|()| None),
+                Some(at) => Ok(Some(whole_seconds_until(at, now))),
+                None => Ok(None),
+            }
         })
-        .await
+        .await?;
+        // A run a moment early, as on a worker whose clock is behind, puts the job back rather than leave it open.
+        if let Some(wait) = early {
+            attempt.release(wait);
+        }
+        Ok(())
     }
+}
+
+/// How long until `at`, rounded up to a whole second: the queue waits in seconds, and a job that ran before `at`
+/// would find the meeting not due yet.
+pub(crate) fn whole_seconds_until(at: Timestamp, now: Timestamp) -> Span {
+    let wait = (at.as_millisecond() - now.as_millisecond()).max(0);
+    ((wait + 999) / 1000).seconds()
 }
 
 /// What the media server is told after a change.

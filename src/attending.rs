@@ -8,7 +8,7 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 
 use crate::creating::{add_participant, others};
 use crate::events::{CallAnswered, Invited, MeetingEnded, ParticipantRemoved};
-use crate::jobs::{EndScheduled, TellMediaServer};
+use crate::jobs::{EndScheduled, TellMediaServer, whole_seconds_until};
 use crate::locking::{ATTEMPTS, locked, now, still_running};
 use crate::media::{Grants, JoinToken, Media, RoomName};
 use crate::messages::{CALL_DECLINED, CALL_NOT_RINGING, LAST_HOST, ONLY_HOSTS};
@@ -88,7 +88,7 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
             if let Some(at) = meeting.ends_by_itself(now) {
                 EndScheduled::of(id)
                     .dispatch()
-                    .delay((at.as_second() - now.as_second()).seconds())
+                    .delay(whole_seconds_until(at, now))
                     .await?;
             }
         }

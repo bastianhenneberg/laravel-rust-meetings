@@ -124,7 +124,8 @@ room of a meeting that ended. A webhook passes only with a token of that key, ne
 or more often: who came, who left and that a room closed are kept once, and a room that closed ends its call or huddle.
 A scheduled meeting stays open while its room is empty: who drops out, everyone at once included, comes back into the
 same meeting. The job `EndScheduled`, dispatched when it starts, ends it and closes its room `KEPT_OPEN_MINUTES` (60)
-past its planned end, a day after its planned start without one, and never before it ran that long. Who comes into a
+past its planned end, a day after its planned start without one, and never before it ran that long; a run that comes
+early, on a worker whose clock is behind, puts itself back on the queue until then. Who comes into a
 room without a place in its meeting, taken out, turned away or never let in, is taken out again, and a room that opens
 for a meeting that ended is closed again.
 

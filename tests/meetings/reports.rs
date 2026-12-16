@@ -180,7 +180,7 @@ async fn an_empty_room_leaves_a_scheduled_meeting_open_until_an_hour_past_its_en
     join(id, &ada).await?;
 
     app.travel((50 + KEPT_OPEN_MINUTES - 1).minutes());
-    app.job(EndScheduled::of(id)).await.assert_succeeded();
+    app.job(EndScheduled::of(id)).await.assert_released_after(1.minutes());
     assert_eq!(ended().await?, None);
     broadcasts.assert_not_broadcasted::<MeetingEnded>();
     queue.assert_not_pushed::<TellMediaServer>();
@@ -192,6 +192,38 @@ async fn an_empty_room_leaves_a_scheduled_meeting_open_until_an_hour_past_its_en
     broadcasts.assert_broadcasted_times::<MeetingEnded>(1);
     broadcasts.assert_broadcasted_where::<MeetingEnded>(|event| event.payload["by"].is_null());
     queue.assert_pushed_where::<TellMediaServer>(|job| job.job().closes() && job.job().room().as_str() == room);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_scheduled_meeting_whose_end_job_runs_early_puts_it_back(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let whole = Timestamp::from_second(Timestamp::now().as_second())?;
+    app.travel_to(whole + 100.milliseconds());
+    let ada = User::organizer("Ada").await?;
+    let starts = whole + 1.hours();
+    let ends = starts + 1.hours() + 900.milliseconds();
+    let id = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).at(starts, Some(ends)),
+    )
+    .await?
+    .id;
+    let ended = async || meeting_column::<Timestamp>(id, "ended_at").await;
+
+    join(id, &ada).await?;
+    queue.assert_pushed_where::<EndScheduled>(|job| {
+        job.job().meeting_id() == id && job.delay() == ((2 * 60 + KEPT_OPEN_MINUTES) * 60 + 1).seconds()
+    });
+
+    app.travel(((2 * 60 + KEPT_OPEN_MINUTES) * 60).seconds());
+    app.job(EndScheduled::of(id)).await.assert_released_after(1.seconds());
+    assert_eq!(ended().await?, None);
+
+    app.travel(1.seconds());
+    app.job(EndScheduled::of(id)).await.assert_succeeded();
+    assert!(ended().await?.is_some(), "the job put back ended the meeting");
     Ok(())
 }
 

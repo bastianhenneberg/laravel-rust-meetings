@@ -131,7 +131,8 @@ andere antwortet `401` und ändert nichts. Eine Meldung kommt einmal oder öfter
 schloss, wird einmal festgehalten, und ein geschlossener Raum beendet seinen Anruf oder Huddle. Eine geplante
 Besprechung bleibt offen, wenn ihr Raum leer ist: Wer herausfällt, auch alle auf einmal, kommt in dieselbe Besprechung
 zurück. Der Job `EndScheduled`, mit ihrem Start eingeplant, beendet sie und schließt ihren Raum `KEPT_OPEN_MINUTES` (60)
-nach ihrem geplanten Ende, ohne Ende einen Tag nach ihrem geplanten Beginn, und nie bevor sie so lange lief. Wer ohne
+nach ihrem geplanten Ende, ohne Ende einen Tag nach ihrem geplanten Beginn, und nie bevor sie so lange lief; ein Lauf,
+der zu früh kommt, etwa auf einem Worker mit nachgehender Uhr, stellt sich bis dahin zurück in die Queue. Wer ohne
 Platz in der
 Besprechung in den Raum kommt, herausgenommen, abgewiesen oder nie eingelassen, wird wieder herausgenommen, und ein
 Raum, der sich für eine beendete Besprechung öffnet, wird wieder geschlossen.
