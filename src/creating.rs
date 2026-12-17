@@ -112,7 +112,7 @@ pub async fn schedule(by: Member, meeting: NewMeeting) -> laravel::Result<Meetin
         return Err(invalid("ends_at", ENDS_BEFORE_START));
     }
     let members = others(by, &meeting.members, "members")?;
-    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+    Box::pin(db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let now = now()?;
         let mut row = meeting_row(MeetingKind::Scheduled, by, now)?
             .set("title", meeting.title.as_str())
@@ -129,7 +129,7 @@ pub async fn schedule(by: Member, meeting: NewMeeting) -> laravel::Result<Meetin
         }
         crate::conversation::open(id, by, &members, &meeting.title).await?;
         created(id, by, members).await
-    })
+    }))
     .await
 }
 

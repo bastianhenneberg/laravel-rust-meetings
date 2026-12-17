@@ -168,7 +168,7 @@ pub async fn answer_call(id: MeetingId, member: Member, answer: CallAnswer) -> l
 pub async fn invite(id: MeetingId, by: &impl MeetingAccount, members: &[Member]) -> laravel::Result<Vec<Member>> {
     let by_member = by.member();
     let members = others(by_member, members, "members")?;
-    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+    Box::pin(db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
         hosting(&meeting, by).await?;
         still_running(&meeting)?;
@@ -195,7 +195,7 @@ pub async fn invite(id: MeetingId, by: &impl MeetingAccount, members: &[Member])
             .await?;
         }
         Ok(added)
-    })
+    }))
     .await
 }
 
@@ -210,7 +210,7 @@ pub async fn invite(id: MeetingId, by: &impl MeetingAccount, members: &[Member])
 /// - The database's error.
 pub async fn remove(id: MeetingId, by: &impl MeetingAccount, member: Member) -> laravel::Result<()> {
     let by_member = by.member();
-    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+    Box::pin(db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
         let own = participant(id, by_member).await?.or_abort(404)?;
         if member != by_member {
@@ -250,7 +250,7 @@ pub async fn remove(id: MeetingId, by: &impl MeetingAccount, member: Member) -> 
             .dispatch()
             .await?;
         Ok(())
-    })
+    }))
     .await
 }
 

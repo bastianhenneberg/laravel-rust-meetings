@@ -11,14 +11,14 @@ to the media server with a token the package signs, and the media server reports
 webhook. With the feature `ui` it brings its pages too: the list, the meeting before its room, the room with the
 meeting's chat beside it, a guest's lobby, and the parts an application puts into its frame.
 
-Version 0.2.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.3.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit. It builds on
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat), whose members and conversations it uses.
 
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.2.0"
+tag = "v0.3.0"
 features = ["mcp", "ui"]
 ```
 

@@ -19,3 +19,4 @@ mod reports;
 mod routes;
 mod scheduling;
 mod web;
+mod worker;

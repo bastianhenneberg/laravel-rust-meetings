@@ -4,6 +4,26 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.3.0 – 2026-12-17
+
+### Changed
+
+- Built on laravel-rust 0.4, laravel-rust-chat 0.5, laravel-rust-wayfinder 0.4 with `ui` and laravel-rust-mcp-access
+  0.11 with `mcp`. The meetings' own behavior stays the same.
+- `schedule`, `invite` and `remove` box their transaction, so the future an application awaits stays small, and
+  clippy's `large_futures` doesn't ask the application to box it.
+
+### Tests
+
+- A queue worker ends a scheduled meeting at its time and marks a call nobody answers missed, in a debug build, where
+  laravel-rust 0.4 runs a job deep in its own frames: the jobs get through without overflowing the thread's stack.
+
+### Upgrading
+
+- Breaking: raise laravel-rust to `0.4` as its `docs/upgrade.md` describes, laravel-rust-chat to the tag `v0.5.0`, with
+  `ui` laravel-rust-wayfinder to `0.4` and with `mcp` laravel-rust-mcp-access to `0.11`, and take this crate with the
+  tag `v0.3.0`. An application on laravel-rust 0.3 stays on `v0.2.0`.
+
 ## 0.2.0 – 2026-12-16
 
 ### Added
