@@ -134,6 +134,7 @@ export default function Index({
                     api={api}
                     peopleUrl={people_url}
                     mayInviteGuests={abilities.includes('invite_guests')}
+                    mayRecord={abilities.includes('record')}
                     open={scheduling}
                     onOpenChange={setScheduling}
                 />

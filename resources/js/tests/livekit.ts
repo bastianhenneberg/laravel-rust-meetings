@@ -55,6 +55,7 @@ export class FakeRoom {
     readonly localParticipant = new FakeParticipant('p:1');
     readonly remoteParticipants = new Map<string, FakeParticipant>();
     activeSpeakers: FakeParticipant[] = [];
+    metadata: string | undefined = undefined;
     canPlaybackAudio = true;
     readonly startAudio = vi.fn(async () => {
         this.canPlaybackAudio = true;
@@ -96,6 +97,12 @@ export class FakeRoom {
         this.emit('participantConnected', participant);
     }
 
+    /** The server says who is recorded, or that nobody is any more, as it writes it into the room. */
+    record(attendees: string[] | null) {
+        this.metadata = JSON.stringify({ recording: attendees && { attendees } });
+        this.emit('roomMetadataChanged', this.metadata);
+    }
+
     /** `identity` sends the others what the meetings send over the data channel. */
     signal(identity: string, signal: unknown, topic = 'meetings') {
         const payload = new TextEncoder().encode(JSON.stringify(signal));
@@ -127,6 +134,7 @@ export const livekit = {
         ActiveSpeakersChanged: 'activeSpeakersChanged',
         AudioPlaybackStatusChanged: 'audioPlaybackChanged',
         DataReceived: 'dataReceived',
+        RoomMetadataChanged: 'roomMetadataChanged',
         MediaDevicesChanged: 'mediaDevicesChanged',
         Reconnecting: 'reconnecting',
         Reconnected: 'reconnected',

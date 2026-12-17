@@ -23,6 +23,9 @@ export type MeetingEvents = {
     GuestWaiting: { meeting_id: number; guest: MeetingGuest };
     GuestAnswered: { meeting_id: number; guest_id: number; admitted: boolean; by: ChatMember };
     ConsentChanged: { meeting_id: number; attendee: string; kind: string; given: boolean };
+    RecordingStarted: { meeting_id: number; recording_id: number; by: ChatMember };
+    RecordingEnded: { meeting_id: number; recording_id: number; by: ChatMember | null };
+    RecordingUnavailable: { meeting_id: number };
 };
 
 export type MeetingEvent = {
@@ -56,6 +59,9 @@ export function useMeetingEvents(me: ChatMember, on: (event: MeetingEvent) => vo
     useEvent(channel, 'GuestWaiting', heard);
     useEvent(channel, 'GuestAnswered', heard);
     useEvent(channel, 'ConsentChanged', heard);
+    useEvent(channel, 'RecordingStarted', heard);
+    useEvent(channel, 'RecordingEnded', heard);
+    useEvent(channel, 'RecordingUnavailable', heard);
 }
 
 /** The id of the meeting an event is about. */

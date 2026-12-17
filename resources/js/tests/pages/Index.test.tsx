@@ -96,7 +96,7 @@ describe.each(['de', 'en'])('the list in %s', (locale) => {
         expect(asked.at(-1)).toEqual({
             method: 'post',
             url: base,
-            data: { title: 'Retro', members: [], allows_guests: false },
+            data: { title: 'Retro', members: [], allows_guests: false, allows_recording: false },
         });
         expect(toasts()).toHaveBeenCalledWith('toast', {
             type: 'success',

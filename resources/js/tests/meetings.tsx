@@ -39,6 +39,7 @@ export function meeting(id: number, change: Partial<Meeting> = {}): Meeting {
         started_at: null,
         ended_at: null,
         allows_guests: true,
+        allows_recording: false,
         created_by: ada,
         created_at: '2026-12-15T09:00:00Z',
         ...change,
@@ -65,6 +66,8 @@ export function present(id: number, role: 'host' | 'member', change: Partial<Mee
         participants: [participant(ada, 'host'), participant(grace, 'member')],
         guests: role === 'host' ? [] : null,
         consents: [],
+        recording_answer: null,
+        recording: null,
         ...change,
     };
 }

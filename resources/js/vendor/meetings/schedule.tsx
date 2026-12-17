@@ -30,12 +30,14 @@ export function ScheduleMeeting({
     api,
     peopleUrl,
     mayInviteGuests,
+    mayRecord,
     open,
     onOpenChange,
 }: {
     api: MeetingsApi;
     peopleUrl: string;
     mayInviteGuests: boolean;
+    mayRecord: boolean;
     open: boolean;
     onOpenChange: (open: boolean) => void;
 }) {
@@ -46,6 +48,7 @@ export function ScheduleMeeting({
     const [endsAt, setEndsAt] = useState('');
     const [members, setMembers] = useState<ChatProfiled[]>([]);
     const [allowsGuests, setAllowsGuests] = useState(false);
+    const [allowsRecording, setAllowsRecording] = useState(false);
     const [errors, setErrors] = useState<Record<string, string[]>>({});
     const [sending, setSending] = useState(false);
 
@@ -59,6 +62,7 @@ export function ScheduleMeeting({
                 ends_at: instant(endsAt),
                 members: members.map((person) => memberKey(person.member)),
                 allows_guests: allowsGuests,
+                allows_recording: allowsRecording,
             });
             toast('success', 'meetings.toasts.scheduled');
             onOpenChange(false);
@@ -138,6 +142,18 @@ export function ScheduleMeeting({
                                 />
                                 <FieldLabel htmlFor="meeting-allows-guests">
                                     {t('meetings.schedule.allows_guests')}
+                                </FieldLabel>
+                            </Field>
+                        )}
+                        {mayRecord && (
+                            <Field orientation="horizontal">
+                                <Checkbox
+                                    id="meeting-allows-recording"
+                                    checked={allowsRecording}
+                                    onCheckedChange={(checked) => setAllowsRecording(checked === true)}
+                                />
+                                <FieldLabel htmlFor="meeting-allows-recording">
+                                    {t('meetings.schedule.allows_recording')}
                                 </FieldLabel>
                             </Field>
                         )}

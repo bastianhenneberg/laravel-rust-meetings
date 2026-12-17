@@ -916,6 +916,8 @@ export type VendorMeetingsShow = {
     people_url: string;
     /** Where the meetings' routes are. */
     base: string;
+    /** The application's privacy notice, when it has one. */
+    privacy_notice_url: string | null;
 };
 
 /** Each page's props, by the page's component. */

@@ -37,13 +37,17 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
                 body: { meeting_id: 5, attendee: 'g:7', url: 'wss://media.test', token: 't', expires_at: '' },
             };
         });
-        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} />);
+        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} privacy_notice_url={null} />);
 
         await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
         await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent')));
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
 
-        expect(asked[0]).toEqual({ method: 'post', url: link, data: { name: 'Charles', consent: true } });
+        expect(asked[0]).toEqual({
+            method: 'post',
+            url: link,
+            data: { name: 'Charles', consent: true, recording: false },
+        });
         expect(screen.getByRole('status').textContent).toBe(text(locale, 'meetings.lobby.waiting'));
 
         state = 'admitted';
@@ -73,7 +77,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
                 body: { meeting_id: 5, attendee: 'g:7', url: 'wss://media.test', token: 't', expires_at: '' },
             };
         });
-        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} />);
+        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} privacy_notice_url={null} />);
         await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
         await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent')));
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
@@ -95,7 +99,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
                       body: { meeting_id: 5, attendee: 'g:7', url: 'wss://media.test', token: 't', expires_at: '' },
                   },
         );
-        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} />);
+        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} privacy_notice_url={null} />);
         await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
         await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent')));
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
@@ -124,7 +128,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
             }
             return { status: 200, body: { state: 'turned_away' } };
         });
-        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} />);
+        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} privacy_notice_url={null} />);
 
         await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
@@ -140,7 +144,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
     it('says when the link has run out', async () => {
         inLocale(locale);
         serve(() => ({ status: 410, body: { message: 'This link has expired. Ask the host for a new one.' } }));
-        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} />);
+        render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} privacy_notice_url={null} />);
 
         await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
@@ -151,7 +155,12 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
     it('says the meeting ended, or the link ran out, to who comes by it later, and asks for no name', () => {
         inLocale(locale);
         const { unmount } = render(
-            <Guest meeting={meeting(5, { title: 'Office hour' })} arrive_url={link} closed="ended" />,
+            <Guest
+                meeting={meeting(5, { title: 'Office hour' })}
+                arrive_url={link}
+                closed="ended"
+                privacy_notice_url={null}
+            />,
         );
 
         expect(screen.getByRole('status').textContent).toBe(text(locale, 'meetings.lobby.ended'));
@@ -160,7 +169,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
         expect(screen.queryByText(text(locale, 'meetings.lobby.description'))).toBeNull();
         unmount();
 
-        render(<Guest meeting={null} arrive_url={link} closed="expired" />);
+        render(<Guest meeting={null} arrive_url={link} closed="expired" privacy_notice_url={null} />);
 
         expect(screen.getByRole('status').textContent).toBe(text(locale, 'meetings.lobby.expired'));
         expect(screen.getByRole('heading', { name: text(locale, 'meetings.lobby.untitled') })).toBeTruthy();

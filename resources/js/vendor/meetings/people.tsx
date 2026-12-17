@@ -10,6 +10,7 @@ import { type MeetingsApi, memberKey, toast } from './api';
 import { type ToastKey } from './toasts';
 import { useTranslation } from './i18n';
 import { CloseIcon } from './icons';
+import { RecordedBadge } from './recording';
 import { nameOf, useRefusalToast } from './shown';
 
 /** People and agents the reader may invite whose names start with what they typed, from the chat's search. */
@@ -123,7 +124,7 @@ export function MemberPicker({
     );
 }
 
-/** The participants of a meeting, with a host's buttons to take one out and to invite more. */
+/** The participants of a meeting and who of them is `recorded`, with a host's buttons to take one out and to invite more. */
 export function Participants({
     present,
     names,
@@ -131,6 +132,7 @@ export function Participants({
     hosts,
     api,
     peopleUrl,
+    recorded = [],
     onChanged,
 }: {
     present: MeetingPresent;
@@ -139,6 +141,7 @@ export function Participants({
     hosts: boolean;
     api: MeetingsApi;
     peopleUrl?: string;
+    recorded?: string[];
     onChanged: () => void;
 }) {
     const { t } = useTranslation();
@@ -189,6 +192,7 @@ export function Participants({
                                 <Badge variant="secondary">{t('meetings.show.host')}</Badge>
                             )}
                             {participant.is_present && <Badge>{t('meetings.show.present')}</Badge>}
+                            {recorded.includes(memberKey(participant.member)) && <RecordedBadge />}
                             {open && hosts && !own && (
                                 <Button
                                     type="button"
@@ -228,11 +232,13 @@ export function Guests({
     meetingId,
     guests,
     api,
+    recorded = [],
     onChanged,
 }: {
     meetingId: number;
     guests: MeetingGuest[];
     api: MeetingsApi;
+    recorded?: string[];
     onChanged: () => void;
 }) {
     const { t } = useTranslation();
@@ -263,6 +269,7 @@ export function Guests({
                                 : `meetings.guests.${guest.state}`,
                         )}
                     </Badge>
+                    {recorded.includes(`g:${guest.id}`) && <RecordedBadge />}
                     {guest.state === 'waiting' && (
                         <div className="flex w-full gap-2">
                             <Button

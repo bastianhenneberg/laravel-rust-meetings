@@ -21,6 +21,7 @@ import { useTranslation } from '../../../vendor/meetings/i18n';
 import { LinkIcon } from '../../../vendor/meetings/icons';
 import { Guests, Participants } from '../../../vendor/meetings/people';
 import { meetingOf, useMeetingEvents } from '../../../vendor/meetings/realtime';
+import { answersRecording, RecordingAnswer } from '../../../vendor/meetings/recording';
 import { useJoin } from '../../../vendor/meetings/running';
 import { byKey, meetingName, plannedTime, useRefusalToast } from '../../../vendor/meetings/shown';
 
@@ -40,7 +41,15 @@ async function copy(text: Promise<string>) {
     }
 }
 
-export default function Show({ me, present, people, abilities, people_url, base }: PageProps<'vendor/meetings/Show'>) {
+export default function Show({
+    me,
+    present,
+    people,
+    abilities,
+    people_url,
+    base,
+    privacy_notice_url,
+}: PageProps<'vendor/meetings/Show'>) {
     const { t, tc, locale } = useTranslation();
     const refused = useRefusalToast();
     const api = useMemo(() => meetingsApi(base), [base]);
@@ -131,6 +140,18 @@ export default function Show({ me, present, people, abilities, people_url, base 
                     onChanged={reload}
                 />
             </Section>
+            {meeting.allows_recording && (
+                <Section title={t('meetings.show.recording')} description={t('meetings.show.recording_description')}>
+                    <RecordingAnswer
+                        over={ended}
+                        consent={{
+                            answer: present.recording_answer,
+                            onAnswer: answersRecording(api, present, reload),
+                            privacyNoticeUrl: privacy_notice_url,
+                        }}
+                    />
+                </Section>
+            )}
             {hosts && meeting.allows_guests && (
                 <Section title={t('meetings.show.guests')} description={t('meetings.show.guests_description')}>
                     {!ended && abilities.includes('invite_guests') && (

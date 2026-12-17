@@ -109,6 +109,7 @@ async fn a_meeting_shows_its_participants_by_name_and_its_guests_to_a_host(app: 
             json!({ "member": person(&grace), "name": "Grace", "avatar_url": null }),
         )
         .equals("abilities", json!(["schedule", "invite_guests", "chat"]))
+        .equals("privacy_notice_url", "https://example.com/privacy")
         .etc();
     let reading = taken(&statements);
     app.get(format!("/meetings/{id}"))

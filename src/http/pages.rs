@@ -57,6 +57,7 @@ pub(crate) async fn show<U: MeetingRoutesUser>(
         abilities: abilities_of(&*user).await?,
         people_url: laravel_rust_chat::people_url::<U>()?,
         base: route!(index::<U>)?,
+        privacy_notice_url: application().await?.privacy_notice(),
     }
     .render()
     .into_response())
@@ -220,6 +221,8 @@ struct ShowPage {
     people_url: String,
     /// Where the meetings' routes are.
     base: String,
+    /// The application's privacy notice, when it has one.
+    privacy_notice_url: Option<String>,
 }
 
 /// A meeting's room.

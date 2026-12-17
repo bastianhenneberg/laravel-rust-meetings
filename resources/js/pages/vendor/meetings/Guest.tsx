@@ -4,13 +4,14 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { type PageProps } from '@/wayfinder/pages';
+import { type MeetingConsentAnswer, type PageProps } from '@/wayfinder/pages';
 
 import { guestApi, MeetingRefusal } from '../../../vendor/meetings/api';
 import { type MeetingArrived } from '../../../vendor/meetings/answers';
 import { DeviceCheck } from '../../../vendor/meetings/devices';
 import { PageHeader } from '../../../vendor/meetings/frame';
 import { errorText, type MessageKey, useTranslation } from '../../../vendor/meetings/i18n';
+import { answerAfter, PrivacyNoticeLink, RecordedBadge, RecordingAnswer } from '../../../vendor/meetings/recording';
 
 // The room comes with its media client only once a host let the guest in: the lobby stays small.
 const MeetingRoom = lazy(() => import('../../../vendor/meetings/room').then((room) => ({ default: room.MeetingRoom })));
@@ -36,12 +37,14 @@ function GuestFrame({ children, fill = false }: { children: ReactNode; fill?: bo
 }
 
 /** A guest's way into a meeting: their name, waiting until a host lets them in, then the room. */
-export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor/meetings/Guest'>) {
+export default function Guest({ meeting, arrive_url, closed, privacy_notice_url }: PageProps<'vendor/meetings/Guest'>) {
     const { t } = useTranslation();
     const [stage, setStage] = useState<Stage>(closed ?? 'arriving');
     const [arrived, setArrived] = useState<MeetingArrived | null>(null);
     const [name, setName] = useState('');
     const [consent, setConsent] = useState(false);
+    const [mayRecord, setMayRecord] = useState(false);
+    const [answer, setAnswer] = useState<MeetingConsentAnswer | null>(null);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const asking = stage === 'arriving' || stage === 'waiting';
     const title = meeting?.title
@@ -74,9 +77,10 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
     const ask = async (event: FormEvent) => {
         event.preventDefault();
         try {
-            const answer = await guestApi.arrive(arrive_url, name, consent);
-            setArrived(answer);
-            setStage(answer.guest.state === 'waiting' ? 'waiting' : answer.guest.state);
+            const welcome = await guestApi.arrive(arrive_url, name, consent, mayRecord);
+            setArrived(welcome);
+            setAnswer(mayRecord ? 'given' : null);
+            setStage(welcome.guest.state);
         } catch (error) {
             const refusal = error instanceof MeetingRefusal ? error : new MeetingRefusal(0, {}, '');
             if (refusal.status === 410) {
@@ -99,7 +103,16 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
         );
     };
 
-    if (stage === 'admitted' && arrived) {
+    const recording = arrived && {
+        answer,
+        onAnswer: async (given: boolean) => {
+            await guestApi.consentToRecording(arrived.consents_url, given);
+            setAnswer((before) => answerAfter(before, given));
+        },
+        privacyNoticeUrl: privacy_notice_url,
+    };
+
+    if (stage === 'admitted' && arrived && recording) {
         return (
             <GuestFrame fill>
                 <h1 className="sr-only">{meeting?.title ?? t('meetings.lobby.untitled')}</h1>
@@ -109,7 +122,15 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
                             title={meeting?.title ?? t('meetings.lobby.untitled')}
                             join={() => guestApi.token(arrived.token_url)}
                             names={{}}
-                            panels={{ people: <p className="text-sm">{arrived.guest.name}</p> }}
+                            panels={{
+                                people: (recorded) => (
+                                    <p className="flex items-center gap-2 text-sm">
+                                        {arrived.guest.name}
+                                        {recorded.includes(`g:${arrived.guest.id}`) && <RecordedBadge />}
+                                    </p>
+                                ),
+                            }}
+                            recording={recording}
                             onLeft={() => leftRoom(arrived.state_url)}
                             sharesScreens={false}
                         />
@@ -129,9 +150,13 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
                 <div className="grid gap-6 md:grid-cols-2">
                     {stage === 'arriving' || stage === 'waiting' ? <DeviceCheck /> : null}
                     {message ? (
-                        <p role="status" className="self-center">
-                            {message}
-                        </p>
+                        <div className="grid content-center gap-4">
+                            <p role="status">{message}</p>
+                            {/* Withdrawing stays as easy as agreeing was, also for who isn't in the room any more. */}
+                            {recording && (answer === 'given' || answer === 'withdrawn') && (
+                                <RecordingAnswer consent={recording} over />
+                            )}
+                        </div>
                     ) : (
                         <form onSubmit={(event) => void ask(event)} className="grid content-start gap-4">
                             <FieldGroup>
@@ -160,6 +185,19 @@ export default function Guest({ meeting, arrive_url, closed }: PageProps<'vendor
                                     <FieldLabel htmlFor="guest-consent">{t('meetings.lobby.consent')}</FieldLabel>
                                 </Field>
                                 <FieldError id="guest-consent-error">{errors.consent}</FieldError>
+                                {meeting?.allows_recording && (
+                                    <Field orientation="horizontal">
+                                        <Checkbox
+                                            id="guest-recording"
+                                            checked={mayRecord}
+                                            onCheckedChange={(checked) => setMayRecord(checked === true)}
+                                        />
+                                        <FieldLabel htmlFor="guest-recording">
+                                            {t('meetings.lobby.recording')}
+                                        </FieldLabel>
+                                    </Field>
+                                )}
+                                <PrivacyNoticeLink url={privacy_notice_url} />
                             </FieldGroup>
                             <div>
                                 <Button type="submit">{t('meetings.lobby.ask')}</Button>

@@ -13,6 +13,13 @@ const en = {
     'meetings.toasts.turned_away': 'Guest turned away.',
     'meetings.toasts.declined': 'Call declined.',
     'meetings.toasts.calling': 'Calling…',
+    'meetings.toasts.recording_started': 'Recording started. Everyone in the room is asked whether they agree.',
+    'meetings.toasts.recording_stopped': 'Recording stopped.',
+    'meetings.toasts.recording_unavailable': 'Recording isn’t possible right now. It is tried again every few minutes.',
+    'meetings.toasts.consent_given': 'You agreed to be recorded.',
+    'meetings.toasts.consent_declined': 'You aren’t recorded.',
+    'meetings.toasts.consent_withdrawn':
+        'Consent withdrawn. You aren’t recorded any more, and what was recorded of you in this meeting is marked for deletion.',
     'meetings.toasts.refused': ':reason',
 };
 
@@ -31,6 +38,14 @@ const de: Record<ToastKey, string> = {
     'meetings.toasts.turned_away': 'Gast abgewiesen.',
     'meetings.toasts.declined': 'Anruf abgelehnt.',
     'meetings.toasts.calling': 'Es klingelt…',
+    'meetings.toasts.recording_started': 'Aufnahme gestartet. Alle im Raum werden gefragt, ob sie zustimmen.',
+    'meetings.toasts.recording_stopped': 'Aufnahme beendet.',
+    'meetings.toasts.recording_unavailable':
+        'Die Aufnahme ist gerade nicht möglich. Sie wird alle paar Minuten erneut versucht.',
+    'meetings.toasts.consent_given': 'Du hast zugestimmt, aufgenommen zu werden.',
+    'meetings.toasts.consent_declined': 'Du wirst nicht aufgenommen.',
+    'meetings.toasts.consent_withdrawn':
+        'Einwilligung widerrufen. Du wirst nicht mehr aufgenommen, und was in diesem Meeting von dir aufgenommen wurde, ist zum Löschen vorgemerkt.',
     'meetings.toasts.refused': ':reason',
 };
 

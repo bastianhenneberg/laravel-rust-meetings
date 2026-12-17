@@ -20,6 +20,7 @@ import {
     ScreenIcon,
     SpeakerViewIcon,
 } from './icons';
+import { recordedIn, type RecordingConsent, RecordingNotice } from './recording';
 import { REACTIONS, useSignals } from './signals';
 import { Sounds, Stage, type View } from './stage';
 
@@ -48,8 +49,8 @@ const SAYS: Record<Exclude<Connection, 'connected'>, MessageKey> = {
 // Few open the devices while in the room, so their select comes only then, not with every room.
 const RoomDevices = lazy(async () => ({ default: (await import('./room-devices')).RoomDevices }));
 
-/** What the room shows beside the videos: the meeting's chat, and its people with a host's controls. */
-export type RoomPanels = { chat?: ReactNode; people: ReactNode };
+/** What the room shows beside the videos: the meeting's chat, and its people, of whom some are recorded, with a host's controls. */
+export type RoomPanels = { chat?: ReactNode; people: (recorded: string[]) => ReactNode };
 
 /** The media server's room for one reader, connected while the component is shown. */
 function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => void) {
@@ -75,6 +76,7 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
             RoomEvent.LocalTrackUnpublished,
             RoomEvent.ActiveSpeakersChanged,
             RoomEvent.AudioPlaybackStatusChanged,
+            RoomEvent.RoomMetadataChanged,
         ];
         changes.forEach((change) => room.on(change, refresh));
         const reconnecting = () => setConnection('reconnecting');
@@ -189,7 +191,8 @@ function useSpeaker(room: Room): Participant {
  * The room: the videos of everyone in it, a shared screen large, the reader's own buttons below, and beside it the
  * meeting's chat, its people or the reader's devices. `names` names members by their key; a guest is named as they gave it. `waiting` names
  * the guests a host could let in, who are shown above the videos until the people beside them are. Who may not share
- * a screen, as a guest, gets no button for it: `sharesScreens` is false.
+ * a screen, as a guest, gets no button for it: `sharesScreens` is false. `recording` asks the reader whether they may
+ * be recorded while the room is.
  */
 export function MeetingRoom({
     title,
@@ -200,6 +203,7 @@ export function MeetingRoom({
     hostActions,
     waiting = [],
     sharesScreens = true,
+    recording,
 }: {
     title: string;
     join: () => Promise<MeetingJoined>;
@@ -209,6 +213,7 @@ export function MeetingRoom({
     hostActions?: ReactNode;
     waiting?: string[];
     sharesScreens?: boolean;
+    recording?: RecordingConsent;
 }) {
     const { t } = useTranslation();
     const { room, connection, retry, refresh, leave } = useLiveRoom(join, onLeft);
@@ -224,6 +229,7 @@ export function MeetingRoom({
         participant === local
             ? t('meetings.you')
             : (names[participant.identity] ?? (participant.name || t('meetings.someone')));
+    const recorded = recordedIn(room.metadata);
     const raised = signals.hands.flatMap((identity) => {
         const participant = everyone.find((someone) => someone.identity === identity);
         return participant ? [nameOf(participant)] : [];
@@ -255,6 +261,7 @@ export function MeetingRoom({
         <section aria-label={t('meetings.room.label')} className="@container flex h-full min-h-0 flex-col gap-3">
             <div className="flex min-h-0 flex-1 gap-3">
                 <div className="relative min-h-0 flex-1 overflow-y-auto">
+                    <RecordingNotice recorded={recorded !== null} consent={recording} />
                     {waiting.length > 0 && shownPanel !== 'people' && (
                         <div
                             role="status"
@@ -337,7 +344,7 @@ export function MeetingRoom({
                                     {panels.chat}
                                 </div>
                             )}
-                            {shownPanel === 'people' && panels.people}
+                            {shownPanel === 'people' && panels.people(recorded ?? [])}
                             {shownPanel === 'devices' && (
                                 <Suspense fallback={null}>
                                     <RoomDevices room={room} />

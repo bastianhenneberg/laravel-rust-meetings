@@ -56,6 +56,15 @@ export function PhoneIcon({ hangUp = false }: { hangUp?: boolean }) {
     );
 }
 
+export function RecordIcon() {
+    return (
+        <Icon>
+            <circle cx="12" cy="12" r="10" />
+            <circle cx="12" cy="12" r="4" fill="currentColor" />
+        </Icon>
+    );
+}
+
 export function ChatIcon() {
     return (
         <Icon>

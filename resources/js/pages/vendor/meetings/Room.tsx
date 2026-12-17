@@ -7,8 +7,10 @@ import { type PageProps } from '@/wayfinder/pages';
 
 import { type MeetingsApi, meetingsApi, memberKey, toast } from '../../../vendor/meetings/api';
 import { useTranslation } from '../../../vendor/meetings/i18n';
+import { RecordIcon } from '../../../vendor/meetings/icons';
 import { Guests, Participants } from '../../../vendor/meetings/people';
 import { meetingOf, useMeetingEvents } from '../../../vendor/meetings/realtime';
+import { answersRecording } from '../../../vendor/meetings/recording';
 import { MeetingRoom } from '../../../vendor/meetings/room';
 import { byKey, meetingName, nameOf, useRefusalToast } from '../../../vendor/meetings/shown';
 import { useMeetingSlots } from '../../../vendor/meetings/slots';
@@ -85,8 +87,36 @@ function EndForEveryone({ onEnd }: { onEnd: () => void }) {
     );
 }
 
+/** A host's button that starts and stops the recording. */
+function RecordMeeting({ running, onRecord }: { running: boolean; onRecord: (on: boolean) => Promise<void> }) {
+    const { t } = useTranslation();
+    const [sending, setSending] = useState(false);
+    return (
+        <Button
+            type="button"
+            variant="outline"
+            disabled={sending}
+            onClick={() => {
+                setSending(true);
+                void onRecord(!running).finally(() => setSending(false));
+            }}
+        >
+            <RecordIcon />
+            {running ? t('meetings.recording.stop') : t('meetings.recording.start')}
+        </Button>
+    );
+}
+
 /** The room of a meeting, with its chat and its people beside the videos. */
-export default function Room({ me, present, people, abilities, base, chat }: PageProps<'vendor/meetings/Room'>) {
+export default function Room({
+    me,
+    present,
+    people,
+    abilities,
+    base,
+    privacy_notice_url,
+    chat,
+}: PageProps<'vendor/meetings/Room'>) {
     const { t } = useTranslation();
     const refused = useRefusalToast();
     const { chatPanel } = useMeetingSlots();
@@ -123,8 +153,29 @@ export default function Room({ me, present, people, abilities, base, chat }: Pag
             reloadChat();
             return;
         }
+        if (event.name === 'RecordingUnavailable') {
+            toast('error', 'meetings.toasts.recording_unavailable');
+            return;
+        }
+        // The room itself tells everyone that it is recorded, so their pages needn't ask the server all at once.
+        if (event.name === 'ConsentChanged' && event.payload.attendee !== memberKey(me)) {
+            return;
+        }
+        if ((event.name === 'RecordingStarted' || event.name === 'RecordingEnded') && !hosts) {
+            return;
+        }
         reload();
     });
+
+    const record = async (on: boolean) => {
+        try {
+            await (on ? api.startRecording(meeting.id) : api.stopRecording(meeting.id));
+            toast('success', on ? 'meetings.toasts.recording_started' : 'meetings.toasts.recording_stopped');
+            reload();
+        } catch (error) {
+            refused(error);
+        }
+    };
 
     const end = async () => {
         try {
@@ -145,6 +196,11 @@ export default function Room({ me, present, people, abilities, base, chat }: Pag
                 names={names}
                 onLeft={toMeeting}
                 waiting={waiting}
+                recording={{
+                    answer: present.recording_answer,
+                    onAnswer: answersRecording(api, present, reload),
+                    privacyNoticeUrl: privacy_notice_url,
+                }}
                 panels={{
                     chat: !abilities.includes('chat') ? undefined : chat === undefined ? (
                         <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>
@@ -157,7 +213,7 @@ export default function Room({ me, present, people, abilities, base, chat }: Pag
                             <p className="text-sm text-muted-foreground">{t('meetings.room.no_chat')}</p>
                         )
                     ),
-                    people: (
+                    people: (recorded) => (
                         <div className="grid gap-4">
                             <Participants
                                 present={present}
@@ -165,15 +221,31 @@ export default function Room({ me, present, people, abilities, base, chat }: Pag
                                 me={me}
                                 hosts={hosts}
                                 api={api}
+                                recorded={recorded}
                                 onChanged={reload}
                             />
                             {hosts && meeting.allows_guests && guests && (
-                                <Guests meetingId={meeting.id} guests={guests} api={api} onChanged={reload} />
+                                <Guests
+                                    meetingId={meeting.id}
+                                    guests={guests}
+                                    api={api}
+                                    recorded={recorded}
+                                    onChanged={reload}
+                                />
                             )}
                         </div>
                     ),
                 }}
-                hostActions={hosts && <EndForEveryone onEnd={() => void end()} />}
+                hostActions={
+                    hosts && (
+                        <>
+                            {meeting.allows_recording && abilities.includes('record') && (
+                                <RecordMeeting running={present.recording?.state === 'running'} onRecord={record} />
+                            )}
+                            <EndForEveryone onEnd={() => void end()} />
+                        </>
+                    )
+                }
             />
         </div>
     );

@@ -1,6 +1,6 @@
 import { http, router } from '@inertiajs/react';
 
-import { type ChatMember, type Meeting } from '@/wayfinder/pages';
+import { type ChatMember, type Meeting, type MeetingRecording } from '@/wayfinder/pages';
 
 import {
     type MeetingArrived,
@@ -72,6 +72,7 @@ export type NewMeetingInput = {
     ends_at?: string;
     members: string[];
     allows_guests: boolean;
+    allows_recording: boolean;
 };
 
 /** The routes of a signed-in account, under `base`, where the application mounted them. */
@@ -91,6 +92,10 @@ export function meetingsApi(base: string) {
         remove: (id: number, member: ChatMember) =>
             request<null>('delete', `${of(id)}/participants/${memberKey(member)}`),
         end: (id: number) => request<null>('post', `${of(id)}/end`),
+        startRecording: (id: number) => request<MeetingRecording>('post', `${of(id)}/recording`),
+        stopRecording: (id: number) => request<null>('delete', `${of(id)}/recording`),
+        consentToRecording: (id: number, given: boolean) =>
+            request<null>(given ? 'put' : 'delete', `${of(id)}/consents/recording`),
         guestLink: (id: number, hours: number) =>
             request<MeetingGuestLink>('post', `${of(id)}/guest-link`, { valid_for_hours: hours }),
         admit: (id: number, guest: number) => request<null>('put', `${of(id)}/guests/${guest}/admission`),
@@ -102,7 +107,9 @@ export type MeetingsApi = ReturnType<typeof meetingsApi>;
 
 /** A guest's requests, at the signed addresses of the link and of their arrival. */
 export const guestApi = {
-    arrive: (url: string, name: string, consent: boolean) => request<MeetingArrived>('post', url, { name, consent }),
+    arrive: (url: string, name: string, consent: boolean, recording: boolean) =>
+        request<MeetingArrived>('post', url, { name, consent, recording }),
     state: (url: string) => request<MeetingStanding>('get', url),
     token: (url: string) => request<MeetingJoined>('post', url),
+    consentToRecording: (url: string, given: boolean) => request<null>('put', url, { kind: 'recording', given }),
 };
