@@ -18,7 +18,8 @@ README as the others; pages come in a later version.
 - Test: `cargo test --all-features --locked`, against the database `DATABASE_URL` names: PostgreSQL, MySQL, MariaDB
   or SQLite (`-- --test-threads=1`), each test on a copy of its own. The SQL is meant for all four; CI tests each.
 - Format: `cargo fmt --all`
-- Docs: `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --features laravel-rust/database-postgres --locked`
+- Docs:
+  `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --features laravel-rust/database-postgres --locked`
 - No `cargo package`: the crate goes to applications by its tag, not to crates.io, and depends on laravel-rust-chat by
   its tag, which `cargo package` refuses.
 - Dependencies: `cargo deny check`; `scripts/deny-like-ci.sh` runs it as CI does (needs Docker). `cargo shear
@@ -63,9 +64,12 @@ When skills disagree, the Laravel for Rust skills win for anything the framework
 - Every change of a meeting keeps one order: transaction, lock the meeting's row, read, check, write. The ignored tests
   in `tests/meetings/concurrency.rs` run changes at the same time on each database, in CI and with
   `scripts/concurrency.sh`. A route and an MCP tool check the rights and the meeting before they read their input.
+- Nobody is recorded without a `Consented`, and nothing starts before the room shows that it is recorded. What is
+  recorded follows the database through `SyncRecording` alone; no other code starts or stops a capture.
 - What a change means for the media server runs in a queued job after the commit, never in the request's transaction.
 - The database checks each kind column against the variants of its enum. A new variant of `MeetingKind`, `Role`,
-  `CallState` or `ConsentKind` comes with a new migration that replaces the check; the old migrations stay as they are.
+  `CallState`, `ConsentKind` or `RecordingState` comes with a new migration that replaces the check; the old migrations
+  stay as they are.
 - No dead code, leftovers or comments that narrate the code; comments only for a non-obvious *why*.
 - Every text exists in English and German: the package's in `MESSAGES`, translated by the application under their
   names; the README in both.

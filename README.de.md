@@ -13,7 +13,7 @@ signiertem Webhook, wer kam und ging. Mit dem Feature `ui` bringt es auch seine 
 vor ihrem Raum, den Raum mit dem Chat der Besprechung daneben, die Lobby eines Gastes und die Teile, die eine Anwendung
 in ihren Rahmen setzt.
 
-Version 0.3.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
+Version 0.4.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest. Es baut auf
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat) auf, dessen Mitglieder und Unterhaltungen
 es verwendet.
@@ -21,7 +21,7 @@ es verwendet.
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.3.0"
+tag = "v0.4.0"
 features = ["mcp", "ui"]
 ```
 
@@ -37,7 +37,8 @@ Eine Besprechung ist eine von drei Arten, jede mit einem eigenen Raum auf dem Me
   wie viele auch im selben Moment starten. Ihre Mitglieder erfahren davon und nehmen teil, sobald sie beitreten.
 - Eine **geplante Besprechung** hat einen Titel, eine Zeit nach Wahl, die Menschen und Agenten, die sie einlädt, den
   Datensatz der Anwendung, zu dem sie gehört (`Context`, etwa ein Projekt), und ob Gäste kommen dürfen:
-  `schedule(member, NewMeeting::titled(title).at(starts, ends).with_members(…).of(context).letting_guests_in())`.
+  `schedule(member, NewMeeting::titled(title).at(starts, ends).with_members(…).of(context).letting_guests_in())`. Mit
+  `allowing_recording()` dürfen ihre Leitenden sie [aufnehmen](#aufnahme).
 - Ein **Anruf** klingelt `RING_SECONDS` (45 s) lang bei einem Menschen oder Agenten: `call(caller, callee)`. Wer
   angerufen wird, nimmt an oder lehnt ab (`answer_call`), oder tritt bei, was annimmt. Ein Anruf, den niemand annimmt,
   ist verpasst, und ein abgelehnter oder verpasster Anruf an eine Person endet.
@@ -89,17 +90,57 @@ nicht seinen Bildschirm, und moderiert nichts.
 
 ## Einwilligungen
 
-Eine Aufnahme oder ein Transkript braucht die Einwilligung aller in der Besprechung (§ 201 StGB; Art. 6 und 7 DSGVO).
-Alle Anwesenden geben ihre eigene (`give_consent`) und können sie widerrufen (`withdraw_consent`), auch nach der
-Besprechung; das Paket hält fest, wer worin wann eingewilligt hat. Das Aufnehmen selbst kommt in einer späteren
-Version.
+Wer aufgenommen oder mitgeschrieben wird, muss eingewilligt haben (§ 201 StGB; Art. 6 und 7 DSGVO). Alle Anwesenden
+antworten für sich selbst, auch vor und nach der Besprechung: `give_consent` willigt ein, `withdraw_consent` lehnt ab
+oder widerruft, wenn die Person eingewilligt hatte. Das Paket hält je Person, Besprechung und Art eine Zeile mit der
+letzten Antwort (`ConsentAnswer`) und ihrer Zeit; ein Widerruf setzt eine Zeit und löscht nichts. Ein KI-Agent
+antwortet für sich selbst, über die MCP-Werkzeuge, wie alle anderen.
+
+Die Abfrage nennt, was aufgenommen wird. Ihren Datenschutzhinweis verlinkt eine Anwendung dort und in der Lobby mit
+`MeetingsServiceProvider::privacy_notice(url)`; ohne ihn zeigen die Seiten keinen Link.
+
+## Aufnahme
+
+Wer leitet, nimmt den Ton einer geplanten Besprechung auf, die das erlaubt: `start_recording(meeting, account)` und
+`stop_recording(meeting, account)`, für alle, die `Record` dürfen. Huddles und Anrufe werden nie aufgenommen.
+
+- **Nur wer eingewilligt hat, wird aufgenommen.** Jede Person hat eine eigene Spur, und eine Spur verlangt ein
+  `Consented`, das nur das Paket macht, aus einer Einwilligung, die jetzt gilt; auch die Tabelle der Spuren verweist
+  auf sie. Wer nicht geantwortet hat, wird nicht aufgenommen und nimmt trotzdem teil. Trägt ein Mikrofon die Stimmen
+  anderer mit, sind sie mit auf der Spur: Die Abfrage sagt, dass alles aufgenommen wird, was das Mikrofon hört.
+- **Alle sehen es zuerst.** Das Paket schreibt in den Raum, dass er aufgenommen wird und wer (`RoomNotice`), und startet
+  eine Spur erst, wenn der Medienserver das angenommen hat. Die Metadaten des Raums erreichen auch Gäste, zu denen kein
+  Kanal der Anwendung führt.
+- **Ein Widerruf stoppt die eigene Spur** und markiert jede Spur der Person in dieser Besprechung als widerrufen, auch
+  die schon beendeten (`meeting_recording_tracks.withdrawn_at`). Diese Version liest, verschlüsselt und löscht die
+  aufgenommenen Dateien nicht: Bis eine spätere das tut, löscht die Anwendung die Dateien der so markierten Spuren. Die
+  Seiten sagen, dass sie zum Löschen vorgemerkt sind, nicht, dass sie weg sind.
+- **Gehen, herausgenommen oder abgewiesen werden, das Ende der Besprechung und ein leerer Raum** stoppen, was sie
+  betrifft.
+
+Was aufgenommen werden soll, steht in der Datenbank, und der Job `SyncRecording` gleicht den Medienserver nach jeder
+Änderung daran an. Der Job `SweepRecordings` tut dasselbe alle fünf Minuten für jede laufende Aufnahme und offene Spur,
+sodass ein Webhook, der nie kam, keine offen lässt: Eine Spur, die der Medienserver nicht mehr aufnimmt, ist beendet;
+eine, zu der er nie geantwortet hat, wird nach einer Minute erneut angefragt; und eine, die einen Tag nach dem Ende
+ihrer Aufnahme noch offen ist, ist gescheitert. Kann der Medienserver nicht aufnehmen, erfahren es die Leitenden
+(`RecordingUnavailable`), und die Besprechung geht weiter. Lass neben dem Queue-Worker den Scheduler laufen
+(`schedule:run` oder `schedule:work`).
+
+Bei LiveKit nimmt dessen Dienst Egress auf: `LiveKit::recording_into(folder)` nennt den Ordner, wie Egress ihn sieht,
+und jede Spur wird darin eine Ogg-Datei mit zufälligem Namen. Ohne `recording_into` antwortet `start_recording` mit
+`409`, und die Seiten bieten keine Aufnahme an. Ein anderer Medienserver setzt die Methoden des Traits zum Aufnehmen um,
+die von sich aus sagen, dass er es nicht kann.
+
+Eine aufgenommene Besprechung lässt sich nicht aus der Datenbank löschen, solange es ihre Aufnahmen gibt
+(`ON DELETE RESTRICT`), damit keine Datei die Zeile verliert, die sagt, wem sie gehört. Das Paket selbst löscht keine
+Besprechungen.
 
 ## Der Medienserver
 
-`MediaServer` ist der Medienserver, wie das Paket ihn braucht: Beitritts-Tokens, Räume öffnen, leeren und schließen
-und seine Webhooks lesen. Das Paket bringt `LiveKit` mit, das offene Protokoll von LiveKit auf einem Server, den die
-Anwendung betreibt; nichts von LiveKit Cloud. Jeder andere Medienserver ist ein Typ der Anwendung, der das Trait
-umsetzt.
+`MediaServer` ist der Medienserver, wie das Paket ihn braucht: Beitritts-Tokens, Räume öffnen, leeren und schließen,
+[aufnehmen](#aufnahme) und seine Webhooks lesen. Das Paket bringt `LiveKit` mit, das offene Protokoll von LiveKit auf
+einem Server, den die Anwendung betreibt; nichts von LiveKit Cloud. Jeder andere Medienserver ist ein Typ der Anwendung,
+der das Trait umsetzt.
 
 ```rust
 use laravel_rust_chat::ChatServiceProvider;
@@ -152,8 +193,9 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 
 - `MeetingAccount`: wer handelt (`member`), der Name, den der Raum zeigt (`display_name`), und ob jemand eine
   `MeetingAbility` `may`: Besprechungen überhaupt nutzen (`Use`), Besprechungen planen (`Schedule`), Gastlinks
-  herausgeben (`InviteGuests`), moderieren (`Moderate`) und im Chat der Besprechung schreiben und ihn neben dem Raum
-  sehen (`Chat`; so zu beantworten, wie ob jemand den Chat nutzen darf).
+  herausgeben (`InviteGuests`), moderieren (`Moderate`), beim Planen eine Aufnahme erlauben und sie als Leitung starten
+  und beenden (`Record`) und im Chat der Besprechung schreiben und ihn neben dem Raum sehen (`Chat`; so zu beantworten,
+  wie ob jemand den Chat nutzen darf).
 - `MeetingUser`: das Konto, das sich anmeldet, `MeetingAccount + Authenticatable<Id = i64>`. Mit dem Feature `ui`
   wollen die Routen einen `MeetingRoutesUser`, der auch ein `ChatUser` des Chats ist: Der Raum zeigt die Unterhaltung
   der Besprechung.
@@ -164,11 +206,11 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 
 `routes::<User>` antwortet mit JSON, damit eine Anwendung die Routen unter einem Präfix ihrer Wahl einhängt. Mit dem
 Feature `ui` antworten `GET /`, `GET /{meeting}` und der Gastlink einem Browser mit einer Seite und einer Anfrage, die
-JSON will, wie bisher; `GET /{meeting}/room` ist der Raum, für Teilnehmende einer Besprechung, die nicht beendet ist. Jede Route
-für angemeldete Konten fragt zuerst, ob das Konto Besprechungen nutzen (`Use`) und tun darf, was sie tut, dann, ob es
-an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen hören `403` oder `404`, wie
-bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem Feld, mit einer
-der `MESSAGES`.
+JSON will, wie bisher; `GET /{meeting}/room` ist der Raum, für Teilnehmende einer Besprechung, die nicht beendet ist.
+Jede Route für angemeldete Konten fragt zuerst, ob das Konto Besprechungen nutzen (`Use`) und tun darf, was sie tut,
+dann, ob es an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen hören `403` oder
+`404`, wie bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem Feld,
+mit einer der `MESSAGES`.
 
 | Route | Recht neben `Use` | Tut |
 |---|---|---|
@@ -184,10 +226,11 @@ der `MESSAGES`.
 | `POST /{meeting}/messages` | `Chat` | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
 | `DELETE /{meeting}/participants/{member}` | | nimmt heraus, als Leitung, oder geht |
 | `POST /{meeting}/end` | | beendet die Besprechung, als Leitung |
+| `POST`, `DELETE /{meeting}/recording` | `Record` | startet oder beendet die Aufnahme, als Leitung |
 | `POST /{meeting}/guest-link` | `InviteGuests` | ein Gastlink, als Leitung |
 | `GET /{meeting}/guests` | | die Gäste, als Leitung |
 | `PUT`, `DELETE /{meeting}/guests/{guest}/admission` | | lässt einen Gast ein oder weist ihn ab, als Leitung |
-| `PUT`, `DELETE /{meeting}/consents/{recording\|transcript}` | | gibt oder widerruft die Einwilligung des Kontos |
+| `PUT`, `DELETE /{meeting}/consents/{recording\|transcript}` | | willigt für das Konto ein, lehnt ab oder widerruft |
 
 Ohne Sitzung und ohne CSRF-Token:
 
@@ -197,7 +240,7 @@ Ohne Sitzung und ohne CSRF-Token:
 | `POST /guests/{meeting}` | dem Gastlink | ein Gast kommt an, höchstens 10 je Minute von einer Adresse |
 | `GET /guests/{meeting}/{guest}` | der Adresse des Gasts | wo der Gast steht |
 | `POST /guests/{meeting}/{guest}/token` | der Adresse des Gasts | ein Token, sobald er eingelassen wurde |
-| `PUT /guests/{meeting}/{guest}/consents` | der Adresse des Gasts | gibt oder widerruft eine Einwilligung |
+| `PUT /guests/{meeting}/{guest}/consents` | der Adresse des Gasts | willigt ein, lehnt ab oder widerruft |
 | `POST /webhooks/media` | der Signatur des Medienservers | hält fest, was der Medienserver meldet |
 
 ## MCP-Werkzeuge
@@ -218,10 +261,11 @@ Konto hinter einem Token ist `MeetingHolder::meeting_account`.
 | `meeting_remove` | | nimmt heraus, als Leitung, oder geht |
 | `meeting_join_token` | | die Adresse des Medienservers und ein Token |
 | `meeting_end` | | beendet eine Besprechung, als Leitung |
+| `meeting_recording_start`, `meeting_recording_stop` | `Record` | startet oder beendet die Aufnahme, als Leitung |
 | `meeting_guest_link` | `InviteGuests` | ein Gastlink, als Leitung |
 | `meeting_guests_list` | | die Gäste, als Leitung |
 | `meeting_guest_admit`, `meeting_guest_turn_away` | | lässt einen Gast ein oder weist ihn ab, als Leitung |
-| `meeting_consent_give`, `meeting_consent_withdraw` | | gibt oder widerruft die Einwilligung des Inhabers |
+| `meeting_consent_give`, `meeting_consent_withdraw` | | willigt für den Inhaber ein, lehnt ab oder widerruft |
 
 Ein Werkzeug, das etwas ändert, sperrt zuerst die genannte Besprechung, fragt dann nach den Rechten, dann, ob der
 Inhaber teilnimmt und, wo es um Leitende geht, leitet, und liest erst danach seine Argumente. Ein Token, das nur liest,
@@ -233,10 +277,13 @@ bekommt `meetings_list`, `meeting_get` und `meeting_guests_list`. Die Beschreibu
 `channels::<User>` erlaubt den privaten Kanal `meetings.members.person.{id}` nur dieser Person, solange sie
 Besprechungen nutzen darf. Jede Änderung meldet sich der Anwendung als Event, sobald ihre Transaktion festgeschrieben
 ist, gesendet auf den Kanälen der Mitglieder, die sie betrifft: `MeetingCreated`, `Invited`, `ParticipantRemoved`,
-`CallAnswered`, `ChatOpened`, `MeetingEnded`, `GuestWaiting`, `GuestAnswered` (an die Leitenden) und `ConsentChanged`.
+`CallAnswered`, `ChatOpened`, `MeetingEnded`, `GuestWaiting`, `GuestAnswered` (an die Leitenden), `ConsentChanged`
+(eine Ablehnung nur an die Person selbst), `RecordingStarted`, `RecordingEnded` und `RecordingUnavailable` (an die
+Leitenden).
 `MeetingCreated` nennt, wie die Anwendung die Person zeigt, die sie angelegt hat (`by_profile`), damit eine Seite ohne
 Nachfrage zeigt, wer anruft.
-`AttendeeJoined` und `AttendeeLeft`, aus den Meldungen des Medienservers, sind für eigene Listener der Anwendung und
+`AttendeeJoined` und `AttendeeLeft`, aus den Meldungen des Medienservers, sowie `TrackRecordingStarted` und
+`TrackRecordingEnded` sind für eigene Listener der Anwendung und
 werden nicht gesendet.
 
 ## Seiten
@@ -251,9 +298,9 @@ lädt ihn, sobald die Leitung ihn hereingelassen hat.
 | Seite | Zeigt |
 |---|---|
 | `vendor/meetings/Index` | die Besprechungen der Person in einem Fach: offen, läuft gerade, vergangen; das Planen und Anrufen |
-| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung, Gäste; Einwilligungen zur Aufnahme kommen mit der Aufnahme |
-| `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen |
-| `vendor/meetings/Guest` | Name und Einwilligung eines Gastes, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
+| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung, Gäste; ob die Person aufgenommen werden darf, was sie hier auch nach der Besprechung widerruft |
+| `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen; während einer Aufnahme, dass sie läuft, wer aufgenommen wird, und die Frage nach der Zustimmung |
+| `vendor/meetings/Guest` | Name und Einwilligung eines Gastes und, davon getrennt, ob er aufgenommen werden darf, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
 
 Im Raum kommen die Kameras seitenweise, neun am Rechner und vier am Handy; ein geteilter Bildschirm, in der
 Sprecheransicht wer gerade spricht, steht groß mit vier Kameras daneben. Eine Kachel, die nicht zu sehen ist, hat kein
@@ -291,13 +338,16 @@ Die Texte gibt es auf Deutsch und Englisch, und eine Anwendung überschreibt jed
   darf, bekommt `Refused` (`403`), und eine Änderung, die zu spät kommt, `NotNow` (`409`), jeweils mit einer der
   `MESSAGES`.
 - Das Lesen braucht dieselben Abfragen, wie viele Besprechungen und Teilnehmende es auch gibt: die Liste eine, eine
-  Besprechung vier, eine fünfte für die Gäste, wenn eine Leitung fragt.
+  Besprechung vier, eine fünfte für die Gäste, wenn eine Leitung fragt, und eine weitere für die Aufnahme, wenn
+  die Besprechung eine erlaubt.
 
 ## Grenzen
 
 - Eine Datenbank je Anwendung: Die Tabellen haben keine Spalte für einen Mandanten.
 - Die Webhooks des Medienservers kommen über eine Adresse und einen Schlüssel für die ganze Anwendung.
-- Aufnahme, Transkripte und das Stummschalten anderer im Raum kommen in späteren Versionen; Gäste sehen den Chat der
+- Aufgenommene Dateien bleiben unverschlüsselt, wo der Medienserver sie schreibt; Aufbewahren, Abspielen und Löschen
+  kommen in einer späteren Version. Nur der Ton wird aufgenommen.
+- Transkripte und das Stummschalten anderer im Raum kommen in späteren Versionen; Gäste sehen den Chat der
   Besprechung nicht.
 - Wer herausgenommen oder abgewiesen wurde und sich in der Minute, die sein Token gilt, wieder verbindet, ist im Raum,
   bis die Meldung des Medienservers ankommt und das Paket ihn wieder herausnimmt, einen Augenblick später.

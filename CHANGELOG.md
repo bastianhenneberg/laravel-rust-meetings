@@ -4,6 +4,49 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.4.0 – 2026-12-17
+
+### Added
+
+- Recording the sound of a scheduled meeting that allows it: `start_recording`, `stop_recording`, the routes `POST` and
+  `DELETE /{meeting}/recording`, the MCP tools `meeting_recording_start` and `meeting_recording_stop`, and the ability
+  `MeetingAbility::Record`. Each attendee is asked and recorded on a track of their own only once they consented
+  (`Consented`); everyone in the room sees before that the meeting is recorded, and who is (`RoomNotice`). Withdrawing
+  stops the attendee's track and marks all of theirs in the meeting. Recorded files aren't read, encrypted or deleted
+  yet.
+- `NewMeeting::allowing_recording`, `Meeting::allows_recording`, and `allows_recording` in `POST /` and
+  `meeting_create`, which take `Record`.
+- The jobs `SyncRecording` and, every five minutes, `SweepRecordings`, which bring the media server in line with what
+  should be recorded and close a track whose webhook never came.
+- `LiveKit::recording_into(folder)`, recording with LiveKit Egress. `MediaServer` has methods for recording with a
+  default that says the media server can't: `can_record`, `announce`, `microphones`, `start_recording`, `captures` and
+  `stop_recording`.
+- `ConsentAnswer`: who declined is kept apart from who wasn't asked or withdrew. `Present::recording_answer` and
+  `Present::recording`.
+- The events `RecordingStarted`, `RecordingEnded`, `RecordingUnavailable`, `TrackRecordingStarted` and
+  `TrackRecordingEnded`.
+- `MeetingsServiceProvider::privacy_notice(url)`, the privacy notice the pages link to beside a consent.
+- With the feature `ui`: allowing a recording when scheduling, starting and stopping it, the question in the room, in
+  the lobby and on the meeting's page, where it is withdrawn after the meeting, too, and who is recorded among the
+  people.
+
+### Changed
+
+- `DELETE /{meeting}/consents/{kind}`, the same for guests and `meeting_consent_withdraw` decline for who hadn't
+  consented.
+- Someone who left, was taken out or turned away may still withdraw a consent they gave in the meeting.
+- The room reads the meeting again only for the reader's own consent, not for everyone's.
+
+### Upgrading
+
+- Breaking: `arrive` takes the consents a guest gives on arrival as its third argument: `arrive(id, name, &[])`.
+- A media server of the application's own records once it implements the new methods of `MediaServer` and reports
+  `MediaEvent::MicrophoneOn` and `MediaEvent::Captured`; without them it goes on as before.
+- Run the migrations: `meetings.allows_recording`, `meeting_consents.declined_at` with `given_at` nullable, and the
+  tables `meeting_recordings` and `meeting_recording_tracks`. Consents that are there stay as they are.
+- Run the scheduler beside the queue worker. Answer `Record` in `MeetingAccount::may`, run `laravel meetings:ui`, and
+  translate the new `MESSAGES`.
+
 ## 0.3.0 – 2026-12-17
 
 ### Changed

@@ -11,14 +11,14 @@ to the media server with a token the package signs, and the media server reports
 webhook. With the feature `ui` it brings its pages too: the list, the meeting before its room, the room with the
 meeting's chat beside it, a guest's lobby, and the parts an application puts into its frame.
 
-Version 0.3.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.4.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit. It builds on
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat), whose members and conversations it uses.
 
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.3.0"
+tag = "v0.4.0"
 features = ["mcp", "ui"]
 ```
 
@@ -32,9 +32,10 @@ A meeting is one of three kinds, each with a room of its own on the media server
 - A **huddle** (`MeetingKind::Instant`) runs in a conversation of the chat: `start_huddle(conversation, member)`. A
   conversation has one running huddle at a time; who starts one while one runs takes part in that one, however many
   start at the same moment. Its members hear of it and take part once they join.
-- A **scheduled meeting** has a title, an optional time, the people and agents it invites, the record of the
-  application it belongs to (`Context`, such as a project) and whether guests may come: `schedule(member,
-  NewMeeting::titled(title).at(starts, ends).with_members(…).of(context).letting_guests_in())`.
+- A **scheduled meeting** has a title, an optional time, the people and agents it invites, the record of the application
+  it belongs to (`Context`, such as a project) and whether guests may come:
+  `schedule(member, NewMeeting::titled(title).at(starts, ends).with_members(…).of(context).letting_guests_in())`. With
+  `allowing_recording()`, its hosts may [record](#recording) it.
 - A **call** rings for one person or agent for `RING_SECONDS` (45 s): `call(caller, callee)`. The callee accepts or
   declines (`answer_call`), or joins, which accepts. A call nobody answers is missed, and a call to one person that is
   declined or missed ends.
@@ -85,15 +86,54 @@ screen, and moderates nothing.
 
 ## Consents
 
-A recording or a transcript needs the consent of everyone in the meeting (§ 201 StGB; Art. 6 and 7 GDPR). Each
-attendee gives their own (`give_consent`) and may withdraw it (`withdraw_consent`), after the meeting, too; the
-package keeps who consented to what and when. Recording itself comes in a later version.
+Whoever is recorded or transcribed must have consented to it (§ 201 StGB; Art. 6 and 7 GDPR). Each attendee answers for
+themselves, also before the meeting and after it: `give_consent` consents, `withdraw_consent` declines or, for who had
+consented, withdraws. The package keeps one row per attendee, meeting and kind with the latest answer (`ConsentAnswer`)
+and its time; withdrawing sets a time and deletes nothing. An AI agent answers for itself, through the MCP tools, like
+anyone else.
+
+The question names what is recorded. An application links its privacy notice to it and to the lobby with
+`MeetingsServiceProvider::privacy_notice(url)`; without one the pages show no link.
+
+## Recording
+
+A host records the sound of a scheduled meeting that allows it: `start_recording(meeting, account)` and
+`stop_recording(meeting, account)`, for who may `Record`. Huddles and calls are never recorded.
+
+- **Only who consented is recorded.** Everyone is recorded on a track of their own, and a track needs a `Consented`,
+  which only the package makes, from a consent that is given now; the table of the tracks refers to the consent, too.
+  Who hasn't answered isn't recorded, and takes part all the same. Someone whose microphone carries the others' voices
+  records them as well: the question says that everything the microphone hears is recorded.
+- **Everyone sees it first.** The package writes into the room that it is recorded and who is (`RoomNotice`), and starts
+  a track only after the media server took that on. The room's metadata reaches guests, too, whom no channel of the
+  application does.
+- **Withdrawing stops the attendee's own track** and marks every track of theirs in this meeting as withdrawn, the ones
+  that ended included (`meeting_recording_tracks.withdrawn_at`). This version doesn't read, encrypt or delete the
+  recorded files: until a later one does, the application deletes the files of the tracks marked so. The pages say
+  that they are marked for deletion, not that they are gone.
+- **Leaving, being taken out or turned away, the end of the meeting and an empty room** stop what they concern.
+
+What should be recorded is in the database, and the job `SyncRecording` brings the media server in line with it after
+every change. The job `SweepRecordings` does the same every five minutes for each running recording and open track, so
+a webhook that never came leaves none open: a track the media server no longer records is over, one it never answered
+for is asked for again after a minute, and one that is still open a day after its recording ended has failed. When the
+media server can't record, the hosts hear `RecordingUnavailable`, and the meeting goes on. Run the scheduler
+(`schedule:run` or `schedule:work`) beside the queue worker.
+
+With LiveKit, its service Egress records: `LiveKit::recording_into(folder)` names the folder as Egress sees it, and each
+track becomes one Ogg file with a random name in it. Without `recording_into`, `start_recording` answers `409` and the
+pages offer no recording. Another media server implements the trait's methods for recording, which by default say that
+it can't.
+
+A meeting that was recorded can't be deleted from the database while its recordings are there
+(`ON DELETE RESTRICT`), so no file loses the row that says whose it is. The package deletes no meetings itself.
 
 ## The media server
 
-`MediaServer` is the media server as the package needs it: join tokens, opening, emptying and closing rooms, and
-reading its webhooks. The package brings `LiveKit`, LiveKit's open protocol on a server the application runs; nothing
-of LiveKit Cloud. Any other media server is a type of the application that implements the trait.
+`MediaServer` is the media server as the package needs it: join tokens, opening, emptying and closing rooms,
+[recording](#recording), and reading its webhooks. The package brings `LiveKit`, LiveKit's open protocol on a server the
+application runs; nothing of LiveKit Cloud. Any other media server is a type of the application that implements the
+trait.
 
 ```rust
 use laravel_rust_chat::ChatServiceProvider;
@@ -142,8 +182,9 @@ signed links: a token in a log lets whoever reads it into the room until it expi
 The application gives the package its accounts and its rights:
 
 - `MeetingAccount`: who acts (`member`), the name the room shows (`display_name`), and whether they `may` do a
-  `MeetingAbility`: `Use` meetings at all, `Schedule` meetings, `InviteGuests` (hand out guest links), `Moderate` and
-  `Chat` (write in the meeting's chat and see it beside the room; answer it as whether they may use the chat).
+  `MeetingAbility`: `Use` meetings at all, `Schedule` meetings, `InviteGuests` (hand out guest links), `Moderate`,
+  `Record` (allow a recording when scheduling, and start and stop it as a host) and `Chat` (write in the meeting's chat
+  and see it beside the room; answer it as whether they may use the chat).
 - `MeetingUser`: the account that signs in, `MeetingAccount + Authenticatable<Id = i64>`. With the feature `ui` the
   routes want a `MeetingRoutesUser`, which is a `ChatUser` of the chat too: the room shows the meeting's conversation.
 - `MeetingDirectory`: whom someone may invite or call, given with `MeetingsServiceProvider::directory`. Without one,
@@ -172,10 +213,11 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `POST /{meeting}/messages` | `Chat` | writes in the meeting's chat; a call's first message opens it |
 | `DELETE /{meeting}/participants/{member}` | | takes out, as a host, or leaves |
 | `POST /{meeting}/end` | | ends the meeting, as a host |
+| `POST`, `DELETE /{meeting}/recording` | `Record` | starts or stops recording, as a host |
 | `POST /{meeting}/guest-link` | `InviteGuests` | a guest link, as a host |
 | `GET /{meeting}/guests` | | the guests, as a host |
 | `PUT`, `DELETE /{meeting}/guests/{guest}/admission` | | lets a guest in, or turns them away, as a host |
-| `PUT`, `DELETE /{meeting}/consents/{recording\|transcript}` | | gives or withdraws the account's consent |
+| `PUT`, `DELETE /{meeting}/consents/{recording\|transcript}` | | gives the account's consent, or declines or withdraws it |
 
 Without a session, and without CSRF tokens:
 
@@ -185,7 +227,7 @@ Without a session, and without CSRF tokens:
 | `POST /guests/{meeting}` | the guest link | a guest arrives, at most 10 a minute from one address |
 | `GET /guests/{meeting}/{guest}` | the guest's address | where the guest stands |
 | `POST /guests/{meeting}/{guest}/token` | the guest's address | a token, once a host let them in |
-| `PUT /guests/{meeting}/{guest}/consents` | the guest's address | gives or withdraws a consent |
+| `PUT /guests/{meeting}/{guest}/consents` | the guest's address | gives, declines or withdraws a consent |
 | `POST /webhooks/media` | the media server's signature | keeps what the media server reports |
 
 ## MCP tools
@@ -206,10 +248,11 @@ behind a token is `MeetingHolder::meeting_account`.
 | `meeting_remove` | | takes out, as a host, or leaves |
 | `meeting_join_token` | | the media server's address and a token |
 | `meeting_end` | | ends a meeting, as a host |
+| `meeting_recording_start`, `meeting_recording_stop` | `Record` | starts or stops recording, as a host |
 | `meeting_guest_link` | `InviteGuests` | a guest link, as a host |
 | `meeting_guests_list` | | the guests, as a host |
 | `meeting_guest_admit`, `meeting_guest_turn_away` | | lets a guest in, or turns them away, as a host |
-| `meeting_consent_give`, `meeting_consent_withdraw` | | gives or withdraws the holder's consent |
+| `meeting_consent_give`, `meeting_consent_withdraw` | | gives the holder's consent, or declines or withdraws it |
 
 A tool that changes something locks the meeting it names first, then asks for the rights, then whether the holder
 takes part and hosts where it is for hosts, and only then reads its arguments. A token that only reads gets
@@ -221,9 +264,11 @@ takes part and hosts where it is for hosts, and only then reads its arguments. A
 `channels::<User>` authorizes the private channel `meetings.members.person.{id}` for that person alone, while they may
 use meetings. Each change tells the application by an event once its transaction commits, broadcast on the channels of
 the members it is for: `MeetingCreated`, `Invited`, `ParticipantRemoved`, `CallAnswered`, `ChatOpened`, `MeetingEnded`,
-`GuestWaiting`, `GuestAnswered` (to the hosts) and `ConsentChanged`. `MeetingCreated` names its creator as the
-application shows them (`by_profile`), so a page shows who calls without asking. `AttendeeJoined` and `AttendeeLeft`,
-from the media server's reports, are for the application's own listeners and aren't broadcast.
+`GuestWaiting`, `GuestAnswered` (to the hosts), `ConsentChanged` (of someone who declined only to themselves),
+`RecordingStarted`, `RecordingEnded` and `RecordingUnavailable` (to the hosts). `MeetingCreated` names its creator as
+the application shows them (`by_profile`), so a page shows who calls without asking. `AttendeeJoined` and
+`AttendeeLeft`, from the media server's reports, and `TrackRecordingStarted` and `TrackRecordingEnded` are for the
+application's own listeners and aren't broadcast.
 
 ## Pages
 
@@ -237,9 +282,9 @@ once a host let them in.
 | Page | Shows |
 |---|---|
 | `vendor/meetings/Index` | the reader's meetings on a shelf: open, running now, past; scheduling, and calling someone |
-| `vendor/meetings/Show` | camera and microphone before the room, the participants with a host's controls, guests; consents to a recording come with recording |
-| `vendor/meetings/Room` | everyone's camera and screen with sound, the reader's buttons, the chat and the people beside it |
-| `vendor/meetings/Guest` | a guest's name and consent, waiting until a host lets them in, then the room |
+| `vendor/meetings/Show` | camera and microphone before the room, the participants with a host's controls, guests; whether the reader may be recorded, which they withdraw here after the meeting, too |
+| `vendor/meetings/Room` | everyone's camera and screen with sound, the reader's buttons, the chat and the people beside it; while it is recorded, that it is, who is, and the question whether the reader agrees |
+| `vendor/meetings/Guest` | a guest's name, their consent and, apart from it, whether they may be recorded, waiting until a host lets them in, then the room |
 
 In the room, cameras come a page at a time, nine at a desk and four on a phone; a shared screen, or in the speaker
 view whoever speaks, is shown large with four cameras beside it. A tile that isn't shown has no element for its video,
@@ -275,13 +320,15 @@ translations it shares with its pages.
 - Who doesn't take part gets `404`, so a meeting's existence stays hidden. A participant who may not do something gets
   `Refused` (`403`), and a change that comes too late `NotNow` (`409`), each with one of `MESSAGES`.
 - Reading takes the same statements however many meetings and participants there are: the list one, a meeting four, a
-  fifth for a host's guests.
+  fifth for a host's guests, and one more for the recording of a meeting that allows one.
 
 ## Limitations
 
 - One application database: the tables have no column for a tenant.
 - The media server's webhooks come through one address and one key for the whole application.
-- Recording, transcripts, and muting others in the room come in later versions; guests don't see the meeting's chat.
+- Recorded files stay where the media server writes them, unencrypted; storing, playing and deleting them comes in a
+  later version. Only sound is recorded.
+- Transcripts, and muting others in the room come in later versions; guests don't see the meeting's chat.
 - Someone taken out or turned away who connects again within the minute their token lasts is in the room until the
   media server's report of it arrives and the package takes them out again, a moment later.
 
