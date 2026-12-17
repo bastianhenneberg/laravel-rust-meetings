@@ -121,7 +121,7 @@ pub async fn check_guest_link(id: MeetingId, by: &impl MeetingAccount) -> larave
     Ok(())
 }
 
-/// A guest called `name` asks to join the meeting `id`, having read its privacy notice: they wait until a host lets
+/// A guest called `name` asks to join the meeting `id`, having agreed to be seen and heard in it: they wait until a host lets
 /// them in, and the hosts hear of them.
 ///
 /// `consents` is what they consent to already; nobody has to, and whoever doesn't

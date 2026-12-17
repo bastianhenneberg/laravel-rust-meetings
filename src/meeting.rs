@@ -272,7 +272,7 @@ pub struct Guest {
     pub name: String,
     /// Where they stand.
     pub state: GuestState,
-    /// When they confirmed that they read the privacy notice.
+    /// When they agreed that their name, sound and picture are shared, having read the privacy notice if there is one.
     #[cfg_attr(feature = "typescript", ts(type = "string"))]
     pub consent_at: Timestamp,
     /// When they asked to join.

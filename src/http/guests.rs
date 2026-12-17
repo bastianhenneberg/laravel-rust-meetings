@@ -88,7 +88,7 @@ pub(crate) struct ArrivalInput {
     /// Their name, as the hosts and the room will show it.
     #[validate(required)]
     name: String,
-    /// That they read the privacy notice.
+    /// That their name, sound and picture may be shared with the meeting.
     #[validate(required)]
     consent: bool,
     /// Whether they consent to be recorded; nobody has to.

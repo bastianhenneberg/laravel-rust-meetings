@@ -40,7 +40,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
         render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} privacy_notice_url={null} />);
 
         await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
-        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent')));
+        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent_without_notice')));
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
 
         expect(asked[0]).toEqual({
@@ -79,7 +79,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
         });
         render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} privacy_notice_url={null} />);
         await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
-        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent')));
+        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent_without_notice')));
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
         await vi.waitFor(() => expect(FakeRoom.last?.connect).toHaveBeenCalled());
 
@@ -101,7 +101,7 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
         );
         render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} privacy_notice_url={null} />);
         await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
-        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent')));
+        await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent_without_notice')));
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
         await vi.waitFor(() => expect(FakeRoom.last?.connect).toHaveBeenCalled());
 
@@ -122,7 +122,12 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
                 return refuse
                     ? {
                           status: 422,
-                          body: { message: 'x', errors: { consent: ['Confirm that you read the privacy notice.'] } },
+                          body: {
+                              message: 'x',
+                              errors: {
+                                  consent: ['Agree that your name, sound and picture are shared with the meeting.'],
+                              },
+                          },
                       }
                     : { status: 201, body: { guest: { ...charles, state: 'waiting' }, ...own } };
             }

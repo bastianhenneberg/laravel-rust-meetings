@@ -696,7 +696,7 @@ name: string,
  */
 state: MeetingGuestState, 
 /**
- * When they confirmed that they read the privacy notice.
+ * When they agreed that their name, sound and picture are shared, having read the privacy notice if there is one.
  */
 consent_at: string, 
 /**

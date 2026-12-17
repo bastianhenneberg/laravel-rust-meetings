@@ -20,8 +20,8 @@ laravel_rust_support::messages! {
     /// The error under `name` for a guest's name that shows nothing, is longer than 80 characters or has a control
     /// character.
     GUEST_NAME_INVALID = "Enter your name, at most 80 characters.";
-    /// The error under `consent` when a guest didn't confirm that they read the privacy notice.
-    GUEST_CONSENT_REQUIRED = "Confirm that you read the privacy notice.";
+    /// The error under `consent` when a guest didn't agree to take part with their name, sound and picture.
+    GUEST_CONSENT_REQUIRED = "Agree that your name, sound and picture are shared with the meeting.";
     /// The error under `valid_for_hours` for a guest link that would last less than an hour or longer than
     /// [`MAX_GUEST_LINK_HOURS`](crate::MAX_GUEST_LINK_HOURS).
     GUEST_LINK_DURATION = "A guest link lasts between 1 and 168 hours.";

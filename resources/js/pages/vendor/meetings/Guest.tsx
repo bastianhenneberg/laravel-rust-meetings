@@ -182,7 +182,13 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
                                         aria-describedby={errors.consent ? 'guest-consent-error' : undefined}
                                         onCheckedChange={(checked) => setConsent(checked === true)}
                                     />
-                                    <FieldLabel htmlFor="guest-consent">{t('meetings.lobby.consent')}</FieldLabel>
+                                    <FieldLabel htmlFor="guest-consent">
+                                        {t(
+                                            privacy_notice_url
+                                                ? 'meetings.lobby.consent'
+                                                : 'meetings.lobby.consent_without_notice',
+                                        )}
+                                    </FieldLabel>
                                 </Field>
                                 <FieldError id="guest-consent-error">{errors.consent}</FieldError>
                                 {meeting?.allows_recording && (

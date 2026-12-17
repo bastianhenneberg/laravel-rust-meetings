@@ -170,6 +170,7 @@ const en = {
     'meetings.lobby.name': 'Your name',
     'meetings.lobby.consent':
         'I have read the privacy notice and agree that my name, sound and picture are shared with the meeting.',
+    'meetings.lobby.consent_without_notice': 'I agree that my name, sound and picture are shared with the meeting.',
     'meetings.lobby.recording':
         'If this meeting is recorded, everything my microphone hears may be recorded. I can join without agreeing and withdraw at any time.',
     'meetings.lobby.ask': 'Ask to join',
@@ -186,7 +187,7 @@ const en = {
     'meetings.errors.context_incomplete': 'Give the kind and the key of the record together.',
     'meetings.errors.ends_before_start': 'Choose an end after the start.',
     'meetings.errors.guest_name_invalid': 'Enter your name, at most 80 characters.',
-    'meetings.errors.guest_consent_required': 'Confirm that you read the privacy notice.',
+    'meetings.errors.guest_consent_required': 'Agree that your name, sound and picture are shared with the meeting.',
     'meetings.errors.guest_link_duration': 'A guest link lasts between 1 and 168 hours.',
     'meetings.errors.consent_kind_invalid': 'Choose recording or transcript.',
     'meetings.errors.answer_invalid': 'Choose accept or decline.',
@@ -378,6 +379,8 @@ const de: Record<MessageKey, string> = {
     'meetings.lobby.name': 'Dein Name',
     'meetings.lobby.consent':
         'Ich habe den Datenschutzhinweis gelesen und bin einverstanden, dass mein Name, Ton und Bild mit dem Meeting geteilt werden.',
+    'meetings.lobby.consent_without_notice':
+        'Ich bin einverstanden, dass mein Name, Ton und Bild mit dem Meeting geteilt werden.',
     'meetings.lobby.recording':
         'Wird dieses Meeting aufgenommen, darf alles aufgenommen werden, was mein Mikrofon hört. Freiwillig: Ich kann auch ohne Zustimmung beitreten und jederzeit widerrufen.',
     'meetings.lobby.ask': 'Beitritt anfragen',
@@ -394,7 +397,7 @@ const de: Record<MessageKey, string> = {
     'meetings.errors.context_incomplete': 'Gib Art und Schlüssel des Datensatzes zusammen an.',
     'meetings.errors.ends_before_start': 'Wähle ein Ende nach dem Beginn.',
     'meetings.errors.guest_name_invalid': 'Gib deinen Namen an, höchstens 80 Zeichen.',
-    'meetings.errors.guest_consent_required': 'Bestätige, dass du den Datenschutzhinweis gelesen hast.',
+    'meetings.errors.guest_consent_required': 'Stimme zu, dass dein Name, Ton und Bild mit dem Meeting geteilt werden.',
     'meetings.errors.guest_link_duration': 'Ein Gastlink gilt zwischen 1 und 168 Stunden.',
     'meetings.errors.consent_kind_invalid': 'Wähle Aufnahme oder Mitschrift.',
     'meetings.errors.answer_invalid': 'Wähle annehmen oder ablehnen.',
