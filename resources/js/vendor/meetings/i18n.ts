@@ -152,7 +152,7 @@ const en = {
     'meetings.recording.withdraw': 'Withdraw consent',
     'meetings.recording.change': 'Change answer',
     'meetings.recording.privacy_notice': 'Open the privacy notice',
-    'meetings.recording.recorded': 'Recorded',
+    'meetings.recording.recorded': 'Being recorded',
     'meetings.recording.start': 'Start recording',
     'meetings.recording.stop': 'Stop recording',
     'meetings.ringing.title': 'Incoming call',
