@@ -10,7 +10,7 @@ use laravel::event::Event;
 use laravel_rust_chat::{ConversationId, Member, Profiled};
 
 use crate::rows::{MemberKind, columns_of};
-use crate::{Attendee, CallState, ConsentKind, Guest, GuestId, Meeting, MeetingId};
+use crate::{Attendee, CallState, ConsentAnswer, ConsentKind, Guest, GuestId, Meeting, MeetingId, RecordingId};
 
 /// A meeting was created: a huddle started, a meeting scheduled, or a call placed, which rings for its callee.
 #[derive(Clone, Debug, Event)]
@@ -137,7 +137,7 @@ pub struct GuestAnswered {
     pub recipients: Vec<Member>,
 }
 
-/// An attendee gave their consent to a recording or a transcript, or withdrew it.
+/// An attendee gave their consent to a recording or a transcript, declined it, or withdrew it.
 #[derive(Clone, Debug, Event)]
 #[event(broadcast)]
 #[non_exhaustive]
@@ -148,11 +148,83 @@ pub struct ConsentChanged {
     pub attendee: Attendee,
     /// To what.
     pub kind: ConsentKind,
-    /// Whether it is given now; withdrawn otherwise.
+    /// Whether it is given now.
     pub given: bool,
+    /// What they answered, for the application's log. It isn't broadcast, and only they themselves hear that they declined.
+    #[event(skip)]
+    pub answer: ConsentAnswer,
+    /// Who hears of it: the meeting's participants, of a declined consent only who declined.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// A host started recording a meeting: its participants are asked for their consent, and only who gives it is recorded.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct RecordingStarted {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The recording.
+    pub recording_id: RecordingId,
+    /// Who started it.
+    pub by: Member,
     /// Who hears of it: the meeting's participants.
     #[event(skip)]
     pub recipients: Vec<Member>,
+}
+
+/// A meeting is recorded no more.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct RecordingEnded {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The recording.
+    pub recording_id: RecordingId,
+    /// Who stopped it; nobody when the meeting ended by itself or its room emptied.
+    pub by: Option<Member>,
+    /// Who hears of it: the meeting's participants.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// The media server didn't start recording someone who consented, however often it was asked, or broke it off.
+///
+/// It has no room for another recording or can't be reached. The meeting goes on, and the package keeps trying every five minutes.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct RecordingUnavailable {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who hears of it: the meeting's hosts.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// The media server took on recording an attendee's track, for the application's log. It isn't broadcast: the room
+/// says who is recorded.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct TrackRecordingStarted {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who is recorded.
+    pub attendee: Attendee,
+}
+
+/// An attendee's track is recorded no more, for the application's log. It isn't broadcast.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct TrackRecordingEnded {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who was recorded.
+    pub attendee: Attendee,
+    /// Whether the media server failed, so that the track may miss a part or all of it.
+    pub failed: bool,
 }
 
 /// An attendee came into the meeting's room, as the media server reported, for the application's log, such as of an
@@ -197,7 +269,10 @@ heard_by_their_recipients!(
     MeetingEnded,
     GuestWaiting,
     GuestAnswered,
-    ConsentChanged
+    ConsentChanged,
+    RecordingStarted,
+    RecordingEnded,
+    RecordingUnavailable
 );
 
 /// The own channel of `member`.

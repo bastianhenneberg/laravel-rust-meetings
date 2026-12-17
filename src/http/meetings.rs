@@ -17,8 +17,8 @@ use crate::messages::{ANSWER_INVALID, CALL_TO_ONESELF, CONTEXT_INCOMPLETE};
 use crate::refused::invalid;
 use crate::rows::MeetingRow;
 use crate::{
-    Attendee, CallAnswer, Guest, GuestId, Joined, Meeting, MeetingAccount, MeetingId, MeetingUser, NewMeeting, Shelf,
-    Started,
+    Attendee, CallAnswer, Guest, GuestId, Joined, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingUser,
+    NewMeeting, Recording, Shelf, Started,
 };
 
 /// Which meetings of the list: the open ones, the past ones or those that run now, and before which.
@@ -70,6 +70,8 @@ pub(crate) struct NewMeetingInput {
     context_id: Option<i64>,
     /// Whether its hosts may hand out guest links.
     allows_guests: Option<bool>,
+    /// Whether its hosts may record it, which takes the right to record.
+    allows_recording: Option<bool>,
 }
 
 /// `POST /`: schedules a meeting the user hosts.
@@ -96,6 +98,10 @@ pub(crate) async fn scheduled(account: &impl MeetingAccount, input: NewMeetingIn
     }
     if input.allows_guests == Some(true) {
         meeting = meeting.letting_guests_in();
+    }
+    if input.allows_recording == Some(true) {
+        laravel::abort_unless(account.may(MeetingAbility::Record).await?, 403)?;
+        meeting = meeting.allowing_recording();
     }
     crate::schedule(by, meeting).await
 }
@@ -277,6 +283,23 @@ pub(crate) async fn store_end<U: MeetingUser>(
     Ok(NoContent)
 }
 
+/// `POST /{meeting}/recording`: starts recording, as a host.
+pub(crate) async fn store_recording<U: MeetingUser>(
+    user: Authenticated<U>,
+    Params(id): Params<MeetingId>,
+) -> laravel::Result<Json<Recording>> {
+    Ok(Json(crate::start_recording(id, &*user).await?))
+}
+
+/// `DELETE /{meeting}/recording`: stops recording, as a host.
+pub(crate) async fn destroy_recording<U: MeetingUser>(
+    user: Authenticated<U>,
+    Params(id): Params<MeetingId>,
+) -> laravel::Result<NoContent> {
+    crate::stop_recording(id, &*user).await?;
+    Ok(NoContent)
+}
+
 /// How long a guest link lasts.
 #[laravel::input]
 pub(crate) struct GuestLinkInput {
@@ -338,7 +361,7 @@ pub(crate) async fn update_consent<U: MeetingUser>(
     Ok(NoContent)
 }
 
-/// `DELETE /{meeting}/consents/{kind}`: withdraws the user's consent.
+/// `DELETE /{meeting}/consents/{kind}`: declines for the user, or withdraws their consent.
 pub(crate) async fn destroy_consent<U: MeetingUser>(
     user: Authenticated<U>,
     Params((id, kind)): Params<(MeetingId, String)>,

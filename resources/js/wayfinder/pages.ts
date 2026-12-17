@@ -617,6 +617,10 @@ ended_at: string | null,
  */
 allows_guests: boolean, 
 /**
+ * Whether a host may record it, with everyone's own consent.
+ */
+allows_recording: boolean, 
+/**
  * Who created it.
  */
 created_by: ChatMember, 
@@ -628,7 +632,7 @@ created_at: string, };
 /**
  * What someone may do with meetings; the application answers it in [`MeetingAccount::may`].
  */
-export type MeetingAbility = "use" | "schedule" | "invite_guests" | "moderate" | "chat";
+export type MeetingAbility = "use" | "schedule" | "invite_guests" | "moderate" | "record" | "chat";
 
 /**
  * Where a call stands for whom it rings.
@@ -653,6 +657,11 @@ kind: MeetingConsentKind,
 given_at: string, };
 
 /**
+ * What an attendee answered when asked for their consent.
+ */
+export type MeetingConsentAnswer = "given" | "declined" | "withdrawn";
+
+/**
  * What an attendee consents to.
  */
 export type MeetingConsentKind = "recording" | "transcript";
@@ -664,7 +673,11 @@ export type MeetingForGuests = {
 /**
  * The meeting's title.
  */
-title: string | null, };
+title: string | null, 
+/**
+ * Whether it may be recorded, with the guest's own consent.
+ */
+allows_recording: boolean, };
 
 /**
  * A guest of a meeting.
@@ -770,7 +783,45 @@ guests: Array<MeetingGuest> | null,
 /**
  * The consents given and not withdrawn.
  */
-consents: Array<MeetingConsent>, };
+consents: Array<MeetingConsent>, 
+/**
+ * What the viewer answered when asked whether they may be recorded; nothing while they haven't.
+ */
+recording_answer: MeetingConsentAnswer | null, 
+/**
+ * The meeting's latest recording, running or over, when it allows recording.
+ */
+recording: MeetingRecording | null, };
+
+/**
+ * A recording of a meeting, from when a host started it until it stopped.
+ */
+export type MeetingRecording = { 
+/**
+ * The recording's key.
+ */
+id: number, 
+/**
+ * Whether it still runs.
+ */
+state: MeetingRecordingState, 
+/**
+ * Who started it.
+ */
+started_by: ChatMember, 
+/**
+ * When.
+ */
+started_at: string, 
+/**
+ * When it stopped.
+ */
+ended_at: string | null, };
+
+/**
+ * Whether a meeting is still recorded.
+ */
+export type MeetingRecordingState = "running" | "ended";
 
 /**
  * What someone may do in a meeting, besides joining it.
@@ -811,6 +862,8 @@ export type VendorMeetingsGuest = {
     arrive_url: string;
     /** Why the lobby lets no one in, when it doesn't. */
     closed: MeetingLobbyClosed | null;
+    /** The application's privacy notice, when it has one. */
+    privacy_notice_url: string | null;
 };
 
 /** The user's meetings. */
@@ -843,6 +896,8 @@ export type VendorMeetingsRoom = {
     abilities: Array<MeetingAbility>;
     /** Where the meetings' routes are. */
     base: string;
+    /** The application's privacy notice, when it has one. */
+    privacy_notice_url: string | null;
     /** The meeting's chat, when it has one the reader is in. */
     chat?: ChatEmbedded | null;
 };

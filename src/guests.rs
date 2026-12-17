@@ -9,14 +9,16 @@ use laravel::db::{self, col, values};
 use laravel::prelude::*;
 
 use crate::attending::{Joined, hosting, hosts_of};
+use crate::consents::give_on_arrival;
 use crate::events::{GuestAnswered, GuestWaiting};
 use crate::jobs::TellMediaServer;
 use crate::locking::{ATTEMPTS, locked, now, still_running};
 use crate::media::{Grants, Media};
 use crate::messages::{GUEST_NAME_INVALID, GUEST_TURNED_AWAY, GUEST_WAITING, GUESTS_NOT_ALLOWED};
+use crate::recordings;
 use crate::refused::{invalid, not_now, refused};
 use crate::rows::{GuestRow, MeetingRow};
-use crate::{Attendee, Guest, GuestId, GuestState, Meeting, MeetingAccount, MeetingId};
+use crate::{Attendee, ConsentKind, Guest, GuestId, GuestState, Meeting, MeetingAccount, MeetingId};
 
 /// The longest a guest's name may be.
 pub const MAX_GUEST_NAME_CHARS: usize = 80;
@@ -122,12 +124,15 @@ pub async fn check_guest_link(id: MeetingId, by: &impl MeetingAccount) -> larave
 /// A guest called `name` asks to join the meeting `id`, having read its privacy notice: they wait until a host lets
 /// them in, and the hosts hear of them.
 ///
+/// `consents` is what they consent to already; nobody has to, and whoever doesn't
+/// is asked once the meeting is recorded.
+///
 /// # Errors
 ///
 /// - `404` when the meeting isn't there or doesn't let guests in.
 /// - [`NotNow`](crate::NotNow) (`409`) once it has ended.
 /// - The database's error.
-pub async fn arrive(id: MeetingId, name: GuestName) -> laravel::Result<Guest> {
+pub async fn arrive(id: MeetingId, name: GuestName, consents: &[ConsentKind]) -> laravel::Result<Guest> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
         laravel::abort_unless(meeting.allows_guests, 404)?;
@@ -146,6 +151,7 @@ pub async fn arrive(id: MeetingId, name: GuestName) -> laravel::Result<Guest> {
                 )
                 .await?,
         );
+        give_on_arrival(&meeting, guest_id, consents).await?;
         let guest = guest_row(id, guest_id).await?.into_guest(&meeting);
         GuestWaiting {
             meeting_id: id,
@@ -214,6 +220,7 @@ pub async fn turn_away(id: MeetingId, by: &impl MeetingAccount, guest: GuestId) 
             TellMediaServer::remove(meeting.room(), Attendee::Guest(guest))
                 .dispatch()
                 .await?;
+            recordings::sync_if_running(id).await?;
         }
         Ok(())
     })

@@ -6,6 +6,7 @@ use laravel::foundation::ServiceProvider;
 use crate::MeetingDirectory;
 use crate::application::Application;
 use crate::media::{Media, MediaServer, RoomOptions};
+use crate::recordings::SweepRecordings;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -49,6 +50,13 @@ impl MeetingsServiceProvider {
         self
     }
 
+    /// The address of the application's privacy notice, which a guest reads before they ask to join and everyone before
+    /// they consent to be recorded; without one, no page links to one.
+    pub fn privacy_notice(mut self, url: impl Into<String>) -> Self {
+        self.application.with_privacy_notice(url.into());
+        self
+    }
+
     /// Lets people and agents be invited and called as `directory` says; without one, only huddles start.
     pub fn directory(mut self, directory: impl MeetingDirectory) -> Self {
         self.application.with_directory(directory);
@@ -62,5 +70,6 @@ impl ServiceProvider for MeetingsServiceProvider {
         app.instance(self.application.clone());
         app.migrations().add(migrations());
         app.discover(env!("CARGO_CRATE_NAME"));
+        app.schedule().job(SweepRecordings::default()).every_five_minutes();
     }
 }

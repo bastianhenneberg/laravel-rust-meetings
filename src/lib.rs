@@ -55,6 +55,7 @@ mod media;
 mod meeting;
 mod messages;
 mod provider;
+mod recordings;
 mod refused;
 mod reports;
 mod rows;
@@ -63,14 +64,15 @@ mod ui;
 
 pub use application::{MeetingAbility, MeetingAccount, MeetingDirectory, MeetingUser};
 pub use attending::{CallAnswer, JOIN_TOKEN_SECONDS, Joined, answer_call, end, invite, join, remove};
-pub use consents::{Consent, ConsentKind, give_consent, withdraw_consent};
+pub use consents::{Consent, ConsentAnswer, ConsentKind, Consented, give_consent, withdraw_consent};
 pub use conversation::send_message;
 pub use creating::{
     HUDDLE_ANNOUNCED_TO_AT_MOST, MAX_INVITED_AT_ONCE, NewMeeting, RING_SECONDS, Started, call, schedule, start_huddle,
 };
 pub use events::{
     AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered, GuestWaiting, Invited,
-    MeetingCreated, MeetingEnded, ParticipantRemoved,
+    MeetingCreated, MeetingEnded, ParticipantRemoved, RecordingEnded, RecordingStarted, RecordingUnavailable,
+    TrackRecordingEnded, TrackRecordingStarted,
 };
 pub use guests::{
     GuestName, GuestNameInvalid, MAX_GUEST_NAME_CHARS, admit, arrive, guest_join, guest_state, guests_of,
@@ -80,13 +82,19 @@ pub use http::guests::MAX_GUEST_LINK_HOURS;
 pub use jobs::{EndScheduled, KEPT_OPEN_MINUTES, MarkMissed, TellMediaServer};
 pub use listing::{PER_PAGE, Present, Shelf, meeting, meetings_of, ringing_for};
 pub use livekit::{ApiSecret, LiveKit};
-pub use media::{Grants, JoinToken, MediaEvent, MediaServer, RoomName, RoomOptions, Source, WebhookRejected};
+pub use media::{
+    Capture, CaptureId, CaptureState, Grants, JoinToken, MediaEvent, MediaServer, Microphone, Recorded, RoomName,
+    RoomNotice, RoomOptions, Source, TrackId, WebhookRejected,
+};
 pub use meeting::{
     Attendee, AttendeeInvalid, CallState, Guest, GuestId, GuestState, Meeting, MeetingId, MeetingKind, Participant,
     Role,
 };
 pub use messages::*;
 pub use provider::MeetingsServiceProvider;
+pub use recordings::{
+    Recording, RecordingId, RecordingState, SweepRecordings, SyncRecording, start_recording, stop_recording,
+};
 pub use refused::{NotNow, Refused};
 #[cfg(feature = "ui")]
 pub use ui::{LIVEKIT_CLIENT, assert_ui_current};
@@ -131,7 +139,7 @@ const ARRIVALS_PER_MINUTE: u32 = 10;
 /// - `/guests/…` opens only with the signed address of a guest link, which a host hands out: `410` once it ran out.
 /// - `POST /webhooks/media` takes the media server's reports, and only with its signature: `401` without.
 pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
-    use MeetingAbility::{Chat, InviteGuests, Schedule, Use};
+    use MeetingAbility::{Chat, InviteGuests, Record, Schedule, Use};
     use http::{Allows, guests, meetings, webhook};
 
     route
@@ -162,6 +170,12 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
                 .middleware(Allows::<U>::to(Chat));
             route.delete("/{meeting}/participants/{member}", meetings::destroy_participant::<U>);
             route.post("/{meeting}/end", meetings::store_end::<U>);
+            route
+                .post("/{meeting}/recording", meetings::store_recording::<U>)
+                .middleware(Allows::<U>::to(Record));
+            route
+                .delete("/{meeting}/recording", meetings::destroy_recording::<U>)
+                .middleware(Allows::<U>::to(Record));
             route
                 .post("/{meeting}/guest-link", meetings::store_guest_link::<U>)
                 .middleware(Allows::<U>::to(InviteGuests));

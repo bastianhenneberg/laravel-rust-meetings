@@ -12,6 +12,7 @@ use crate::jobs::{EndScheduled, TellMediaServer, whole_seconds_until};
 use crate::locking::{ATTEMPTS, locked, now, still_running};
 use crate::media::{Grants, JoinToken, Media, RoomName};
 use crate::messages::{CALL_DECLINED, CALL_NOT_RINGING, LAST_HOST, ONLY_HOSTS};
+use crate::recordings;
 use crate::refused::{not_now, refused};
 use crate::rows::{MeetingRow, ParticipantRow, is_member};
 use crate::{Attendee, CallState, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingKind, Role};
@@ -249,7 +250,7 @@ pub async fn remove(id: MeetingId, by: &impl MeetingAccount, member: Member) -> 
         TellMediaServer::remove(meeting.room(), Attendee::Member(member))
             .dispatch()
             .await?;
-        Ok(())
+        recordings::sync_if_running(id).await
     }))
     .await
 }
@@ -322,15 +323,17 @@ pub(crate) async fn end_now(meeting: &MeetingRow, ending: Ending) -> laravel::Re
         .update(values! { ended_at: now, running_key: None::<i64>, updated_at: now })
         .await?;
     nobody_present(meeting.id, now).await?;
+    let by = match ending {
+        Ending::By(member) => Some(member),
+        Ending::RangOut | Ending::RoomClosed | Ending::TimeOver => None,
+    };
+    recordings::end_running(meeting.id, by).await?;
     for participant in &participant_rows_ringing(meeting.id).await? {
         answered(meeting, participant, CallState::Missed).await?;
     }
     MeetingEnded {
         meeting_id: meeting.id,
-        by: match ending {
-            Ending::By(member) => Some(member),
-            Ending::RangOut | Ending::RoomClosed | Ending::TimeOver => None,
-        },
+        by,
         recipients: members_of(meeting.id).await?,
     }
     .dispatch()

@@ -8,7 +8,8 @@ use laravel_rust_chat::{Embedded, Member, Profiled};
 use laravel_rust_wayfinder::Deferred;
 use serde::Serialize;
 
-use super::meetings::{ListQuery, listed};
+use super::meetings::{ListQuery, application, listed};
+use crate::media::Media;
 use crate::{Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingRoutesUser, Present, Shelf};
 
 /// `GET /`: the page of the user's meetings on the shelf the query names; as JSON, the meetings alone.
@@ -82,6 +83,7 @@ pub(crate) async fn room<U: MeetingRoutesUser>(
         present,
         abilities,
         base: route!(index::<U>)?,
+        privacy_notice_url: application().await?.privacy_notice(),
         chat: Deferred::new(async move || match conversation {
             Some(conversation) => in_chat::<U>(me, conversation).await,
             None => Ok(None),
@@ -123,11 +125,17 @@ pub(crate) enum LobbyClosed {
 struct ForGuests {
     /// The meeting's title.
     title: Option<String>,
+    /// Whether it may be recorded, with the guest's own consent.
+    allows_recording: bool,
 }
 
 /// The lobby of `meeting`, where a guest gives their name and waits until a host lets them in, then the room; or, when
 /// it is `closed`, why not, with the status that says so. A link that ran out shows no meeting.
-pub(crate) fn guest(meeting: Option<Meeting>, request: &Request, closed: Option<LobbyClosed>) -> Response {
+pub(crate) async fn guest(
+    meeting: Option<Meeting>,
+    request: &Request,
+    closed: Option<LobbyClosed>,
+) -> laravel::Result<Response> {
     let status = match closed {
         None => StatusCode::OK,
         Some(LobbyClosed::Ended) => StatusCode::CONFLICT,
@@ -135,13 +143,17 @@ pub(crate) fn guest(meeting: Option<Meeting>, request: &Request, closed: Option<
     };
     let mut response = GuestPage {
         arrive_url: request.full_url(),
-        meeting: meeting.map(|meeting| ForGuests { title: meeting.title }),
+        meeting: meeting.map(|meeting| ForGuests {
+            title: meeting.title,
+            allows_recording: meeting.allows_recording,
+        }),
         closed,
+        privacy_notice_url: application().await?.privacy_notice(),
     }
     .render()
     .into_response();
     *response.status_mut() = status;
-    response
+    Ok(response)
 }
 
 /// The participants of `present`, as the application shows them.
@@ -155,11 +167,16 @@ async fn people_of(present: &Present) -> laravel::Result<Vec<Profiled>> {
 }
 
 /// What `user` may do besides using meetings, as the pages offer it.
+///
+/// Recording is offered only on a media server that is set up for it.
 async fn abilities_of(user: &impl MeetingAccount) -> laravel::Result<Vec<MeetingAbility>> {
-    use MeetingAbility::{Chat, InviteGuests, Moderate, Schedule};
+    use MeetingAbility::{Chat, InviteGuests, Moderate, Record, Schedule};
 
     let mut abilities = Vec::new();
-    for ability in [Schedule, InviteGuests, Moderate, Chat] {
+    for ability in [Schedule, InviteGuests, Moderate, Record, Chat] {
+        if ability == Record && !laravel::resolve::<Media>().await?.can_record() {
+            continue;
+        }
         if user.may(ability).await? {
             abilities.push(ability);
         }
@@ -219,6 +236,8 @@ struct RoomPage {
     abilities: Vec<MeetingAbility>,
     /// Where the meetings' routes are.
     base: String,
+    /// The application's privacy notice, when it has one.
+    privacy_notice_url: Option<String>,
     /// The meeting's chat, when it has one the reader is in.
     chat: Deferred<Option<Embedded>>,
 }
@@ -233,4 +252,6 @@ struct GuestPage {
     arrive_url: String,
     /// Why the lobby lets no one in, when it doesn't.
     closed: Option<LobbyClosed>,
+    /// The application's privacy notice, when it has one.
+    privacy_notice_url: Option<String>,
 }

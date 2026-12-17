@@ -7,12 +7,14 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use laravel::broadcast;
 use laravel::http::Method;
 use laravel::http::client;
+use laravel::queue;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    ApiSecret, Attendee, LiveKit, MeetingAccount, MeetingId, MeetingsServiceProvider, NewMeeting, RoomName,
-    TellMediaServer, join, schedule,
+    ApiSecret, Attendee, ConsentKind, LiveKit, MeetingAccount, MeetingId, MeetingsServiceProvider, NewMeeting,
+    RoomName, SyncRecording, TellMediaServer, give_consent, join, schedule, start_recording,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,6 +27,14 @@ const SECRET: &str = "a-secret-of-the-tests-that-is-long-enough";
 
 fn livekit() -> LiveKit {
     LiveKit::new("https://livekit.test", KEY, ApiSecret::new(SECRET.to_owned())).unwrap()
+}
+
+fn create_app_that_records() -> Application {
+    web::configure_meetings(
+        MeetingsServiceProvider::on(livekit().recording_into("/out/recordings/")).directory(Directory),
+    )
+    .refresh_database()
+    .create()
 }
 
 fn create_app() -> Application {
@@ -301,4 +311,166 @@ fn livekit_takes_a_websocket_or_https_address_and_a_key_with_its_secret() {
         ))
         .contains("API key")
     );
+}
+
+/// A meeting Ada hosts, which she joined and which is recorded with her consent.
+async fn recorded_by(ada: &User) -> laravel::Result<MeetingId> {
+    let review = NewMeeting::titled(Title::parse("Review")?).allowing_recording();
+    let id = schedule(ada.member(), review).await?.id;
+    join(id, ada).await?;
+    give_consent(id, Attendee::Member(ada.member()), ConsentKind::Recording).await?;
+    start_recording(id, ada).await?;
+    Ok(id)
+}
+
+async fn track(column: &str) -> laravel::Result<Option<String>> {
+    laravel::db::table("meeting_recording_tracks").value(column).await
+}
+
+#[laravel::test(app = create_app_that_records)]
+async fn a_recording_is_shown_by_the_room_and_records_microphones_alone(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let http = client::fake()
+        .with(
+            "*/ListParticipants",
+            json!({ "participants": [
+                { "identity": format!("p:{}", ada.id), "tracks": [
+                    { "sid": "TR_camera", "type": "VIDEO", "source": "CAMERA" },
+                    { "sid": "TR_microphone", "type": "AUDIO", "source": "MICROPHONE" },
+                    { "sid": "TR_shared", "type": "AUDIO", "source": "SCREEN_SHARE_AUDIO" },
+                ] },
+                { "identity": "EG_someone", "tracks": [{ "sid": "TR_other", "source": "MICROPHONE" }] },
+            ] }),
+        )
+        .with(
+            "*/StartTrackEgress",
+            json!({ "egress_id": "EG_1", "status": "EGRESS_STARTING" }),
+        )
+        .with(
+            "*/ListEgress",
+            json!({ "items": [{ "egress_id": "EG_1", "track": { "track_id": "TR_microphone" } }] }),
+        )
+        .with("*/UpdateRoomMetadata", json!({}))
+        .with("*/CreateRoom", json!({}));
+    let id = recorded_by(&ada).await?;
+    let room = room_of(id).await?;
+
+    app.job(SyncRecording::of(id)).await.assert_succeeded();
+
+    let file = track("file").await?.unwrap();
+    assert_eq!(track("capture_id").await?.as_deref(), Some("EG_1"));
+    let egresses = http
+        .sent()
+        .iter()
+        .filter(|request| request.url().ends_with("/StartTrackEgress"))
+        .count();
+    assert_eq!(egresses, 1);
+    http.assert_sent(|request| {
+        request.url() == "https://livekit.test/twirp/livekit.Egress/StartTrackEgress"
+            && bearer_claims(request)["video"] == json!({ "roomRecord": true })
+            && request.data()
+                == json!({
+                    "room_name": room,
+                    "track_id": "TR_microphone",
+                    "file": { "filepath": format!("/out/recordings/{file}"), "disable_manifest": true },
+                })
+    });
+    http.assert_sent(|request| {
+        request.url().ends_with("/UpdateRoomMetadata")
+            && bearer_claims(request)["video"] == json!({ "roomAdmin": true, "room": room })
+            && request.data()
+                == json!({
+                    "room": room,
+                    "metadata": json!({ "recording": { "attendees": [format!("p:{}", ada.id)] } }).to_string(),
+                })
+    });
+    http.assert_sent(|request| {
+        request.url().ends_with("/ListEgress") && request.data() == json!({ "room_name": room, "active": true })
+    });
+    Ok(())
+}
+
+#[laravel::test(app = create_app_that_records)]
+async fn a_recording_that_is_over_already_counts_as_stopped(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let http = client::fake()
+        .with(
+            "*/ListEgress",
+            json!({ "items": [{ "egressId": "EG_9", "track": { "trackId": "TR_9" } }] }),
+        )
+        .with("*/StopEgress", 412)
+        .with("*", json!({}));
+    let id = recorded_by(&ada).await?;
+
+    app.job(SyncRecording::of(id)).await.assert_succeeded();
+
+    http.assert_sent(|request| {
+        request.url().ends_with("/StopEgress")
+            && request.data() == json!({ "egress_id": "EG_9" })
+            && bearer_claims(request)["video"] == json!({ "roomRecord": true })
+    });
+    Ok(())
+}
+
+#[laravel::test(app = create_app_that_records)]
+async fn livekits_reports_of_a_microphone_and_an_egress_are_read(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let _http = client::fake()
+        .with("*/ListParticipants", json!({ "participants": [] }))
+        .with("*/ListEgress", json!({}));
+    let ada = User::recorder("Ada").await?;
+    let id = recorded_by(&ada).await?;
+    let room = room_of(id).await?;
+    let consent: i64 = laravel::db::table("meeting_consents").value("id").await?.unwrap();
+    let recording: i64 = laravel::db::table("meeting_recordings").value("id").await?.unwrap();
+    laravel::db::table("meeting_recording_tracks")
+        .insert(laravel::db::values! {
+            recording_id: recording, consent_id: consent, state: "starting", media_track_id: "TR_1",
+            open_track_id: "TR_1", file: "x.ogg", created_at: laravel::now().timestamp(),
+        })
+        .await?;
+    let send = async |body: Value| {
+        let body = body.to_string();
+        let signed = signature(&body, KEY, SECRET, 300);
+        webhook(&app, &body, Some(signed)).await.assert_no_content();
+    };
+    let egress = |event: &str, status: &str| {
+        json!({ "event": event, "egressInfo": {
+            "egressId": "EG_1", "roomName": room, "status": status, "startedAt": "1766000000000000000",
+            "track": { "roomName": room, "trackId": "TR_1" },
+        } })
+    };
+    let published = |source: &str| {
+        json!({
+            "event": "track_published",
+            "room": { "name": room },
+            "participant": { "identity": format!("p:{}", ada.id) },
+            "track": { "sid": "TR_1", "source": source },
+        })
+    };
+    let before = queue.pushed::<SyncRecording>().len();
+
+    send(published("SCREEN_SHARE_AUDIO")).await;
+    assert_eq!(queue.pushed::<SyncRecording>().len(), before);
+    send(published("MICROPHONE")).await;
+    assert_eq!(queue.pushed::<SyncRecording>().len(), before + 1);
+
+    send(egress("egress_started", "EGRESS_STARTING")).await;
+    assert_eq!(track("state").await?.as_deref(), Some("starting"));
+    send(egress("egress_updated", "EGRESS_ACTIVE")).await;
+    assert_eq!(track("state").await?.as_deref(), Some("recording"));
+    let since: Option<Timestamp> = laravel::db::table("meeting_recording_tracks")
+        .value("started_at")
+        .await?;
+    assert_eq!(since, Some(Timestamp::from_second(1_766_000_000)?));
+    send(egress("egress_ended", "EGRESS_COMPLETE")).await;
+    assert_eq!(track("state").await?.as_deref(), Some("ended"));
+    send(egress("egress_ended", "EGRESS_FAILED")).await;
+    assert_eq!(track("state").await?.as_deref(), Some("failed"));
+    Ok(())
 }

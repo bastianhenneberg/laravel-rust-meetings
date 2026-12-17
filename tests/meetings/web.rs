@@ -1,7 +1,7 @@
 //! A small application with the chat and meetings: the meetings' routes under `/meetings`, their channels, accounts
 //! that may do some of it, a directory, and a media server that keeps what it was asked.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::db::{self, col};
@@ -15,10 +15,11 @@ use std::collections::HashMap;
 
 use laravel_rust_chat::{ChatAbility, ChatAccount, ChatDirectory, ChatServiceProvider, ChatUser, Member, Profile};
 use laravel_rust_meetings::{
-    Attendee, Grants, JoinToken, MediaEvent, MediaServer, MeetingAbility, MeetingAccount, MeetingDirectory,
-    MeetingUser, MeetingsServiceProvider, RoomName, RoomOptions, WebhookRejected,
+    Attendee, Capture, CaptureId, CaptureState, ConsentKind, Consented, Grants, JoinToken, MediaEvent, MediaServer,
+    MeetingAbility, MeetingAccount, MeetingDirectory, MeetingId, MeetingUser, MeetingsServiceProvider, Microphone,
+    RoomName, RoomNotice, RoomOptions, TrackId, WebhookRejected, withdraw_consent,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 laravel::db::migrations!(pub fn migrations = "tests/migrations");
 
@@ -28,7 +29,11 @@ pub fn configure() -> ApplicationBuilder {
 
 /// The application on the database as it is, without a transaction around each test: for changes at the same time.
 pub fn on_the_database() -> ApplicationBuilder {
-    configure_meetings(MeetingsServiceProvider::on(FakeMedia).directory(Directory))
+    configure_meetings(
+        MeetingsServiceProvider::on(FakeMedia { records: true })
+            .directory(Directory)
+            .privacy_notice("https://example.com/privacy"),
+    )
 }
 
 /// The application with `meetings`, on the database as it is.
@@ -133,6 +138,14 @@ impl User {
     pub async fn organizer(name: &str) -> laravel::Result<Self> {
         use MeetingAbility::{Chat, InviteGuests, Schedule, Use};
         Self::may_do(name, &[Use, Chat, Schedule, InviteGuests]).await
+    }
+}
+
+impl User {
+    /// An account that may schedule meetings, hand out guest links and record.
+    pub async fn recorder(name: &str) -> laravel::Result<Self> {
+        use MeetingAbility::{Chat, InviteGuests, Record, Schedule, Use};
+        Self::may_do(name, &[Use, Chat, Schedule, InviteGuests, Record]).await
     }
 }
 
@@ -259,9 +272,45 @@ pub fn asked_about(room: &str) -> Vec<String> {
     asked().iter().filter(|line| line.contains(room)).cloned().collect()
 }
 
+/// What the fake media server has in a room, as far as recording goes.
+#[derive(Default)]
+pub struct FakeRoom {
+    /// The microphones that are on.
+    pub microphones: Vec<Microphone>,
+    /// What it records.
+    pub captures: Vec<Capture>,
+    /// What everyone in the room is shown.
+    pub notice: RoomNotice,
+    /// What it refuses: `announce`, `record`, `captures` or `stop`.
+    pub refuses: Option<&'static str>,
+    /// Who withdraws their consent in which meeting while the next recording is being started.
+    pub withdraws: Option<(MeetingId, Attendee)>,
+    started: usize,
+}
+
+static ROOMS: LazyLock<Mutex<HashMap<String, FakeRoom>>> = LazyLock::new(Mutex::default);
+
+/// What `look` sees or changes in `room` of the fake media server.
+pub fn in_room<T>(room: &str, look: impl FnOnce(&mut FakeRoom) -> T) -> T {
+    let mut rooms = ROOMS.lock().unwrap_or_else(PoisonError::into_inner);
+    look(rooms.entry(room.to_owned()).or_default())
+}
+
+/// Fails when `room` refuses `what`.
+fn refused(room: &str, what: &str) -> laravel::Result<()> {
+    if in_room(room, |room| room.refuses == Some(what)) {
+        return Err(laravel::Error::msg(format!("the fake refuses to {what}")));
+    }
+    Ok(())
+}
+
 /// A media server of the tests' own, which shows that the trait is for any media server: it keeps what it was
-/// asked, hands out tokens that say what they grant, and reads webhooks as `<event> <room> <identity>`.
-pub struct FakeMedia;
+/// asked, hands out tokens that say what they grant, records nothing but that it does, and reads webhooks as
+/// `<event> <room> <identity>`.
+pub struct FakeMedia {
+    /// Whether it is set up to record.
+    pub records: bool,
+}
 
 impl MediaServer for FakeMedia {
     fn join_token(
@@ -297,6 +346,61 @@ impl MediaServer for FakeMedia {
         std::future::ready(Ok(()))
     }
 
+    fn can_record(&self) -> bool {
+        self.records
+    }
+
+    fn announce(&self, room: &RoomName, notice: &RoomNotice) -> impl Future<Output = laravel::Result<()>> + Send {
+        std::future::ready(refused(room.as_str(), "announce").map(|()| {
+            asked().push(format!("announce {room} {}", json!(notice)));
+            in_room(room.as_str(), |room| room.notice = notice.clone());
+        }))
+    }
+
+    fn microphones(&self, room: &RoomName) -> impl Future<Output = laravel::Result<Vec<Microphone>>> + Send {
+        std::future::ready(Ok(in_room(room.as_str(), |room| room.microphones.clone())))
+    }
+
+    async fn start_recording(
+        &self,
+        room: &RoomName,
+        track: &TrackId,
+        file: &str,
+        consent: &Consented,
+    ) -> laravel::Result<CaptureId> {
+        refused(room.as_str(), "record")?;
+        asked().push(format!("record {room} {} {}", track.as_str(), consent.attendee()));
+        assert!(file.strip_suffix(".ogg").is_some_and(|name| name.len() == 40), "{file}");
+        let withdraws = in_room(room.as_str(), |room| room.withdraws.take());
+        if let Some((meeting, attendee)) = withdraws {
+            withdraw_consent(meeting, attendee, ConsentKind::Recording).await?;
+        }
+        let name = room.as_str().to_owned();
+        Ok(in_room(room.as_str(), |room| {
+            room.started += 1;
+            let id = CaptureId::new(format!("EG_{name}_{}", room.started));
+            room.captures.push(Capture {
+                id: id.clone(),
+                track: track.clone(),
+            });
+            id
+        }))
+    }
+
+    fn captures(&self, room: &RoomName) -> impl Future<Output = laravel::Result<Vec<Capture>>> + Send {
+        std::future::ready(
+            refused(room.as_str(), "captures").map(|()| in_room(room.as_str(), |room| room.captures.clone())),
+        )
+    }
+
+    fn stop_recording(&self, capture: &CaptureId) -> impl Future<Output = laravel::Result<()>> + Send {
+        let room = capture.as_str().split('_').nth(1).unwrap_or_default();
+        std::future::ready(refused(room, "stop").map(|()| {
+            asked().push(format!("stop {}", capture.as_str()));
+            in_room(room, |room| room.captures.retain(|running| running.id != *capture));
+        }))
+    }
+
     fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected> {
         if authorization != Some(FAKE_SIGNATURE) {
             return Err(WebhookRejected);
@@ -314,6 +418,21 @@ impl MediaServer for FakeMedia {
             },
             ["finished", room] => MediaEvent::Finished {
                 room: RoomName::named(*room),
+            },
+            ["microphone", room] => MediaEvent::MicrophoneOn {
+                room: RoomName::named(*room),
+            },
+            [state @ ("active" | "over" | "broken"), room, capture, track] => MediaEvent::Captured {
+                room: RoomName::named(*room),
+                capture: Capture {
+                    id: CaptureId::new(*capture),
+                    track: TrackId::new(*track),
+                },
+                state: match *state {
+                    "active" => CaptureState::Active { since: None },
+                    "over" => CaptureState::Ended,
+                    _ => CaptureState::Failed,
+                },
             },
             _ => MediaEvent::Other,
         })
@@ -344,6 +463,15 @@ pub async fn send(
         Some(body) => request.json(body).await,
         None => request.await,
     }
+}
+
+/// The answer to a webhook of the fake media server with `text`.
+pub async fn report(app: &Application, text: &str) -> TestResponse {
+    app.post("/meetings/webhooks/media")
+        .header("authorization", FAKE_SIGNATURE)
+        .header("content-type", "text/plain")
+        .body(text.to_owned())
+        .await
 }
 
 /// The application with the meetings' tools for MCP clients, in an area every token reaches, so that the tools alone

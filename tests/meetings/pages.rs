@@ -252,9 +252,10 @@ async fn a_guest_link_opens_the_lobby(app: Application) -> laravel::Result<()> {
         .await
         .assert_inertia()
         .component("vendor/meetings/Guest")
-        .equals("meeting", json!({ "title": "Office hour" }))
+        .equals("meeting", json!({ "title": "Office hour", "allows_recording": false }))
         .equals("arrive_url", format!("http://localhost{link}"))
         .equals("closed", Value::Null)
+        .equals("privacy_notice_url", "https://example.com/privacy")
         .etc();
     app.get(link.replacen("signature=", "signature=0", 1))
         .await

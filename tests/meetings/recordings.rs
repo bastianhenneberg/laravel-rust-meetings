@@ -1,0 +1,701 @@
+//! Recording a meeting: who may start and stop it, that nobody is recorded without their own consent, and that what
+//! the media server records follows the database, whatever it reports, refuses or forgets.
+
+use laravel::broadcast;
+use laravel::db::{self, col, values};
+use laravel::event;
+use laravel::queue;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel_rust_chat::{Member, Title};
+use laravel_rust_meetings::{
+    Attendee, ConsentAnswer, ConsentChanged, ConsentKind, GuestName, MEETING_NOT_STARTED, MeetingAccount, MeetingId,
+    MeetingsServiceProvider, Microphone, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded,
+    RecordingStarted, RecordingState, RecordingUnavailable, SweepRecordings, SyncRecording, TrackId,
+    TrackRecordingEnded, TrackRecordingStarted, admit, arrive, end, give_consent, join, meeting, remove, schedule,
+    start_huddle, start_recording, stop_recording, turn_away, withdraw_consent,
+};
+use serde_json::{Value, json};
+
+use crate::common::{count, group_of, room_of};
+use crate::web::{self, Directory, FakeMedia, User, asked_about, in_room, report, send};
+
+/// A meeting Ada hosts with Grace and Alan, which allows recording and runs.
+struct Scene {
+    ada: User,
+    grace: User,
+    alan: User,
+    id: MeetingId,
+    room: String,
+}
+
+impl Scene {
+    async fn new() -> laravel::Result<Self> {
+        let ada = User::recorder("Ada").await?;
+        let grace = User::using("Grace").await?;
+        let alan = User::using("Alan").await?;
+        let review = NewMeeting::titled(Title::parse("Review")?)
+            .with_members([grace.member(), alan.member()])
+            .letting_guests_in()
+            .allowing_recording();
+        let id = schedule(ada.member(), review).await?.id;
+        join(id, &ada).await?;
+        Ok(Self {
+            ada,
+            grace,
+            alan,
+            id,
+            room: room_of(id).await?,
+        })
+    }
+
+    /// `attendee`'s microphone is on, as the track `track`.
+    fn microphone(&self, attendee: Attendee, track: &str) {
+        let track = TrackId::new(format!("{track}-{}", self.room));
+        in_room(&self.room, |room| room.microphones.push(Microphone { attendee, track }));
+    }
+
+    async fn consents(&self, attendee: Attendee) -> laravel::Result<()> {
+        give_consent(self.id, attendee, ConsentKind::Recording).await
+    }
+
+    async fn sync(&self, app: &Application) {
+        app.job(SyncRecording::of(self.id)).await.assert_succeeded();
+    }
+
+    /// The tracks the media server records, without the room in their names.
+    fn recorded(&self) -> Vec<String> {
+        let suffix = format!("-{}", self.room);
+        in_room(&self.room, |room| {
+            room.captures
+                .iter()
+                .map(|capture| capture.track.as_str().trim_end_matches(&suffix).to_owned())
+                .collect()
+        })
+    }
+
+    /// Who the room shows as recorded; nothing while it shows no recording.
+    fn shown(&self) -> Option<Vec<Attendee>> {
+        in_room(&self.room, |room| {
+            room.notice
+                .recording
+                .as_ref()
+                .map(|recorded| recorded.attendees.clone())
+        })
+    }
+
+    /// What the media server was asked besides rooms and tokens, the verbs alone.
+    fn steps(&self) -> Vec<String> {
+        asked_about(&self.room)
+            .iter()
+            .filter_map(|line| line.split(' ').next())
+            .filter(|verb| ["announce", "record", "stop"].contains(verb))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+fn attending(user: &User) -> Attendee {
+    Attendee::Member(user.member())
+}
+
+/// The states of the tracks, oldest first.
+async fn states() -> laravel::Result<Vec<String>> {
+    db::table("meeting_recording_tracks")
+        .order_by("id")
+        .pluck("state")
+        .await
+}
+
+async fn withdrawn_tracks() -> laravel::Result<u64> {
+    db::table("meeting_recording_tracks")
+        .filter(col("withdrawn_at").is_not_null())
+        .count()
+        .await
+}
+
+#[laravel::test(app = web::create_app)]
+async fn only_who_consents_is_recorded_and_the_room_shows_it_first(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let (ada, grace, alan) = (attending(&scene.ada), attending(&scene.grace), attending(&scene.alan));
+    for (attendee, track) in [(ada, "ada"), (grace, "grace"), (alan, "alan")] {
+        scene.microphone(attendee, track);
+    }
+    scene.consents(ada).await?;
+    withdraw_consent(scene.id, alan, ConsentKind::Recording).await?;
+
+    let recording = start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+
+    // Grace hasn't answered and Alan declined: neither is recorded.
+    assert_eq!(recording.state, RecordingState::Running);
+    assert_eq!(scene.recorded(), ["ada"]);
+    assert_eq!(scene.shown(), Some(vec![ada]));
+    assert_eq!(scene.steps(), ["announce", "record", "announce"]);
+
+    scene.consents(grace).await?;
+    scene.sync(&app).await;
+    scene.sync(&app).await;
+
+    assert_eq!(scene.recorded(), ["ada", "grace"]);
+    assert_eq!(scene.shown(), Some(vec![ada, grace]));
+    assert_eq!(states().await?, ["recording", "recording"]);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_notice_that_cant_be_shown_records_nobody(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    scene.microphone(attending(&scene.ada), "ada");
+    scene.consents(attending(&scene.ada)).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    in_room(&scene.room, |room| room.refuses = Some("announce"));
+
+    app.job(SyncRecording::of(scene.id)).await.assert_failed();
+
+    assert_eq!(scene.recorded(), [] as [&str; 0]);
+    assert_eq!(count("meeting_recording_tracks").await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn withdrawing_stops_ones_own_track_and_marks_all_that_was_recorded(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let scene = Scene::new().await?;
+    let (ada, grace) = (attending(&scene.ada), attending(&scene.grace));
+    scene.microphone(ada, "ada");
+    scene.microphone(grace, "grace");
+    scene.consents(ada).await?;
+    scene.consents(grace).await?;
+    // A first recording, over before the one that runs when Grace withdraws.
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    stop_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    assert_eq!(scene.recorded(), ["ada", "grace"]);
+    let before = queue.pushed::<SyncRecording>().len();
+
+    withdraw_consent(scene.id, grace, ConsentKind::Recording).await?;
+    assert_eq!(queue.pushed::<SyncRecording>().len(), before + 1);
+    scene.sync(&app).await;
+
+    assert_eq!(scene.recorded(), ["ada"]);
+    assert_eq!(scene.shown(), Some(vec![ada]));
+    assert_eq!(states().await?, ["ended", "ended", "recording", "ended"]);
+    assert_eq!(withdrawn_tracks().await?, 2);
+    // The consent keeps its row, and every track the one it was recorded with.
+    let kept: Option<Timestamp> = db::table("meeting_consents")
+        .filter(col("attendee_id").eq(scene.grace.id))
+        .value("given_at")
+        .await?;
+    assert!(kept.is_some());
+
+    // Consenting again records anew; what was withdrawn stays withdrawn.
+    scene.consents(grace).await?;
+    scene.sync(&app).await;
+    assert_eq!(scene.recorded(), ["ada", "grace"]);
+    assert_eq!(withdrawn_tracks().await?, 2);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_consent_withdrawn_while_its_track_starts_stops_it_at_once(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    in_room(&scene.room, |room| room.withdraws = Some((scene.id, grace)));
+
+    scene.sync(&app).await;
+
+    assert_eq!(scene.steps(), ["announce", "record", "stop", "announce"]);
+    assert_eq!(scene.recorded(), [] as [&str; 0]);
+    assert_eq!(scene.shown(), Some(Vec::new()));
+    assert_eq!(states().await?, ["ended"]);
+    assert_eq!(withdrawn_tracks().await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn taking_someone_out_or_turning_a_guest_away_stops_their_track(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    let charles = arrive(scene.id, GuestName::parse("Charles")?, &[ConsentKind::Recording])
+        .await?
+        .id;
+    let dora = arrive(scene.id, GuestName::parse("Dora")?, &[ConsentKind::Recording])
+        .await?
+        .id;
+    admit(scene.id, &scene.ada, charles).await?;
+    scene.microphone(grace, "grace");
+    scene.microphone(Attendee::Guest(charles), "charles");
+    // Dora still waits, and a microphone of hers would be one that came in with a stolen token.
+    scene.microphone(Attendee::Guest(dora), "dora");
+    scene.consents(grace).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    assert_eq!(scene.recorded(), ["grace", "charles"]);
+
+    remove(scene.id, &scene.ada, scene.grace.member()).await?;
+    turn_away(scene.id, &scene.ada, charles).await?;
+    scene.sync(&app).await;
+
+    assert_eq!(scene.recorded(), [] as [&str; 0]);
+    // Who was taken out withdraws all the same.
+    withdraw_consent(scene.id, grace, ConsentKind::Recording).await?;
+    withdraw_consent(scene.id, Attendee::Guest(charles), ConsentKind::Recording).await?;
+    assert_eq!(withdrawn_tracks().await?, 2);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn stopping_and_the_end_of_the_meeting_stop_every_track(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    scene.microphone(attending(&scene.ada), "ada");
+    scene.consents(attending(&scene.ada)).await?;
+
+    let first = start_recording(scene.id, &scene.ada).await?;
+    let again = start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    stop_recording(scene.id, &scene.ada).await?;
+    stop_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    assert_eq!(first.id, again.id);
+    assert_eq!(scene.recorded(), [] as [&str; 0]);
+    assert_eq!(scene.shown(), None);
+    events.assert_dispatched_times::<RecordingStarted>(1);
+    events.assert_dispatched_times::<RecordingEnded>(1);
+
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    end(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+
+    assert_eq!(scene.recorded(), [] as [&str; 0]);
+    assert_eq!(scene.shown(), None);
+    events.assert_dispatched_times::<RecordingEnded>(2);
+    events.assert_dispatched_times::<TrackRecordingStarted>(2);
+    events.assert_dispatched_times::<TrackRecordingEnded>(2);
+    let ended = meeting(scene.id, &scene.ada).await?.recording.unwrap();
+    assert_eq!(ended.state, RecordingState::Ended);
+    assert!(ended.ended_at.is_some());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_room_that_empties_ends_the_recording_and_not_the_meeting(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    start_recording(scene.id, &scene.ada).await?;
+
+    report(&app, &format!("finished {}", scene.room))
+        .await
+        .assert_no_content();
+
+    let present = meeting(scene.id, &scene.ada).await?;
+    assert_eq!(present.recording.unwrap().state, RecordingState::Ended);
+    assert!(!present.meeting.has_ended());
+    events.assert_dispatched_where::<RecordingEnded>(|ended| ended.by.is_none());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_microphone_or_someone_joining_is_followed_only_while_recorded(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let scene = Scene::new().await?;
+    let on = format!("microphone {}", scene.room);
+    let joined = format!("joined {} p:{}", scene.room, scene.grace.id);
+
+    report(&app, &on).await.assert_no_content();
+    report(&app, "microphone nowhere").await.assert_no_content();
+    queue.assert_not_pushed::<SyncRecording>();
+
+    start_recording(scene.id, &scene.ada).await?;
+    report(&app, &on).await.assert_no_content();
+    report(&app, &joined).await.assert_no_content();
+    queue.assert_pushed_times::<SyncRecording>(3);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_report_is_kept_once_and_before_the_answer_too(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    let capture = in_room(&scene.room, |room| room.captures.remove(0));
+    let line = |what: &str| {
+        format!(
+            "{what} {} {} {}",
+            scene.room,
+            capture.id.as_str(),
+            capture.track.as_str()
+        )
+    };
+
+    // As if the worker had died before it kept the answer.
+    db::table("meeting_recording_tracks")
+        .update(values! { state: "starting", capture_id: None::<String>, started_at: None::<Timestamp> })
+        .await?;
+    for report_line in [line("active"), line("active")] {
+        report(&app, &report_line).await.assert_no_content();
+    }
+    assert_eq!(states().await?, ["recording"]);
+    for report_line in [line("over"), line("over"), line("active")] {
+        report(&app, &report_line).await.assert_no_content();
+    }
+
+    assert_eq!(states().await?, ["ended"]);
+    events.assert_dispatched_times::<TrackRecordingEnded>(1);
+    // A file that breaks off after its track was stopped isn't complete.
+    report(&app, &line("broken")).await.assert_no_content();
+    assert_eq!(states().await?, ["failed"]);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_track_whose_end_was_never_reported_is_closed(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+
+    // Grace left: the media server stopped, and its report got lost.
+    in_room(&scene.room, |room| {
+        room.captures.clear();
+        room.microphones.clear();
+    });
+    scene.sync(&app).await;
+
+    assert_eq!(states().await?, ["ended"]);
+    assert_eq!(scene.shown(), Some(Vec::new()));
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_request_whose_worker_died_is_taken_for_lost_and_asked_again(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    in_room(&scene.room, |room| room.captures.clear());
+    db::table("meeting_recording_tracks")
+        .update(values! { state: "starting", capture_id: None::<String> })
+        .await?;
+
+    // Another run may still be waiting for its answer.
+    scene.sync(&app).await;
+    assert_eq!(states().await?, ["starting"]);
+    app.travel(2.minutes());
+    scene.sync(&app).await;
+
+    assert_eq!(states().await?, ["recording"]);
+    assert_eq!(scene.recorded(), ["grace"]);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn the_sweep_looks_after_every_open_track_and_gives_up_after_a_day(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    stop_recording(scene.id, &scene.ada).await?;
+    in_room(&scene.room, |room| room.refuses = Some("captures"));
+    app.job(SyncRecording::of(scene.id)).await.assert_failed();
+    let before = queue.pushed::<SyncRecording>().len();
+
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    assert_eq!(queue.pushed::<SyncRecording>().len(), before + 1);
+    assert_eq!(states().await?, ["recording"]);
+
+    app.travel(25.hours());
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    assert_eq!(states().await?, ["failed"]);
+
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    assert_eq!(queue.pushed::<SyncRecording>().len(), before + 1);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn what_nobody_asked_for_is_stopped(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+    // A second recording of the same track, such as of a request that was answered after it was given up.
+    in_room(&scene.room, |room| {
+        let mut twin = room.captures[0].clone();
+        twin.id = laravel_rust_meetings::CaptureId::new(format!("EG_{}_twin", scene.room));
+        room.captures.push(twin);
+    });
+
+    scene.sync(&app).await;
+
+    let left = in_room(&scene.room, |room| room.captures.clone());
+    assert_eq!(left.len(), 1);
+    assert!(left[0].id.as_str().ends_with("_1"));
+    assert_eq!(states().await?, ["recording"]);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_media_server_that_refuses_is_asked_again_and_the_hosts_hear_of_it(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let (ada, grace) = (attending(&scene.ada), attending(&scene.grace));
+    scene.microphone(ada, "ada");
+    scene.microphone(grace, "grace");
+    scene.consents(ada).await?;
+    scene.consents(grace).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    in_room(&scene.room, |room| room.refuses = Some("record"));
+
+    for _ in 0..2 {
+        app.job(SyncRecording::of(scene.id)).await.assert_failed();
+    }
+    // One row, however often it is asked for.
+    assert_eq!(states().await?, ["failed"]);
+    assert_eq!(scene.shown(), Some(Vec::new()));
+    in_room(&scene.room, |room| room.refuses = None);
+    scene.sync(&app).await;
+    assert_eq!(states().await?, ["recording", "recording"]);
+
+    // One that breaks off is told to the hosts, and left alone for a while.
+    let capture = in_room(&scene.room, |room| room.captures.remove(0));
+    let broken = format!(
+        "broken {} {} {}",
+        scene.room,
+        capture.id.as_str(),
+        capture.track.as_str()
+    );
+    report(&app, &broken).await.assert_no_content();
+    broadcasts.assert_broadcasted_where::<RecordingUnavailable>(|told| told.channels.len() == 1);
+    scene.sync(&app).await;
+    assert_eq!(states().await?, ["failed", "recording"]);
+    app.travel(6.minutes());
+    scene.sync(&app).await;
+    assert_eq!(states().await?, ["failed", "recording", "recording"]);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn recording_is_for_hosts_of_a_running_meeting_that_allows_it(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let recording_grace = User::recorder("Member").await?;
+    laravel_rust_meetings::invite(scene.id, &scene.ada, &[recording_grace.member()]).await?;
+    let path = |id: MeetingId| format!("/meetings/{id}/recording");
+    let plain = schedule(scene.ada.member(), NewMeeting::titled(Title::parse("Plain")?))
+        .await?
+        .id;
+    let huddle = start_huddle(group_of(&scene.ada, &[&scene.grace]).await?, scene.ada.member())
+        .await?
+        .meeting
+        .id;
+    let planned = schedule(
+        scene.ada.member(),
+        NewMeeting::titled(Title::parse("Planned")?).allowing_recording(),
+    )
+    .await?
+    .id;
+
+    for method in ["POST", "DELETE"] {
+        send(&app, method, &path(scene.id), Some(&recording_grace), None)
+            .await
+            .assert_forbidden();
+    }
+    for id in [plain, huddle] {
+        let refused = send(&app, "POST", &path(id), Some(&scene.ada), None).await;
+        refused
+            .assert_forbidden()
+            .assert_json_path("message", RECORDING_NOT_ALLOWED);
+    }
+    send(&app, "POST", &path(planned), Some(&scene.ada), None)
+        .await
+        .assert_status(409)
+        .assert_json_path("message", MEETING_NOT_STARTED);
+    assert_eq!(count("meeting_recordings").await?, 0);
+
+    send(&app, "POST", &path(scene.id), Some(&scene.ada), None)
+        .await
+        .assert_ok()
+        .assert_json_path("state", "running");
+    send(&app, "DELETE", &path(scene.id), Some(&scene.ada), None)
+        .await
+        .assert_no_content();
+    end(scene.id, &scene.ada).await?;
+    send(&app, "POST", &path(scene.id), Some(&scene.ada), None)
+        .await
+        .assert_status(409);
+    assert_eq!(count("meeting_recordings").await?, 1);
+    Ok(())
+}
+
+fn create_app_that_cant_record() -> Application {
+    web::configure_meetings(MeetingsServiceProvider::on(FakeMedia { records: false }).directory(Directory))
+        .refresh_database()
+        .create()
+}
+
+#[laravel::test(app = create_app_that_cant_record)]
+async fn a_media_server_that_isnt_set_up_to_record_is_never_asked(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+
+    let refused = start_recording(scene.id, &scene.ada).await.unwrap_err();
+
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_eq!(refused.to_string(), RECORDING_NOT_SET_UP);
+    assert_eq!(count("meeting_recordings").await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn allowing_recording_takes_the_right_to_record(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::recorder("Ada").await?;
+    let grace = User::organizer("Grace").await?;
+    let body = |allows: Value| Some(json!({ "title": "Review", "allows_recording": allows }));
+
+    send(&app, "POST", "/meetings", Some(&grace), body(json!(true)))
+        .await
+        .assert_forbidden();
+    send(&app, "POST", "/meetings", Some(&ada), body(json!("maybe")))
+        .await
+        .assert_unprocessable();
+    assert_eq!(count("meetings").await?, 0);
+
+    send(&app, "POST", "/meetings", Some(&ada), body(json!(true)))
+        .await
+        .assert_created()
+        .assert_json_path("allows_recording", true);
+    send(&app, "POST", "/meetings", Some(&grace), body(json!(false)))
+        .await
+        .assert_created()
+        .assert_json_path("allows_recording", false);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn an_answer_is_shown_to_whoever_gave_it_and_a_no_to_nobody_else(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let path = format!("/meetings/{}/consents/recording", scene.id);
+    assert_eq!(meeting(scene.id, &scene.grace).await?.recording_answer, None);
+
+    for _ in 0..2 {
+        send(&app, "DELETE", &path, Some(&scene.grace), None)
+            .await
+            .assert_no_content();
+    }
+    assert_eq!(
+        meeting(scene.id, &scene.grace).await?.recording_answer,
+        Some(ConsentAnswer::Declined)
+    );
+    let for_ada = json!(meeting(scene.id, &scene.ada).await?);
+    assert_eq!(for_ada["consents"], json!([]));
+    assert_eq!(for_ada["recording_answer"], json!(null));
+    broadcasts.assert_broadcasted_times::<ConsentChanged>(1);
+    broadcasts.assert_broadcasted_where::<ConsentChanged>(|told| {
+        told.channels.len() == 1 && told.payload["given"] == false && told.payload.get("answer").is_none()
+    });
+
+    send(&app, "PUT", &path, Some(&scene.grace), None)
+        .await
+        .assert_no_content();
+    assert_eq!(
+        meeting(scene.id, &scene.grace).await?.recording_answer,
+        Some(ConsentAnswer::Given)
+    );
+    assert_eq!(count("meeting_consents").await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_with_a_recording_cant_be_deleted_from_under_it(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    scene.microphone(attending(&scene.ada), "ada");
+    scene.consents(attending(&scene.ada)).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+
+    let deleted = db::transaction(async |_| db::table("meetings").filter(col("id").eq(scene.id)).delete().await).await;
+
+    assert_eq!(deleted.ok(), None);
+    assert_eq!(count("meetings").await?, 1);
+    assert_eq!(count("meeting_recording_tracks").await?, 1);
+    Ok(())
+}
+
+/// The whole way on a queue worker, which in a debug build starts its jobs deep in its own frames, and the scheduler's
+/// part of it.
+fn create_app_with_a_queue() -> Application {
+    web::configure().with_env("QUEUE_CONNECTION", "database").create()
+}
+
+#[laravel::test(app = create_app_with_a_queue)]
+async fn the_worker_records_and_the_scheduler_sweeps(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let scene = Scene::new().await?;
+    let assistant = Attendee::Member(Member::Person(scene.grace.id));
+    scene.microphone(assistant, "grace");
+    scene.consents(assistant).await?;
+    start_recording(scene.id, &scene.ada).await?;
+
+    app.command("queue:work --stop-when-empty").await.assert_successful();
+    assert_eq!(scene.recorded(), ["grace"]);
+
+    in_room(&scene.room, |room| room.captures.clear());
+    in_room(&scene.room, |room| room.microphones.clear());
+    app.travel_to(Timestamp::from_second(
+        laravel::now().timestamp().as_second() / 300 * 300 + 300,
+    )?);
+    app.command("schedule:run").await.assert_successful();
+    app.command("queue:work --stop-when-empty").await.assert_successful();
+    assert_eq!(states().await?, ["ended"]);
+    Ok(())
+}

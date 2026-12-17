@@ -49,19 +49,24 @@ async fn reading_takes_the_same_statements_for_many_meetings_and_participants(
         last = Some(schedule(ada.member(), review).await?.id);
     }
     let last = last.unwrap();
+    let review = NewMeeting::titled(Title::parse("Recorded")?).allowing_recording();
+    let recorded = schedule(ada.member(), review).await?.id;
     let statements = recording();
 
     let listed = meetings_of(ada.member(), Shelf::Open, None).await?;
     let listing = taken(&statements);
     let present = meeting(last, &ada).await?;
     let showing = taken(&statements);
+    meeting(recorded, &ada).await?;
+    let showing_a_recorded_one = taken(&statements);
     join(last, &ada).await?;
     let joining = taken(&statements);
 
-    assert_eq!(listed.len(), 30);
+    assert_eq!(listed.len(), 31);
     assert_eq!(present.participants.len(), 51);
     assert_eq!(listing, 1);
     assert_eq!(showing, 5);
+    assert_eq!(showing_a_recorded_one, 6);
     assert!(
         joining <= 6,
         "{joining}, the first join planning the meeting's end among them"

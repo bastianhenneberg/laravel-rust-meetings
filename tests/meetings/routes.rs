@@ -86,6 +86,14 @@ fn every_route(m: MeetingId) -> Vec<Route> {
                 Some(json!({ "valid_for_hours": 0 })),
             )
         },
+        Route {
+            ability: MeetingAbility::Record,
+            ..route("POST", format!("/meetings/{m}/recording"), true, None)
+        },
+        Route {
+            ability: MeetingAbility::Record,
+            ..route("DELETE", format!("/meetings/{m}/recording"), true, None)
+        },
         route("GET", format!("/meetings/{m}/guests"), true, None),
         route("PUT", format!("/meetings/{m}/guests/1/admission"), true, None),
         route("DELETE", format!("/meetings/{m}/guests/1/admission"), true, None),
@@ -167,7 +175,7 @@ async fn a_route_with_an_ability_of_its_own_takes_it(app: Application) -> larave
 async fn who_doesnt_take_part_hears_not_found_before_their_input_is_read(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let ada = User::organizer("Ada").await?;
-    let outsider = User::organizer("Outsider").await?;
+    let outsider = User::recorder("Outsider").await?;
     let m = hosted_by(&ada).await?;
 
     for route in every_route(m).into_iter().filter(|route| route.takes_part) {

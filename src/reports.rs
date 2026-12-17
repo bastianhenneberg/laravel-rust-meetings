@@ -1,4 +1,5 @@
-//! What the media server reports: who came into a room and who left, and that a room closed.
+//! What the media server reports: who came into a room and who left, who turned a microphone on, what it records, and
+//! that a room closed.
 
 use laravel::db::{self, col, values};
 
@@ -7,6 +8,7 @@ use crate::events::{AttendeeJoined, AttendeeLeft};
 use crate::jobs::TellMediaServer;
 use crate::locking::{ATTEMPTS, locked, now};
 use crate::media::{MediaEvent, RoomName};
+use crate::recordings;
 use crate::rows::{GuestRow, MeetingRow, is_member};
 use crate::{Attendee, GuestState, MeetingId, MeetingKind};
 
@@ -21,6 +23,14 @@ pub(crate) async fn keep(event: MediaEvent) -> laravel::Result<()> {
         MediaEvent::Joined { room, identity } => presence(&room, &identity, Presence::Came).await,
         MediaEvent::Left { room, identity } => presence(&room, &identity, Presence::Went).await,
         MediaEvent::Finished { room } => finished(&room).await,
+        MediaEvent::MicrophoneOn { room } => match meeting_of(&room).await? {
+            Some(id) => recordings::sync_if_running(id).await,
+            None => Ok(()),
+        },
+        MediaEvent::Captured { room, capture, state } => match meeting_of(&room).await? {
+            Some(id) => recordings::captured(id, capture, state).await,
+            None => Ok(()),
+        },
         _ => Ok(()),
     }
 }
@@ -91,7 +101,9 @@ async fn presence(room: &RoomName, identity: &str, presence: Presence) -> larave
                     attendee,
                 }
                 .dispatch()
-                .await
+                .await?;
+                // A room that closed and opened anew forgot that the meeting is recorded.
+                recordings::sync_if_running(id).await
             }
             Presence::Went => {
                 AttendeeLeft {
@@ -127,8 +139,11 @@ async fn finished(room: &RoomName) -> laravel::Result<()> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
         nobody_present(id, now()?).await?;
-        if meeting.ended_at.is_some() || meeting.kind == MeetingKind::Scheduled {
+        if meeting.ended_at.is_some() {
             return Ok(());
+        }
+        if meeting.kind == MeetingKind::Scheduled {
+            return recordings::end_running(id, None).await;
         }
         end_now(&meeting, Ending::RoomClosed).await
     })

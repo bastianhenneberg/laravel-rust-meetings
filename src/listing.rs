@@ -7,13 +7,15 @@ use laravel_rust_chat::Member;
 use serde::{Deserialize, Serialize};
 
 use crate::attending::participant;
-use crate::consents::consents_in;
+use crate::consents::{answer_of, answers_in, given};
 use crate::creating::RING_SECONDS;
 use crate::guests::guests_in;
 use crate::locking::now;
+use crate::recordings::latest_in;
 use crate::rows::{MeetingRow, ParticipantRow, is_member};
 use crate::{
-    CallState, Consent, Guest, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingKind, Participant, Role,
+    Attendee, CallState, Consent, ConsentAnswer, ConsentKind, Guest, Meeting, MeetingAbility, MeetingAccount,
+    MeetingId, MeetingKind, Participant, Recording, Role,
 };
 
 /// How many meetings a page of a list holds.
@@ -54,6 +56,10 @@ pub struct Present {
     pub guests: Option<Vec<Guest>>,
     /// The consents given and not withdrawn.
     pub consents: Vec<Consent>,
+    /// What the viewer answered when asked whether they may be recorded; nothing while they haven't.
+    pub recording_answer: Option<ConsentAnswer>,
+    /// The meeting's latest recording, running or over, when it allows recording.
+    pub recording: Option<Recording>,
 }
 
 /// A page of `member`'s meetings on `shelf`, the newest first, before the meeting `before` if given: one query.
@@ -120,7 +126,8 @@ fn missed_its_time() -> laravel::Result<Condition> {
                 & col("starts_at").lt(now - UNSTARTED_OPEN_HOURS.hours()))))
 }
 
-/// The meeting `id` as `viewer`, who takes part in it, sees it: four queries, a fifth for a host's guests.
+/// The meeting `id` as `viewer`, who takes part in it, sees it: four queries, one more for a
+/// host's guests, and one for the recording of a meeting that allows it.
 ///
 /// # Errors
 ///
@@ -140,11 +147,19 @@ pub async fn meeting(id: MeetingId, viewer: &impl MeetingAccount) -> laravel::Re
         .await?;
     let hosts = own.role == Role::Host || viewer.may(MeetingAbility::Moderate).await?;
     let guests = if hosts { Some(guests_in(&row).await?) } else { None };
+    let recording = if row.allows_recording {
+        latest_in(id).await?
+    } else {
+        None
+    };
+    let answers = answers_in(id).await?;
     Ok(Present {
         role: own.role,
         participants: rows.into_iter().map(ParticipantRow::into_participant).collect(),
         guests,
-        consents: consents_in(id).await?,
+        recording_answer: answer_of(&answers, Attendee::Member(viewer.member()), ConsentKind::Recording),
+        consents: given(&answers),
+        recording,
         meeting: row.into_meeting()?,
     })
 }

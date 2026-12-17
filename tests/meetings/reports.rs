@@ -3,7 +3,6 @@
 use laravel::broadcast;
 use laravel::event;
 use laravel::queue;
-use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
@@ -13,15 +12,7 @@ use laravel_rust_meetings::{
 };
 
 use crate::common::{meeting_column, participant_column, room_of};
-use crate::web::{self, FAKE_SIGNATURE, User};
-
-async fn report(app: &Application, text: &str) -> TestResponse {
-    app.post("/meetings/webhooks/media")
-        .header("authorization", FAKE_SIGNATURE)
-        .header("content-type", "text/plain")
-        .body(text.to_owned())
-        .await
-}
+use crate::web::{self, User, report};
 
 async fn meeting_of(ada: &User) -> laravel::Result<MeetingId> {
     Ok(schedule(ada.member(), NewMeeting::titled(Title::parse("Review")?))
@@ -176,7 +167,7 @@ async fn an_empty_room_leaves_a_scheduled_meeting_open_until_an_hour_past_its_en
         participant_column::<bool>(id, ada.member(), "is_present").await?,
         Some(false)
     );
-    arrive(id, GuestName::parse("Charles")?).await?;
+    arrive(id, GuestName::parse("Charles")?, &[]).await?;
     join(id, &ada).await?;
 
     app.travel((50 + KEPT_OPEN_MINUTES - 1).minutes());
@@ -288,10 +279,10 @@ async fn who_comes_back_without_a_place_in_the_meeting_is_taken_out_again(app: A
     let room = room_of(id).await?;
     invite(id, &ada, &[grace.member()]).await?;
     remove(id, &ada, grace.member()).await?;
-    let waiting = arrive(id, GuestName::parse("Charles")?).await?.id;
-    let away = arrive(id, GuestName::parse("Dora")?).await?.id;
+    let waiting = arrive(id, GuestName::parse("Charles")?, &[]).await?.id;
+    let away = arrive(id, GuestName::parse("Dora")?, &[]).await?.id;
     turn_away(id, &ada, away).await?;
-    let welcome = arrive(id, GuestName::parse("Emmy")?).await?.id;
+    let welcome = arrive(id, GuestName::parse("Emmy")?, &[]).await?.id;
     admit(id, &ada, welcome).await?;
     for identity in [
         format!("p:{}", grace.id),

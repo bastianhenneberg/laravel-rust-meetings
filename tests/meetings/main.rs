@@ -1,5 +1,5 @@
-//! Meetings as an application uses them: huddles, scheduled meetings, calls, guests, consents, the media server's
-//! reports, and what each change leaves in the database.
+//! Meetings as an application uses them: huddles, scheduled meetings, calls, guests, consents, recordings, the media
+//! server's reports, and what each change leaves in the database.
 
 mod calls;
 mod chat;
@@ -15,6 +15,7 @@ mod mcp;
 mod measuring;
 #[cfg(feature = "ui")]
 mod pages;
+mod recordings;
 mod reports;
 mod routes;
 mod scheduling;

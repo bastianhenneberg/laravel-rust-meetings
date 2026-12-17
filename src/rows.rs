@@ -57,6 +57,7 @@ pub(crate) struct MeetingRow {
     pub(crate) started_at: Option<Timestamp>,
     pub(crate) ended_at: Option<Timestamp>,
     pub(crate) allows_guests: bool,
+    pub(crate) allows_recording: bool,
     created_by_kind: MemberKind,
     created_by_id: i64,
     created_at: Timestamp,
@@ -101,6 +102,7 @@ impl MeetingRow {
             started_at: self.started_at,
             ended_at: self.ended_at,
             allows_guests: self.allows_guests,
+            allows_recording: self.allows_recording,
             created_by: member_from(self.created_by_kind, self.created_by_id),
             created_at: self.created_at,
         })

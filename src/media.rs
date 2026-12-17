@@ -8,14 +8,14 @@ use laravel::errors::Status;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::{Attendee, Role};
+use crate::{Attendee, Consented, Role};
 
 /// The media server meetings run on, such as [`LiveKit`](crate::LiveKit).
 ///
 /// The package asks it for no more than this: a token for one attendee of one room, to open, close and leave a room,
 /// and to read what it reports. A browser or a native client then connects to the media server itself, and the
 /// application is out of the path of sound and pictures. Another media server, or a fake one in tests, implements the
-/// same five methods.
+/// same methods; the ones for recording only when it records, as [`can_record`](Self::can_record) says.
 pub trait MediaServer: Send + Sync + 'static {
     /// A token that lets `attendee`, shown as `name`, into `room` with `grants`, for as long as
     /// [`JOIN_TOKEN_SECONDS`](crate::JOIN_TOKEN_SECONDS) says.
@@ -59,6 +59,151 @@ pub trait MediaServer: Send + Sync + 'static {
     ///
     /// [`WebhookRejected`] for a webhook whose signature doesn't hold, or whose body isn't what it signed.
     fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected>;
+
+    /// Whether it can record, as it is set up: without, no meeting is recorded and no page offers it.
+    fn can_record(&self) -> bool {
+        false
+    }
+
+    /// Shows `notice` to everyone in `room`, guests and who joins later included, until the next one; a room that
+    /// isn't open is fine. Nobody is recorded before it is shown.
+    ///
+    /// # Errors
+    ///
+    /// When the media server can't be reached or refuses.
+    fn announce(&self, _room: &RoomName, _notice: &RoomNotice) -> impl Future<Output = laravel::Result<()>> + Send {
+        records_nothing()
+    }
+
+    /// The microphones that are on or muted in `room` now; none in a room that isn't open.
+    ///
+    /// # Errors
+    ///
+    /// When the media server can't be reached or refuses.
+    fn microphones(&self, _room: &RoomName) -> impl Future<Output = laravel::Result<Vec<Microphone>>> + Send {
+        records_nothing()
+    }
+
+    /// Starts recording the sound of `track` in `room`, whose attendee `consent` proves to have agreed, into the file
+    /// `file` of the folder for recordings.
+    ///
+    /// # Errors
+    ///
+    /// When the media server can't be reached or refuses, such as when it has no room for another recording.
+    fn start_recording(
+        &self,
+        _room: &RoomName,
+        _track: &TrackId,
+        _file: &str,
+        _consent: &Consented,
+    ) -> impl Future<Output = laravel::Result<CaptureId>> + Send {
+        records_nothing()
+    }
+
+    /// What it records in `room` now.
+    ///
+    /// # Errors
+    ///
+    /// When the media server can't be reached or refuses.
+    fn captures(&self, _room: &RoomName) -> impl Future<Output = laravel::Result<Vec<Capture>>> + Send {
+        records_nothing()
+    }
+
+    /// Stops the recording `capture`; one that is over is fine.
+    ///
+    /// # Errors
+    ///
+    /// When the media server can't be reached or refuses.
+    fn stop_recording(&self, _capture: &CaptureId) -> impl Future<Output = laravel::Result<()>> + Send {
+        records_nothing()
+    }
+}
+
+fn records_nothing<T: Send>() -> impl Future<Output = laravel::Result<T>> + Send {
+    std::future::ready(Err(laravel::Error::msg("this media server records nothing")))
+}
+
+/// The media server's key of a track someone sends in a room, a new one each time they turn it on anew.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TrackId(String);
+
+impl TrackId {
+    /// The track called `id`, as the media server reports it.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    /// The key as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The media server's key of a recording of one track.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CaptureId(String);
+
+impl CaptureId {
+    /// The recording called `id`, as the media server reports it.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    /// The key as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Someone's microphone in a room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Microphone {
+    /// Whose.
+    pub attendee: Attendee,
+    /// The track it sends.
+    pub track: TrackId,
+}
+
+/// A track the media server records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Capture {
+    /// The recording.
+    pub id: CaptureId,
+    /// What it records.
+    pub track: TrackId,
+}
+
+/// Where a recording of a track stands, as the media server reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CaptureState {
+    /// It records, since then when the media server says.
+    Active {
+        /// Since when.
+        since: Option<Timestamp>,
+    },
+    /// It is over, and its file is complete.
+    Ended,
+    /// It broke off or never started.
+    Failed,
+}
+
+/// What everyone in a room is shown, by the media server itself: a guest has no other channel to hear of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct RoomNotice {
+    /// Who is recorded while the meeting is; nothing while it isn't.
+    pub recording: Option<Recorded>,
+}
+
+/// Who is recorded in a meeting that is recorded: maybe nobody yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Recorded {
+    /// The attendees whose sound is recorded now.
+    pub attendees: Vec<Attendee>,
 }
 
 /// The name of a meeting's room on the media server: random, so that knowing one room tells nothing of another.
@@ -232,6 +377,20 @@ pub enum MediaEvent {
         /// The room.
         room: RoomName,
     },
+    /// Someone turned their microphone on for the first time since they joined.
+    MicrophoneOn {
+        /// The room.
+        room: RoomName,
+    },
+    /// A recording of a track started, ended or failed.
+    Captured {
+        /// The room.
+        room: RoomName,
+        /// The recording, and what it records.
+        capture: Capture,
+        /// Where it stands.
+        state: CaptureState,
+    },
     /// Anything else the media server reports, which the package doesn't act on.
     Other,
 }
@@ -264,6 +423,18 @@ trait AnyMediaServer: Send + Sync {
     fn close_room<'a>(&'a self, room: &'a RoomName) -> Answer<'a, ()>;
     fn remove<'a>(&'a self, room: &'a RoomName, attendee: Attendee) -> Answer<'a, ()>;
     fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected>;
+    fn can_record(&self) -> bool;
+    fn announce<'a>(&'a self, room: &'a RoomName, notice: &'a RoomNotice) -> Answer<'a, ()>;
+    fn microphones<'a>(&'a self, room: &'a RoomName) -> Answer<'a, Vec<Microphone>>;
+    fn start_recording<'a>(
+        &'a self,
+        room: &'a RoomName,
+        track: &'a TrackId,
+        file: &'a str,
+        consent: &'a Consented,
+    ) -> Answer<'a, CaptureId>;
+    fn captures<'a>(&'a self, room: &'a RoomName) -> Answer<'a, Vec<Capture>>;
+    fn stop_recording<'a>(&'a self, capture: &'a CaptureId) -> Answer<'a, ()>;
 }
 
 impl<T: MediaServer> AnyMediaServer for T {
@@ -291,6 +462,36 @@ impl<T: MediaServer> AnyMediaServer for T {
 
     fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected> {
         MediaServer::read_webhook(self, authorization, body)
+    }
+
+    fn can_record(&self) -> bool {
+        MediaServer::can_record(self)
+    }
+
+    fn announce<'a>(&'a self, room: &'a RoomName, notice: &'a RoomNotice) -> Answer<'a, ()> {
+        Box::pin(MediaServer::announce(self, room, notice))
+    }
+
+    fn microphones<'a>(&'a self, room: &'a RoomName) -> Answer<'a, Vec<Microphone>> {
+        Box::pin(MediaServer::microphones(self, room))
+    }
+
+    fn start_recording<'a>(
+        &'a self,
+        room: &'a RoomName,
+        track: &'a TrackId,
+        file: &'a str,
+        consent: &'a Consented,
+    ) -> Answer<'a, CaptureId> {
+        Box::pin(MediaServer::start_recording(self, room, track, file, consent))
+    }
+
+    fn captures<'a>(&'a self, room: &'a RoomName) -> Answer<'a, Vec<Capture>> {
+        Box::pin(MediaServer::captures(self, room))
+    }
+
+    fn stop_recording<'a>(&'a self, capture: &'a CaptureId) -> Answer<'a, ()> {
+        Box::pin(MediaServer::stop_recording(self, capture))
     }
 }
 
@@ -346,5 +547,35 @@ impl Media {
 
     pub(crate) fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected> {
         self.server.read_webhook(authorization, body)
+    }
+
+    pub(crate) fn can_record(&self) -> bool {
+        self.server.can_record()
+    }
+
+    pub(crate) async fn announce(&self, room: &RoomName, notice: &RoomNotice) -> laravel::Result<()> {
+        self.server.announce(room, notice).await
+    }
+
+    pub(crate) async fn microphones(&self, room: &RoomName) -> laravel::Result<Vec<Microphone>> {
+        self.server.microphones(room).await
+    }
+
+    pub(crate) async fn start_recording(
+        &self,
+        room: &RoomName,
+        track: &TrackId,
+        file: &str,
+        consent: &Consented,
+    ) -> laravel::Result<CaptureId> {
+        self.server.start_recording(room, track, file, consent).await
+    }
+
+    pub(crate) async fn captures(&self, room: &RoomName) -> laravel::Result<Vec<Capture>> {
+        self.server.captures(room).await
+    }
+
+    pub(crate) async fn stop_recording(&self, capture: &CaptureId) -> laravel::Result<()> {
+        self.server.stop_recording(capture).await
     }
 }

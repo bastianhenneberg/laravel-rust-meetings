@@ -46,6 +46,7 @@ pub struct NewMeeting {
     members: Vec<Member>,
     context: Option<Context>,
     allows_guests: bool,
+    allows_recording: bool,
 }
 
 impl NewMeeting {
@@ -58,6 +59,7 @@ impl NewMeeting {
             members: Vec::new(),
             context: None,
             allows_guests: false,
+            allows_recording: false,
         }
     }
 
@@ -83,6 +85,13 @@ impl NewMeeting {
     /// The meeting with guest links, which its hosts hand out.
     pub const fn letting_guests_in(mut self) -> Self {
         self.allows_guests = true;
+        self
+    }
+
+    /// The meeting with recordings, which its hosts start and stop; each attendee is recorded only with their own
+    /// consent.
+    pub const fn allowing_recording(mut self) -> Self {
+        self.allows_recording = true;
         self
     }
 }
@@ -118,7 +127,8 @@ pub async fn schedule(by: Member, meeting: NewMeeting) -> laravel::Result<Meetin
             .set("title", meeting.title.as_str())
             .set("starts_at", meeting.starts_at)
             .set("ends_at", meeting.ends_at)
-            .set("allows_guests", meeting.allows_guests);
+            .set("allows_guests", meeting.allows_guests)
+            .set("allows_recording", meeting.allows_recording);
         if let Some(context) = &meeting.context {
             row = row.set("context_kind", context.kind()).set("context_id", context.id());
         }

@@ -1,7 +1,8 @@
 //! Consents to a recording or a transcript: each attendee gives their own, and may withdraw it.
 //!
-//! A recording or a transcript of a meeting needs the consent of everyone in it (§ 201 StGB, Art. 6 and 7 GDPR). The
-//! package keeps who consented to what and when, and when they withdrew; what is recorded with them comes later.
+//! Whoever is recorded or whose words are written down consents first (§ 201 StGB, Art. 6 and 7 GDPR), and who doesn't
+//! takes part all the same. The package keeps who consented to what and when, who declined, and who withdrew. A
+//! track is recorded only with a [`Consented`], which only a consent kept here makes.
 
 use laravel::Enum;
 use laravel::db::{self, FromRow, col, values};
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::attending::{members_of, participant};
 use crate::events::ConsentChanged;
 use crate::locking::{ATTEMPTS, locked, now, still_running};
+use crate::recordings::{self, SyncRecording};
 use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
 use crate::{Attendee, GuestId, MeetingId};
 
@@ -24,6 +26,20 @@ pub enum ConsentKind {
     Recording,
     /// That what they say is written down.
     Transcript,
+}
+
+/// What an attendee answered when asked for their consent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingConsentAnswer"))]
+pub enum ConsentAnswer {
+    /// They consented.
+    Given,
+    /// They declined.
+    Declined,
+    /// They consented, and withdrew it.
+    Withdrawn,
 }
 
 /// A consent given and not withdrawn.
@@ -65,30 +81,58 @@ fn columns(attendee: Attendee) -> laravel::Result<(AttendeeKind, i64)> {
 }
 
 #[derive(FromRow)]
-struct ConsentRow {
+pub(crate) struct ConsentRow {
+    pub(crate) id: i64,
     attendee_kind: AttendeeKind,
     attendee_id: i64,
     kind: ConsentKind,
-    given_at: Timestamp,
+    given_at: Option<Timestamp>,
+    withdrawn_at: Option<Timestamp>,
 }
 
 impl ConsentRow {
-    const fn into_consent(self) -> Consent {
-        let attendee = match self.attendee_kind {
+    pub(crate) const fn attendee(&self) -> Attendee {
+        match self.attendee_kind {
             AttendeeKind::Person => Attendee::Member(member_from(MemberKind::Person, self.attendee_id)),
             AttendeeKind::Agent => Attendee::Member(member_from(MemberKind::Agent, self.attendee_id)),
             AttendeeKind::Guest => Attendee::Guest(GuestId::new(self.attendee_id)),
-        };
-        Consent {
-            attendee,
-            kind: self.kind,
-            given_at: self.given_at,
+        }
+    }
+
+    const fn answer(&self) -> ConsentAnswer {
+        match (self.given_at, self.withdrawn_at) {
+            (Some(_), None) => ConsentAnswer::Given,
+            (Some(_), Some(_)) => ConsentAnswer::Withdrawn,
+            (None, _) => ConsentAnswer::Declined,
         }
     }
 }
 
+/// The proof that an attendee consented to be recorded, which recording their track takes.
+///
+/// Only the package makes one, from a consent it read as given and not withdrawn: a track nobody consented to doesn't
+/// compile.
+#[derive(Debug)]
+pub struct Consented {
+    consent_id: i64,
+    attendee: Attendee,
+}
+
+impl Consented {
+    /// Who consented.
+    #[must_use]
+    pub const fn attendee(&self) -> Attendee {
+        self.attendee
+    }
+
+    pub(crate) const fn consent_id(&self) -> i64 {
+        self.consent_id
+    }
+}
+
 /// `attendee` consents to `kind` in the meeting `id`, which they take part in or a host let them into as a guest.
-/// Consenting again changes nothing.
+///
+/// Consenting again changes nothing. While the meeting is recorded, their track is recorded from now on.
 ///
 /// # Errors
 ///
@@ -98,18 +142,29 @@ impl ConsentRow {
 pub async fn give_consent(id: MeetingId, attendee: Attendee, kind: ConsentKind) -> laravel::Result<()> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
-        attending(&meeting, attendee).await?;
+        laravel::abort_unless(is_attending(id, attendee).await?, 404)?;
         still_running(&meeting)?;
-        let (attendee_kind, attendee_id) = columns(attendee)?;
-        let row = consent_of(id, attendee, kind)?;
-        let now = now()?;
-        if let Some(kept) = row.clone().first::<ConsentRowState>().await? {
-            if kept.withdrawn_at.is_none() {
-                return Ok(());
-            }
-            row.update(values! { given_at: now, withdrawn_at: None::<Timestamp> })
+        if !keep_given(id, attendee, kind).await? {
+            return Ok(());
+        }
+        changed(&meeting, attendee, kind, ConsentAnswer::Given).await?;
+        recordings::sync_if_running(id).await
+    })
+    .await
+}
+
+/// Keeps that `attendee` consents to `kind` from now on; false when they did already.
+async fn keep_given(id: MeetingId, attendee: Attendee, kind: ConsentKind) -> laravel::Result<bool> {
+    let now = now()?;
+    let row = consent_of(id, attendee, kind)?;
+    match row.clone().first::<ConsentRow>().await? {
+        Some(kept) if kept.answer() == ConsentAnswer::Given => return Ok(false),
+        Some(_) => {
+            row.update(values! { given_at: now, declined_at: None::<Timestamp>, withdrawn_at: None::<Timestamp> })
                 .await?;
-        } else {
+        }
+        None => {
+            let (attendee_kind, attendee_id) = columns(attendee)?;
             db::table("meeting_consents")
                 .insert(values! {
                     meeting_id: id,
@@ -120,49 +175,154 @@ pub async fn give_consent(id: MeetingId, attendee: Attendee, kind: ConsentKind) 
                 })
                 .await?;
         }
-        changed(&meeting, attendee, kind, true).await
-    })
-    .await
+    }
+    Ok(true)
 }
 
-/// `attendee` withdraws their consent to `kind` in the meeting `id`; a consent not given stays as it is. It may be
-/// withdrawn after the meeting, too.
+/// Keeps the consents a guest of `meeting` gave when they asked to join, before a host lets them in.
+pub(crate) async fn give_on_arrival(
+    meeting: &MeetingRow,
+    guest: GuestId,
+    kinds: &[ConsentKind],
+) -> laravel::Result<()> {
+    let attendee = Attendee::Guest(guest);
+    for kind in kinds {
+        if keep_given(meeting.id, attendee, *kind).await? {
+            changed(meeting, attendee, *kind, ConsentAnswer::Given).await?;
+        }
+    }
+    Ok(())
+}
+
+/// `attendee` says no to `kind` in the meeting `id`: a consent they gave is withdrawn, after the meeting too, and one
+/// they were never asked for or haven't answered is declined. Saying no again changes nothing.
+///
+/// Withdrawing the consent to a recording stops their track, and marks everything recorded of them in this meeting
+/// as withdrawn.
 ///
 /// # Errors
 ///
-/// - `404` when the meeting isn't there or `attendee` isn't in it.
+/// - `404` when the meeting isn't there, or `attendee` isn't in it and never answered.
 /// - The database's error.
 pub async fn withdraw_consent(id: MeetingId, attendee: Attendee, kind: ConsentKind) -> laravel::Result<()> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
-        attending(&meeting, attendee).await?;
-        let withdrawn = consent_of(id, attendee, kind)?
-            .filter(col("withdrawn_at").is_null())
-            .update(values! { withdrawn_at: now()? })
-            .await?;
-        if withdrawn == 0 {
-            return Ok(());
+        may_withdraw(id, attendee).await?;
+        let now = now()?;
+        let row = consent_of(id, attendee, kind)?;
+        let answer = match row.clone().first::<ConsentRow>().await? {
+            Some(kept) if kept.answer() == ConsentAnswer::Given => {
+                row.update(values! { withdrawn_at: now }).await?;
+                if kind == ConsentKind::Recording {
+                    recordings::withdraw_tracks(kept.id, now).await?;
+                }
+                ConsentAnswer::Withdrawn
+            }
+            None if meeting.ended_at.is_none() => {
+                let (attendee_kind, attendee_id) = columns(attendee)?;
+                db::table("meeting_consents")
+                    .insert(values! {
+                        meeting_id: id,
+                        attendee_kind: attendee_kind,
+                        attendee_id: attendee_id,
+                        kind: kind,
+                        declined_at: now,
+                    })
+                    .await?;
+                ConsentAnswer::Declined
+            }
+            _ => return Ok(()),
+        };
+        changed(&meeting, attendee, kind, answer).await?;
+        if kind == ConsentKind::Recording && answer == ConsentAnswer::Withdrawn {
+            SyncRecording::of(id).dispatch().await?;
         }
-        changed(&meeting, attendee, kind, false).await
+        Ok(())
     })
     .await
 }
 
-/// The consents given in the meeting `id` and not withdrawn, in the order they were given.
-pub(crate) async fn consents_in(id: MeetingId) -> laravel::Result<Vec<Consent>> {
-    let rows: Vec<ConsentRow> = db::table("meeting_consents")
+/// The answers to the question for a consent in the meeting `id`, in the order they were first kept.
+pub(crate) async fn answers_in(id: MeetingId) -> laravel::Result<Vec<ConsentRow>> {
+    db::table("meeting_consents")
         .filter(col("meeting_id").eq(id))
-        .filter(col("withdrawn_at").is_null())
-        .order_by(col("given_at").asc())
         .order_by(col("id").asc())
         .get()
-        .await?;
-    Ok(rows.into_iter().map(ConsentRow::into_consent).collect())
+        .await
 }
 
-#[derive(FromRow)]
-struct ConsentRowState {
-    withdrawn_at: Option<Timestamp>,
+/// Those of `answers` that are consents given and not withdrawn.
+pub(crate) fn given(answers: &[ConsentRow]) -> Vec<Consent> {
+    answers
+        .iter()
+        .filter(|row| row.answer() == ConsentAnswer::Given)
+        .filter_map(|row| {
+            Some(Consent {
+                attendee: row.attendee(),
+                kind: row.kind,
+                given_at: row.given_at?,
+            })
+        })
+        .collect()
+}
+
+/// What `attendee` answered for `kind`; nothing while they haven't.
+pub(crate) fn answer_of(answers: &[ConsentRow], attendee: Attendee, kind: ConsentKind) -> Option<ConsentAnswer> {
+    answers
+        .iter()
+        .find(|row| row.kind == kind && row.attendee() == attendee)
+        .map(ConsentRow::answer)
+}
+
+/// The proofs of everyone who consents to be recorded and is still in the meeting `id`.
+pub(crate) async fn consenting(id: MeetingId) -> laravel::Result<Vec<Consented>> {
+    let members = members_of(id).await?;
+    let guests: Vec<GuestId> = admitted_guests(id).pluck("id").await?;
+    Ok(answers_in(id)
+        .await?
+        .iter()
+        .filter(|row| row.kind == ConsentKind::Recording && row.answer() == ConsentAnswer::Given)
+        .filter(|row| match row.attendee() {
+            Attendee::Member(member) => members.contains(&member),
+            Attendee::Guest(guest) => guests.contains(&guest),
+        })
+        .map(|row| Consented {
+            consent_id: row.id,
+            attendee: row.attendee(),
+        })
+        .collect())
+}
+
+/// Who gave the consent `consent_id`.
+pub(crate) async fn attendee_of(consent_id: i64) -> laravel::Result<Option<Attendee>> {
+    let row: Option<ConsentRow> = db::table("meeting_consents")
+        .filter(col("id").eq(consent_id))
+        .first()
+        .await?;
+    Ok(row.map(|row| row.attendee()))
+}
+
+/// `404` unless `attendee` is in the meeting `id`, or answered a question for a consent in it: who left or was taken
+/// out withdraws all the same.
+pub(crate) async fn may_withdraw(id: MeetingId, attendee: Attendee) -> laravel::Result<()> {
+    let answered = is_attending(id, attendee).await? || {
+        let (kind, attendee_id) = columns(attendee)?;
+        db::table("meeting_consents")
+            .filter(col("meeting_id").eq(id))
+            .filter(col("attendee_kind").eq(kind))
+            .filter(col("attendee_id").eq(attendee_id))
+            .exists()
+            .await?
+    };
+    laravel::abort_unless(answered, 404)
+}
+
+/// The guests a host let into the meeting `id` and didn't turn away.
+fn admitted_guests(id: MeetingId) -> db::Builder {
+    db::table("meeting_guests")
+        .filter(col("meeting_id").eq(id))
+        .filter(col("admitted_at").is_not_null())
+        .filter(col("turned_away_at").is_null())
 }
 
 /// The row of `attendee`'s consent to `kind` in the meeting `id`.
@@ -175,30 +335,33 @@ fn consent_of(id: MeetingId, attendee: Attendee, kind: ConsentKind) -> laravel::
         .filter(col("kind").eq(kind)))
 }
 
-/// `404` unless `attendee` takes part in `meeting`, or is a guest a host let in.
-async fn attending(meeting: &MeetingRow, attendee: Attendee) -> laravel::Result<()> {
-    let is_there = match attendee {
-        Attendee::Member(member) => participant(meeting.id, member).await?.is_some(),
-        Attendee::Guest(guest) => {
-            db::table("meeting_guests")
-                .filter(col("id").eq(guest))
-                .filter(col("meeting_id").eq(meeting.id))
-                .filter(col("admitted_at").is_not_null())
-                .filter(col("turned_away_at").is_null())
-                .exists()
-                .await?
-        }
-    };
-    laravel::abort_unless(is_there, 404)
+/// Whether `attendee` takes part in the meeting `id`, or is a guest a host let in.
+async fn is_attending(id: MeetingId, attendee: Attendee) -> laravel::Result<bool> {
+    match attendee {
+        Attendee::Member(member) => Ok(participant(id, member).await?.is_some()),
+        Attendee::Guest(guest) => admitted_guests(id).filter(col("id").eq(guest)).exists().await,
+    }
 }
 
-async fn changed(meeting: &MeetingRow, attendee: Attendee, kind: ConsentKind, given: bool) -> laravel::Result<()> {
+async fn changed(
+    meeting: &MeetingRow,
+    attendee: Attendee,
+    kind: ConsentKind,
+    answer: ConsentAnswer,
+) -> laravel::Result<()> {
+    // That someone declined is theirs alone to know: the others only see that they aren't recorded.
+    let recipients = match (answer, attendee) {
+        (ConsentAnswer::Declined, Attendee::Member(member)) => vec![member],
+        (ConsentAnswer::Declined, Attendee::Guest(_)) => Vec::new(),
+        _ => members_of(meeting.id).await?,
+    };
     ConsentChanged {
         meeting_id: meeting.id,
         attendee,
         kind,
-        given,
-        recipients: members_of(meeting.id).await?,
+        given: answer == ConsentAnswer::Given,
+        answer,
+        recipients,
     }
     .dispatch()
     .await

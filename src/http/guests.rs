@@ -14,7 +14,7 @@ use crate::guests::name_error;
 use crate::http::consent_kind_argument;
 use crate::messages::{GUEST_CONSENT_REQUIRED, GUEST_LINK_DURATION, GUEST_LINK_EXPIRED};
 use crate::refused::invalid;
-use crate::{Attendee, Guest, GuestId, GuestName, GuestState, Joined, MeetingId};
+use crate::{Attendee, ConsentKind, Guest, GuestId, GuestName, GuestState, Joined, MeetingId};
 
 /// The longest a guest link lasts: a week.
 pub const MAX_GUEST_LINK_HOURS: i64 = 168;
@@ -74,12 +74,12 @@ pub(crate) async fn show(Params(id): Params<MeetingId>, request: Request) -> lar
     }
     match request.validate_signature(&[]) {
         Ok(()) => {}
-        Err(InvalidSignature::Expired) => return Ok(guest(None, &request, Some(LobbyClosed::Expired))),
+        Err(InvalidSignature::Expired) => return guest(None, &request, Some(LobbyClosed::Expired)).await,
         Err(_) => return Err(laravel::abort(403)),
     }
     let meeting = crate::guests::meeting_behind_link(id).await?;
     let closed = meeting.ended_at.is_some().then_some(LobbyClosed::Ended);
-    Ok(guest(Some(meeting.into_meeting()?), &request, closed))
+    guest(Some(meeting.into_meeting()?), &request, closed).await
 }
 
 /// What a guest gives when they arrive.
@@ -91,6 +91,8 @@ pub(crate) struct ArrivalInput {
     /// That they read the privacy notice.
     #[validate(required)]
     consent: bool,
+    /// Whether they consent to be recorded; nobody has to.
+    recording: Option<bool>,
 }
 
 /// Where a guest stands, and their own addresses.
@@ -106,12 +108,20 @@ pub(crate) struct Arrived {
 pub(crate) async fn store(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Created<Arrived>> {
     signed(&request)?;
     crate::meeting_for_guests(id).await?;
-    let ArrivalInput { name, consent } = request.parse()?;
+    let ArrivalInput {
+        name,
+        consent,
+        recording,
+    } = request.parse()?;
     let name = GuestName::parse(&name).map_err(name_error)?;
     if !consent {
         return Err(invalid("consent", GUEST_CONSENT_REQUIRED));
     }
-    let guest = crate::arrive(id, name).await?;
+    let consents: &[ConsentKind] = match recording {
+        Some(true) => &[ConsentKind::Recording],
+        _ => &[],
+    };
+    let guest = crate::arrive(id, name, consents).await?;
     let until = laravel::now().timestamp() + GUEST_ADDRESS_HOURS.hours();
     let own = (id.get(), guest.id.get());
     Ok(Created(Arrived {
@@ -148,18 +158,18 @@ pub(crate) async fn store_token(
     Ok(Json(crate::guest_join(id, guest).await?))
 }
 
-/// A consent a guest gives or withdraws.
+/// A consent a guest gives, declines or withdraws.
 #[laravel::input]
 pub(crate) struct ConsentInput {
     /// `recording` or `transcript`.
     #[validate(required)]
     kind: String,
-    /// Whether they give it or withdraw it.
+    /// Whether they give it, or decline or withdraw it.
     #[validate(required)]
     given: bool,
 }
 
-/// `PUT /guests/{meeting}/{guest}/consents`: the guest gives or withdraws a consent.
+/// `PUT /guests/{meeting}/{guest}/consents`: the guest gives, declines or withdraws a consent.
 pub(crate) async fn update_consent(
     Params((id, guest)): Params<(MeetingId, GuestId)>,
     request: Request,

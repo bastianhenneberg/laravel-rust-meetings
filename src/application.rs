@@ -25,6 +25,9 @@ pub enum MeetingAbility {
     InviteGuests,
     /// Act as a host in every meeting they take part in.
     Moderate,
+    /// Schedule meetings that may be recorded, and start and stop the recording in those they host. Nobody is
+    /// recorded without their own consent, whoever may record.
+    Record,
     /// Write in the chat of the meetings they take part in, and see it beside the room: an application with a chat
     /// answers it as it answers whether someone may use that.
     Chat,
@@ -104,12 +107,14 @@ impl<T: MeetingDirectory> AnyDirectory for T {
 #[derive(Clone, Default)]
 pub(crate) struct Application {
     directory: Option<Arc<dyn AnyDirectory>>,
+    privacy_notice: Option<Arc<str>>,
 }
 
 impl fmt::Debug for Application {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Application")
             .field("directory", &self.directory.is_some())
+            .field("privacy_notice", &self.privacy_notice)
             .finish()
     }
 }
@@ -117,6 +122,16 @@ impl fmt::Debug for Application {
 impl Application {
     pub(crate) fn with_directory(&mut self, directory: impl MeetingDirectory) {
         self.directory = Some(Arc::new(directory));
+    }
+
+    pub(crate) fn with_privacy_notice(&mut self, url: String) {
+        self.privacy_notice = Some(url.into());
+    }
+
+    /// The address of the application's privacy notice, for the pages.
+    #[cfg(feature = "ui")]
+    pub(crate) fn privacy_notice(&self) -> Option<String> {
+        self.privacy_notice.as_deref().map(str::to_owned)
     }
 
     /// A validation error (`422`) under `field` unless `by` may invite every one of `members` but themselves.

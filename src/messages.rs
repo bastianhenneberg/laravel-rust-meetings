@@ -49,6 +49,13 @@ laravel_rust_support::messages! {
     /// The refusal of a host who would take out the meeting's last host.
     LAST_HOST = "A meeting keeps at least one host.";
 
+    /// The refusal of a recording in a meeting that was scheduled without, or of a call or a huddle.
+    RECORDING_NOT_ALLOWED = "This meeting was scheduled without recording.";
+    /// The answer to a recording on a media server that isn't set up to record.
+    RECORDING_NOT_SET_UP = "Recording isn't possible right now.";
+    /// The answer to a recording before anyone joined the meeting.
+    MEETING_NOT_STARTED = "Nobody has joined this meeting yet.";
+
     /// The description of the MCP tool `meetings_list`.
     TOOL_MEETINGS_LIST = "Lists the meetings of the token's holder, the open ones, those that have ended, or those that run now, newest first.";
     /// The description of the MCP tool `meeting_get`.
@@ -77,8 +84,12 @@ laravel_rust_support::messages! {
     TOOL_MEETING_GUEST_ADMIT = "Lets a waiting guest into a meeting, as a host.";
     /// The description of the MCP tool `meeting_guest_turn_away`.
     TOOL_MEETING_GUEST_TURN_AWAY = "Turns a waiting guest away, as a host.";
+    /// The description of the MCP tool `meeting_recording_start`.
+    TOOL_MEETING_RECORDING_START = "Starts recording a meeting, as a host: everyone in it is told, and only those who consent are recorded.";
+    /// The description of the MCP tool `meeting_recording_stop`.
+    TOOL_MEETING_RECORDING_STOP = "Stops recording a meeting, as a host; the meeting goes on.";
     /// The description of the MCP tool `meeting_consent_give`.
     TOOL_MEETING_CONSENT_GIVE = "Gives the holder's consent to a recording or a transcript of a meeting.";
     /// The description of the MCP tool `meeting_consent_withdraw`.
-    TOOL_MEETING_CONSENT_WITHDRAW = "Withdraws the holder's consent to a recording or a transcript of a meeting.";
+    TOOL_MEETING_CONSENT_WITHDRAW = "Declines a recording or a transcript of a meeting for the holder, or withdraws the consent they gave.";
 }
