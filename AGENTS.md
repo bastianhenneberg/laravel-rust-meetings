@@ -65,7 +65,9 @@ When skills disagree, the Laravel for Rust skills win for anything the framework
   in `tests/meetings/concurrency.rs` run changes at the same time on each database, in CI and with
   `scripts/concurrency.sh`. A route and an MCP tool check the rights and the meeting before they read their input.
 - Nobody is recorded without a `Consented`, and nothing starts before the room shows that it is recorded. What is
-  recorded follows the database through `SyncRecording` alone; no other code starts or stops a capture.
+  recorded follows the database through `SyncRecording` alone; no other code starts or stops a capture. Stopping comes
+  first in it and waits for no other step. A request whose answer got lost isn't one that was refused: its row and file
+  name stay. No token of a browser may administer a room.
 - What a change means for the media server runs in a queued job after the commit, never in the request's transaction.
 - The database checks each kind column against the variants of its enum. A new variant of `MeetingKind`, `Role`,
   `CallState`, `ConsentKind` or `RecordingState` comes with a new migration that replaces the check; the old migrations

@@ -8,7 +8,7 @@ use laravel::time::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::attending::{Ending, answered, end_now, participant_rows_ringing};
-use crate::locking::{ATTEMPTS, locked, now};
+use crate::locking::{ATTEMPTS, locked_if_there, now};
 use crate::media::{Media, RoomName};
 use crate::{Attendee, CallState, MeetingId, MeetingKind};
 
@@ -40,10 +40,8 @@ impl MarkMissed {
     async fn handle(self) -> laravel::Result<()> {
         let id = self.meeting_id;
         db::transaction_with_attempts(ATTEMPTS, async move |_| {
-            let meeting = match locked(id).await {
-                Ok(meeting) => meeting,
-                Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(()),
-                Err(error) => return Err(error),
+            let Some(meeting) = locked_if_there(id).await? else {
+                return Ok(());
             };
             if meeting.ended_at.is_some() {
                 return Ok(());
@@ -99,10 +97,8 @@ impl EndScheduled {
     async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
         let id = self.meeting_id;
         let early = db::transaction_with_attempts(ATTEMPTS, async move |_| {
-            let meeting = match locked(id).await {
-                Ok(meeting) => meeting,
-                Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(None),
-                Err(error) => return Err(error),
+            let Some(meeting) = locked_if_there(id).await? else {
+                return Ok(None);
             };
             let now = now()?;
             if meeting.ended_at.is_some() {

@@ -18,7 +18,7 @@ use laravel::http::client;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::media::{
@@ -156,9 +156,9 @@ impl LiveKit {
         Ok((token, expires_at))
     }
 
-    /// Calls `method` of LiveKit's `service` with `body`, signed for `video`: its answer, or nothing for a `404`, such
-    /// as for a room that isn't open.
-    async fn ask(&self, service: &str, method: &str, video: Value, body: Value) -> laravel::Result<Option<Value>> {
+    /// Calls `method` of LiveKit's `service` with `body`, signed for `video`: the text of its answer, or nothing for a
+    /// `404`, such as for a room that isn't open.
+    async fn call(&self, service: &str, method: &str, video: Value, body: Value) -> laravel::Result<Option<String>> {
         let (token, _) = self.sign("", None, video, ADMIN_TOKEN_SECONDS)?;
         let response = client::post(format!("{}/twirp/livekit.{service}/{method}", self.api_url))
             .token(token)
@@ -173,13 +173,26 @@ impl LiveKit {
             return Ok(None);
         }
         if response.successful() {
-            return Ok(Some(serde_json::from_str(&response.text()).unwrap_or(Value::Null)));
+            return Ok(Some(response.text().into_owned()));
         }
         Err(laravel::Error::msg(format!(
             "LiveKit's {method} answered {}: {}",
             response.status(),
             response.text().chars().take(200).collect::<String>()
         )))
+    }
+
+    /// What `method` answers, as [`call`](Self::call) asks it. An answer that can't be read is an error: taken for an
+    /// empty one, it would say that nobody is there or that nothing is recorded.
+    async fn ask(&self, service: &str, method: &str, video: Value, body: Value) -> laravel::Result<Option<Value>> {
+        let Some(text) = self.call(service, method, video, body).await? else {
+            return Ok(None);
+        };
+        serde_json::from_str::<Map<String, Value>>(&text)
+            .map(|answer| Some(Value::Object(answer)))
+            .map_err(|error| {
+                laravel::Error::msg(format!("LiveKit's {method} gave an answer that can't be read: {error}"))
+            })
     }
 }
 
@@ -212,6 +225,9 @@ const fn source_name(source: Source) -> &'static str {
 }
 
 /// The `video` grant of a join token, as LiveKit's `VideoGrant` names its fields.
+///
+/// Nobody gets `roomAdmin`, a host neither: with it their browser could take the notice that the meeting is recorded
+/// out of the room. What a host decides, the package checks and tells LiveKit itself.
 fn video_grant(room: &RoomName, grants: &Grants) -> Value {
     let sources: Vec<&str> = grants.publish.iter().copied().map(source_name).collect();
     json!({
@@ -221,7 +237,6 @@ fn video_grant(room: &RoomName, grants: &Grants) -> Value {
         "canPublishSources": sources,
         "canSubscribe": grants.subscribe,
         "canPublishData": grants.publish_data,
-        "roomAdmin": grants.moderate,
     })
 }
 
@@ -245,7 +260,7 @@ impl MediaServer for LiveKit {
     }
 
     async fn open_room(&self, room: &RoomName, options: &RoomOptions) -> laravel::Result<()> {
-        self.ask(
+        self.call(
             "RoomService",
             "CreateRoom",
             json!({ "roomCreate": true }),
@@ -260,7 +275,7 @@ impl MediaServer for LiveKit {
     }
 
     async fn close_room(&self, room: &RoomName) -> laravel::Result<()> {
-        self.ask(
+        self.call(
             "RoomService",
             "DeleteRoom",
             json!({ "roomCreate": true }),
@@ -271,7 +286,7 @@ impl MediaServer for LiveKit {
     }
 
     async fn remove(&self, room: &RoomName, attendee: Attendee) -> laravel::Result<()> {
-        self.ask(
+        self.call(
             "RoomService",
             "RemoveParticipant",
             json!({ "roomAdmin": true, "room": room.as_str() }),
@@ -307,7 +322,7 @@ impl MediaServer for LiveKit {
     }
 
     async fn announce(&self, room: &RoomName, notice: &RoomNotice) -> laravel::Result<()> {
-        self.ask(
+        self.call(
             "RoomService",
             "UpdateRoomMetadata",
             json!({ "roomAdmin": true, "room": room.as_str() }),
@@ -370,11 +385,13 @@ impl MediaServer for LiveKit {
                 json!({ "room_name": room.as_str(), "active": true }),
             )
             .await?;
-        Ok(listed(answer.as_ref(), "items").filter_map(capture_of).collect())
+        // A `404` isn't an empty list but a server without the service: what it records isn't known.
+        let answer = answer.ok_or_else(|| laravel::Error::msg("LiveKit's Egress service isn't there"))?;
+        Ok(listed(Some(&answer), "items").filter_map(capture_of).collect())
     }
 
     async fn stop_recording(&self, capture: &CaptureId) -> laravel::Result<()> {
-        self.ask(
+        self.call(
             "Egress",
             "StopEgress",
             json!({ "roomRecord": true }),

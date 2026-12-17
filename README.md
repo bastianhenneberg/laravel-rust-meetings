@@ -76,13 +76,15 @@ and lasting 1 to 168 hours, 24 without. A guest needs no account:
 1. The link shows the meeting's title. After it ran out, it answers `410 Gone` with `GUEST_LINK_EXPIRED`; a link that
    was changed answers `403`.
 2. The guest gives a name (`GuestName`: 1 to 80 characters, no control characters, nothing that turns the text
-   around) and confirms the privacy notice, and waits. The hosts hear of them (`GuestWaiting`).
+   around), agrees that their name, sound and picture are shared, having read the privacy notice if there is one, and
+   waits. The hosts hear of them (`GuestWaiting`).
 3. A host lets them in (`admit`) or turns them away (`turn_away`), which also takes them out of the room.
 4. The guest asks where they stand and fetches a token through addresses of their own, signed for them, for 12 hours.
 
 The lobby is the package's, not the media server's: a guest gets a token for the room only once a host let them in, so
 someone waiting sees nothing of the room, not even who is there. A guest may send camera and microphone, not their
-screen, and moderates nothing.
+screen. Nobody's token moderates the room, a host's neither: the package checks who takes someone out or ends the
+meeting and tells the media server itself, so no browser can take the notice of a recording out of the room.
 
 ## Consents
 
@@ -111,22 +113,42 @@ A host records the sound of a scheduled meeting that allows it: `start_recording
   that ended included (`meeting_recording_tracks.withdrawn_at`). This version doesn't read, encrypt or delete the
   recorded files: until a later one does, the application deletes the files of the tracks marked so. The pages say
   that they are marked for deletion, not that they are gone.
-- **Leaving, being taken out or turned away, the end of the meeting and an empty room** stop what they concern.
+- **Leaving, being taken out or turned away, the end of the meeting and an empty room** stop what they concern. So does
+  [an account that is deleted](#deleted-accounts).
+- **Stopping waits for nothing.** A notice the room can't be shown keeps a track from starting, never from stopping.
 
 What should be recorded is in the database, and the job `SyncRecording` brings the media server in line with it after
-every change. The job `SweepRecordings` does the same every five minutes for each running recording and open track, so
-a webhook that never came leaves none open: a track the media server no longer records is over, one it never answered
-for is asked for again after a minute, and one that is still open a day after its recording ended has failed. When the
-media server can't record, the hosts hear `RecordingUnavailable`, and the meeting goes on. Run the scheduler
-(`schedule:run` or `schedule:work`) beside the queue worker.
+every change. The job `SweepRecordings` does the same every five minutes for each running recording and open track, so a
+webhook that never came leaves none open: a track the media server no longer records is over, one it never answered for
+is asked for again after a minute, and one that is still open a day after its recording ended has failed. Each request
+is a row with a file name of its own, also one that was refused or whose answer got lost: the media server may have
+written the file all the same, and a withdrawal marks it like the others. When the media server can't record, the hosts
+hear `RecordingUnavailable`, and the meeting goes on. Run the scheduler (`schedule:run` or `schedule:work`) beside the
+queue worker.
 
 With LiveKit, its service Egress records: `LiveKit::recording_into(folder)` names the folder as Egress sees it, and each
-track becomes one Ogg file with a random name in it. Without `recording_into`, `start_recording` answers `409` and the
-pages offer no recording. Another media server implements the trait's methods for recording, which by default say that
-it can't.
+track becomes one Ogg file with a random name in it. Without `recording_into`, `start_recording` answers `409`, no
+meeting is scheduled that allows a recording (`422` under `allows_recording`), and the pages offer none. Another media
+server implements the trait's methods for recording, which by default say that it can't.
 
 A meeting that was recorded can't be deleted from the database while its recordings are there
-(`ON DELETE RESTRICT`), so no file loses the row that says whose it is. The package deletes no meetings itself.
+(`ON DELETE RESTRICT`), so no file loses the row that says whose it is. The package itself deletes a meeting only when
+its last participant's account is gone, and never one that was recorded.
+
+## Deleted accounts
+
+Wherever the application deletes an account, of a person or an agent, it dispatches the job `ForgetMember` in the same
+transaction, as it does the chat's:
+
+```rust,ignore
+laravel_rust_meetings::ForgetMember::new(Member::Person(user.id)).dispatch().await?;
+```
+
+It counts as withdrawing every consent the member gave: their tracks stop, none starts again, and all that was recorded
+of them is marked as withdrawn, in meetings that are over, too. They leave every meeting, and the media server takes
+them out of a room they are in. Where they were the last host, whoever was invited first takes over. A meeting nobody is
+left in ends and is deleted with its guests, unless it was recorded. The rows of their consents stay as the record of
+when they were given and withdrawn, with the key of an account that is gone and no name.
 
 ## The media server
 

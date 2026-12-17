@@ -102,6 +102,13 @@ pub fn create_app() -> Application {
     configure().create()
 }
 
+/// The application on a media server without its recording service.
+pub fn create_app_that_cant_record() -> Application {
+    configure_meetings(MeetingsServiceProvider::on(FakeMedia { records: false }).directory(Directory))
+        .refresh_database()
+        .create()
+}
+
 /// An account of the application, which may do with meetings what its `abilities` name, such as `Use,Schedule`.
 #[model]
 #[derive(Authenticatable)]
@@ -257,7 +264,7 @@ impl MeetingDirectory for Directory {
     }
 }
 
-/// What the fake media server was asked, in order, such as `open <room>` or `token <room> p:1 publish=4 moderate`.
+/// What the fake media server was asked, in order, such as `open <room>` or `token <room> p:1 publish=4`.
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The signature the fake media server's webhooks carry.
@@ -285,6 +292,10 @@ pub struct FakeRoom {
     pub refuses: Option<&'static str>,
     /// Who withdraws their consent in which meeting while the next recording is being started.
     pub withdraws: Option<(MeetingId, Attendee)>,
+    /// Whether it records the next track and its answer gets lost on the way.
+    pub loses_answer: bool,
+    /// The files it wrote.
+    pub files: Vec<String>,
     started: usize,
 }
 
@@ -312,6 +323,16 @@ pub struct FakeMedia {
     pub records: bool,
 }
 
+impl FakeMedia {
+    /// An error for `step` in `room`, when a test wants one or there is no recording service to ask.
+    fn refused(&self, room: &str, step: &str) -> laravel::Result<()> {
+        if !self.records {
+            return Err(laravel::Error::msg("the fake has no recording service"));
+        }
+        refused(room, step)
+    }
+}
+
 impl MediaServer for FakeMedia {
     fn join_token(
         &self,
@@ -320,8 +341,7 @@ impl MediaServer for FakeMedia {
         name: &str,
         grants: &Grants,
     ) -> impl Future<Output = laravel::Result<JoinToken>> + Send {
-        let moderate = if grants.moderate { " moderate" } else { "" };
-        let line = format!("token {room} {attendee} publish={}{moderate}", grants.publish.len());
+        let line = format!("token {room} {attendee} publish={}", grants.publish.len());
         asked().push(line.clone());
         let expires_at = Timestamp::now() + laravel_rust_meetings::JOIN_TOKEN_SECONDS.seconds();
         std::future::ready(Ok(JoinToken::new(
@@ -351,7 +371,7 @@ impl MediaServer for FakeMedia {
     }
 
     fn announce(&self, room: &RoomName, notice: &RoomNotice) -> impl Future<Output = laravel::Result<()>> + Send {
-        std::future::ready(refused(room.as_str(), "announce").map(|()| {
+        std::future::ready(self.refused(room.as_str(), "announce").map(|()| {
             asked().push(format!("announce {room} {}", json!(notice)));
             in_room(room.as_str(), |room| room.notice = notice.clone());
         }))
@@ -368,7 +388,7 @@ impl MediaServer for FakeMedia {
         file: &str,
         consent: &Consented,
     ) -> laravel::Result<CaptureId> {
-        refused(room.as_str(), "record")?;
+        self.refused(room.as_str(), "record")?;
         asked().push(format!("record {room} {} {}", track.as_str(), consent.attendee()));
         assert!(file.strip_suffix(".ogg").is_some_and(|name| name.len() == 40), "{file}");
         let withdraws = in_room(room.as_str(), |room| room.withdraws.take());
@@ -376,26 +396,32 @@ impl MediaServer for FakeMedia {
             withdraw_consent(meeting, attendee, ConsentKind::Recording).await?;
         }
         let name = room.as_str().to_owned();
-        Ok(in_room(room.as_str(), |room| {
+        let (id, lost) = in_room(room.as_str(), |room| {
+            room.files.push(file.to_owned());
             room.started += 1;
             let id = CaptureId::new(format!("EG_{name}_{}", room.started));
             room.captures.push(Capture {
                 id: id.clone(),
                 track: track.clone(),
             });
-            id
-        }))
+            (id, std::mem::take(&mut room.loses_answer))
+        });
+        if lost {
+            return Err(laravel::Error::msg("the fake's answer got lost"));
+        }
+        Ok(id)
     }
 
     fn captures(&self, room: &RoomName) -> impl Future<Output = laravel::Result<Vec<Capture>>> + Send {
         std::future::ready(
-            refused(room.as_str(), "captures").map(|()| in_room(room.as_str(), |room| room.captures.clone())),
+            self.refused(room.as_str(), "captures")
+                .map(|()| in_room(room.as_str(), |room| room.captures.clone())),
         )
     }
 
     fn stop_recording(&self, capture: &CaptureId) -> impl Future<Output = laravel::Result<()>> + Send {
         let room = capture.as_str().split('_').nth(1).unwrap_or_default();
-        std::future::ready(refused(room, "stop").map(|()| {
+        std::future::ready(self.refused(room, "stop").map(|()| {
             asked().push(format!("stop {}", capture.as_str()));
             in_room(room, |room| room.captures.retain(|running| running.id != *capture));
         }))

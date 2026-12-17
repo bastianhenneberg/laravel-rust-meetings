@@ -43,6 +43,7 @@ mod consents;
 mod conversation;
 mod creating;
 mod events;
+mod forgetting;
 mod guests;
 mod http;
 mod jobs;
@@ -74,6 +75,7 @@ pub use events::{
     MeetingCreated, MeetingEnded, ParticipantRemoved, RecordingEnded, RecordingStarted, RecordingUnavailable,
     TrackRecordingEnded, TrackRecordingStarted,
 };
+pub use forgetting::ForgetMember;
 pub use guests::{
     GuestName, GuestNameInvalid, MAX_GUEST_NAME_CHARS, admit, arrive, guest_join, guest_state, guests_of,
     meeting_for_guests, turn_away,

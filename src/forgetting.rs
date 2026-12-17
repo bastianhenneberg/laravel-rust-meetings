@@ -1,0 +1,113 @@
+//! Forgetting a member whose account is gone: they leave every meeting, and their consents go with them.
+
+use laravel::db::{self, col, values};
+use laravel::queue::{Queueable, job};
+use laravel_rust_chat::Member;
+
+use crate::attending::{Ending, end_now, hosts_of, members_of, participant, take_out};
+use crate::consents;
+use crate::locking::{ATTEMPTS, locked_if_there};
+use crate::rows::{MeetingRow, is_member};
+use crate::{MeetingId, MeetingKind, Role};
+
+/// Forgets a member whose account the application deleted, in every meeting: for wherever it deletes one, in the same
+/// transaction.
+///
+/// ```ignore
+/// ForgetMember::new(Member::Person(user.id)).dispatch().await?;
+/// ```
+///
+/// - Every consent they gave counts as withdrawn: their tracks stop, none starts again, and all that was recorded of
+///   them is marked as withdrawn, in meetings that are over, too.
+/// - They leave every meeting, and the media server takes them out of a room they are in. When they were the last host
+///   of a meeting that isn't over, whoever was invited first takes over.
+/// - A meeting nobody is left in ends, and so does a call with one person left. It is deleted with its guests, unless
+///   it was recorded: its recordings say whose the files are, and stay.
+///
+/// Running it again changes nothing more, and finishes what a run that failed left.
+#[derive(Debug, Queueable)]
+pub struct ForgetMember {
+    member: Member,
+}
+
+impl ForgetMember {
+    /// The job that forgets `member`.
+    #[must_use]
+    pub const fn new(member: Member) -> Self {
+        Self { member }
+    }
+
+    /// Whom it forgets.
+    #[must_use]
+    pub const fn member(&self) -> Member {
+        self.member
+    }
+}
+
+#[job(name = "meetings.forget_member", tries = 5, backoff = [5.seconds(), 30.seconds(), 2.minutes()])]
+impl ForgetMember {
+    async fn handle(self) -> laravel::Result<()> {
+        let mut result = Ok(());
+        for id in meetings_with(self.member).await? {
+            // One meeting that fails keeps none of the others recording them.
+            result = result.and(forget_in(id, self.member).await);
+        }
+        result
+    }
+}
+
+/// The meetings `member` takes part in or gave a consent in, the newest first: they may be in its room now.
+async fn meetings_with(member: Member) -> laravel::Result<Vec<MeetingId>> {
+    let mut ids: Vec<MeetingId> = db::table("meeting_participants")
+        .filter(is_member(member, "member")?)
+        .pluck("meeting_id")
+        .await?;
+    ids.extend(consents::meetings_consented_in(member).await?);
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids.dedup();
+    Ok(ids)
+}
+
+async fn forget_in(id: MeetingId, member: Member) -> laravel::Result<()> {
+    Box::pin(db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        let Some(meeting) = locked_if_there(id).await? else {
+            return Ok(());
+        };
+        consents::withdraw_all(&meeting, member).await?;
+        if let Some(place) = participant(id, member).await? {
+            if meeting.ended_at.is_none() {
+                take_out(&meeting, &place, member).await?;
+            } else {
+                // Nobody is in its room, and nobody needs to hear of it.
+                db::table("meeting_participants")
+                    .filter(col("id").eq(place.id))
+                    .delete()
+                    .await?;
+            }
+        }
+        go_on_without(&meeting, member).await
+    }))
+    .await
+}
+
+/// Gives `meeting` a host again after `gone` left it, or ends it when that leaves nobody to meet, and deletes it once
+/// nobody is left.
+async fn go_on_without(meeting: &MeetingRow, gone: Member) -> laravel::Result<()> {
+    let left = members_of(meeting.id).await?;
+    if meeting.ended_at.is_none() {
+        if left.is_empty() || (meeting.kind == MeetingKind::Call && left.len() == 1) {
+            end_now(meeting, Ending::By(gone)).await?;
+        } else if hosts_of(meeting.id).await?.is_empty() {
+            db::table("meeting_participants")
+                .filter(col("meeting_id").eq(meeting.id))
+                .filter(is_member(left[0], "member")?)
+                .update(values! { role: Role::Host })
+                .await?;
+        }
+    }
+    let recordings = db::table("meeting_recordings").filter(col("meeting_id").eq(meeting.id));
+    if left.is_empty() && !recordings.exists().await? {
+        db::table("meetings").filter(col("id").eq(meeting.id)).delete().await?;
+    }
+    Ok(())
+}

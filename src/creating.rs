@@ -9,8 +9,8 @@ use serde::Serialize;
 use crate::events::MeetingCreated;
 use crate::jobs::MarkMissed;
 use crate::locking::{ATTEMPTS, lock_on_sqlite, now};
-use crate::media::RoomName;
-use crate::messages::{CALL_TO_ONESELF, ENDS_BEFORE_START, TOO_MANY_INVITED};
+use crate::media::{Media, RoomName};
+use crate::messages::{CALL_TO_ONESELF, ENDS_BEFORE_START, RECORDING_NOT_SET_UP, TOO_MANY_INVITED};
 use crate::refused::invalid;
 use crate::rows::{MeetingRow, columns_of};
 use crate::{CallState, Meeting, MeetingId, MeetingKind, Role};
@@ -112,13 +112,16 @@ pub struct Started {
 /// # Errors
 ///
 /// - A validation error (`422`) under `ends_at` for an end before the start, or under `members` for more than
-///   [`MAX_INVITED_AT_ONCE`] members.
+///   [`MAX_INVITED_AT_ONCE`] members, or under `allows_recording` for a recording the media server isn't set up for.
 /// - The database's error.
 pub async fn schedule(by: Member, meeting: NewMeeting) -> laravel::Result<Meeting> {
     if let (Some(starts_at), Some(ends_at)) = (meeting.starts_at, meeting.ends_at)
         && ends_at <= starts_at
     {
         return Err(invalid("ends_at", ENDS_BEFORE_START));
+    }
+    if meeting.allows_recording && !laravel::resolve::<Media>().await?.can_record() {
+        return Err(invalid("allows_recording", RECORDING_NOT_SET_UP));
     }
     let members = others(by, &meeting.members, "members")?;
     Box::pin(db::transaction_with_attempts(ATTEMPTS, async move |_| {

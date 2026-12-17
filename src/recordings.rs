@@ -2,9 +2,10 @@
 //! track of its own.
 //!
 //! What should be recorded is in the database; the media server does the recording. One job, [`SyncRecording`], brings
-//! the second in line with the first, after every change and every few minutes: it shows everyone in the room that the
-//! meeting is recorded, stops what is recorded without a consent or a running recording, and only then starts what is
-//! missing. It may run twice at once, late, or again after a failure, and ends with the same result.
+//! the second in line with the first, after every change and every few minutes: it stops what is recorded without a
+//! consent or a running recording, whatever else fails, shows everyone in the room that the meeting is recorded, and
+//! only then starts what is missing. It may run twice at once, late, or again after a failure, and ends with the same
+//! result.
 
 use laravel::Enum;
 use laravel::Newtype;
@@ -21,7 +22,7 @@ use crate::events::{
     RecordingEnded, RecordingStarted, RecordingUnavailable, TrackRecordingEnded, TrackRecordingStarted,
 };
 use crate::locking::{ATTEMPTS, locked, now, still_running};
-use crate::media::{Capture, CaptureId, CaptureState, Media, Microphone, Recorded, RoomName, RoomNotice, TrackId};
+use crate::media::{Capture, CaptureId, CaptureState, Media, Microphone, Recorded, RoomName, RoomNotice};
 use crate::messages::{MEETING_NOT_STARTED, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP};
 use crate::refused::{not_now, refused};
 use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
@@ -121,6 +122,7 @@ impl TrackState {
 #[derive(FromRow)]
 struct TrackRow {
     id: i64,
+    recording_id: RecordingId,
     consent_id: i64,
     state: TrackState,
     media_track_id: String,
@@ -131,10 +133,20 @@ struct TrackRow {
 }
 
 impl TrackRow {
-    /// Whether `capture` is the recording of this track: the one it knows, or any of its track while it waits for one.
-    fn is_of(&self, capture: &Capture) -> bool {
+    /// Whether `capture` is the recording of this track: the one it is kept with, or while it waits for one, any of its
+    /// track that isn't `kept` with another.
+    fn is_of(&self, capture: &Capture, kept: &[String]) -> bool {
+        let id = capture.id.as_str();
         self.media_track_id == capture.track.as_str()
-            && self.capture_id.as_deref().is_none_or(|id| id == capture.id.as_str())
+            && match self.capture_id.as_deref() {
+                Some(own) => own == id,
+                None => !kept.iter().any(|kept| kept == id),
+            }
+    }
+
+    /// Whether the media server took it on and broke it off after `then`.
+    fn broke_off_after(&self, then: Timestamp) -> bool {
+        self.state == TrackState::Failed && self.capture_id.is_some() && self.ended_at.is_some_and(|ended| ended > then)
     }
 }
 
@@ -335,21 +347,26 @@ impl SyncRecording {
 impl SyncRecording {
     async fn handle(self, media: Inject<Media>) -> laravel::Result<()> {
         let id = self.meeting_id;
+        // Nothing is recorded that could be stopped, and nothing can be started.
+        if !media.can_record() {
+            return Ok(());
+        }
         let meeting: Option<MeetingRow> = db::table("meetings").filter(col("id").eq(id)).first().await?;
         let Some(room) = meeting.map(|meeting| meeting.room()) else {
             return Ok(());
         };
-        // Nobody is recorded before the room shows it: a notice that fails ends the run here.
-        announce(id, &room, &media).await?;
+        // Stopping comes first and waits for nothing: whoever withdrew isn't recorded on because a notice fails.
         let stopped = stop_unwanted(id, &room, &media).await;
-        let started = match &stopped {
-            Ok(()) => start_missing(id, &room, &media).await,
-            Err(_) => Ok(()),
-        };
+        let shown = announce(id, &room, &media).await;
+        if stopped.is_err() || shown.is_err() {
+            // Nobody is recorded before the room shows it.
+            return stopped.and(shown);
+        }
+        let started = start_missing(id, &room, &media).await;
         // A consent withdrawn while its track was being started, and who is recorded now.
         let settled = stop_unwanted(id, &room, &media).await;
-        announce(id, &room, &media).await?;
-        stopped.and(started).and(settled)
+        let shown = announce(id, &room, &media).await;
+        started.and(settled).and(shown)
     }
 
     /// Tells the hosts that the meeting isn't recorded as it should be.
@@ -432,31 +449,37 @@ async fn stop_unwanted(id: MeetingId, room: &RoomName, media: &Media) -> laravel
     };
     let mut result = Ok(());
     for capture in unwanted {
-        match media.stop_recording(&capture.id).await {
-            Ok(()) => captured(id, capture, CaptureState::Ended).await?,
-            Err(error) => result = Err(error),
-        }
+        let stopped = match media.stop_recording(&capture.id).await {
+            Ok(()) => captured(id, capture, CaptureState::Ended).await,
+            Err(error) => Err(error),
+        };
+        // One that can't be stopped leaves none of the others running.
+        result = result.and(stopped);
     }
     result
 }
 
 /// Brings the open tracks of the meeting `id`, whose row the caller locked, in line with `captures`, what the media
-/// server records now; answers those that nobody consented to or that no running recording wants.
+/// server records now; answers those nobody consented to, and those the running recording didn't ask for, such as one
+/// of the recording before it.
 async fn settle(id: MeetingId, known: &[i64], captures: &[Capture]) -> laravel::Result<Vec<Capture>> {
-    let consents = if running_in(id).await?.is_some() {
-        consenting(id).await?
-    } else {
-        Vec::new()
-    };
+    let running = running_in(id).await?.map(|running| running.id);
+    let consents = consenting(id).await?;
+    let ids: Vec<&str> = captures.iter().map(|capture| capture.id.as_str()).collect();
+    let kept: Vec<String> = db::table("meeting_recording_tracks")
+        .filter(col("capture_id").is_in(&ids))
+        .pluck("capture_id")
+        .await?;
     let lost = now()? - REQUEST_SECONDS.seconds();
     let mut wanted: Vec<&Capture> = Vec::new();
     for track in open_tracks(id).await? {
-        match captures.iter().find(|capture| track.is_of(capture)) {
+        match captures.iter().find(|capture| track.is_of(capture, &kept)) {
             Some(capture) => {
                 if track.capture_id.is_none() {
                     recording(id, &track, &capture.id, None).await?;
                 }
-                if track.withdrawn_at.is_none()
+                if running == Some(track.recording_id)
+                    && track.withdrawn_at.is_none()
                     && consents.iter().any(|consent| consent.consent_id() == track.consent_id)
                 {
                     wanted.push(capture);
@@ -514,6 +537,9 @@ struct Request {
 
 /// Keeps that `microphone` is about to be recorded, when the meeting `id` is and its attendee consents; nothing when
 /// not, when it is recorded already or another run asks for it.
+///
+/// Each request has a row of its own: one whose answer got lost may have been taken on, and the name of the file it then
+/// wrote stays in its row, for a withdrawal to mark.
 async fn request_for(id: MeetingId, microphone: &Microphone) -> laravel::Result<Option<Request>> {
     let Microphone { attendee, track } = microphone.clone();
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
@@ -528,40 +554,40 @@ async fn request_for(id: MeetingId, microphone: &Microphone) -> laravel::Result<
         else {
             return Ok(None);
         };
-        let latest: Option<TrackRow> = db::table("meeting_recording_tracks")
+        let tracks = db::table("meeting_recording_tracks");
+        // Of the recording before this one, too: its track is stopped first.
+        let open = tracks.clone().filter(col("open_track_id").eq(track.as_str()));
+        if open.exists().await? {
+            return Ok(None);
+        }
+        let latest: Option<TrackRow> = tracks
+            .clone()
             .filter(col("media_track_id").eq(track.as_str()))
             .filter(col("recording_id").eq(running.id))
             .order_by(col("id").desc())
             .first()
             .await?;
         let now = now()?;
+        let pause = now - PAUSE_AFTER_FAILURE_MINUTES.minutes();
+        if latest.is_some_and(|latest| latest.broke_off_after(pause)) {
+            return Ok(None);
+        }
         // The name says nothing of who or what is in it.
         let file = format!("{}.ogg", laravel_rust_support::random_token(40)?);
-        let requested = values! {
-            consent_id: consent.consent_id(),
-            state: TrackState::Starting,
-            open_track_id: track.as_str(),
-            file: file.as_str(),
-            created_at: now,
-            ended_at: None::<Timestamp>,
-        };
-        let tracks = db::table("meeting_recording_tracks");
-        let track_id = match latest {
-            Some(latest) if TrackState::OPEN.contains(&latest.state) => return Ok(None),
-            Some(latest) if latest.state == TrackState::Failed && latest.capture_id.is_some() => {
-                let pause = now - PAUSE_AFTER_FAILURE_MINUTES.minutes();
-                if latest.ended_at.is_some_and(|ended| ended > pause) {
-                    return Ok(None);
-                }
-                insert_track(running.id, &track, requested).await?
-            }
-            // The media server never took it on, so nothing is kept under it: the same row asks again.
-            Some(latest) if latest.state == TrackState::Failed && latest.withdrawn_at.is_none() => {
-                tracks.filter(col("id").eq(latest.id)).update(requested).await?;
-                latest.id
-            }
-            _ => insert_track(running.id, &track, requested).await?,
-        };
+        let track_id = tracks
+            .insert_get_id(
+                values! {
+                    recording_id: running.id,
+                    consent_id: consent.consent_id(),
+                    state: TrackState::Starting,
+                    media_track_id: track.as_str(),
+                    open_track_id: track.as_str(),
+                    file: file.as_str(),
+                    created_at: now,
+                },
+                "id",
+            )
+            .await?;
         Ok(Some(Request {
             track_id,
             file,
@@ -569,17 +595,6 @@ async fn request_for(id: MeetingId, microphone: &Microphone) -> laravel::Result<
         }))
     })
     .await
-}
-
-async fn insert_track(recording: RecordingId, track: &TrackId, requested: db::Values) -> laravel::Result<i64> {
-    db::table("meeting_recording_tracks")
-        .insert_get_id(
-            requested
-                .set("recording_id", recording)
-                .set("media_track_id", track.as_str()),
-            "id",
-        )
-        .await
 }
 
 /// Keeps that the media server records the track `track_id` as `capture`. One closed meanwhile stays closed, and the
@@ -596,7 +611,7 @@ async fn accepted(id: MeetingId, track_id: i64, capture: &CaptureId) -> laravel:
     .await
 }
 
-/// Keeps that the media server didn't take on the track `track_id`.
+/// Keeps that the media server didn't take on the track `track_id`, or that its answer got lost.
 async fn refused_by_media_server(id: MeetingId, track_id: i64) -> laravel::Result<()> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked(id).await?;
@@ -628,7 +643,11 @@ pub(crate) async fn captured(id: MeetingId, capture: Capture, state: CaptureStat
             };
         };
         match (state, track.state) {
-            (CaptureState::Active { since }, TrackState::Starting) => recording(id, &track, &capture.id, since).await,
+            (CaptureState::Active { since }, TrackState::Starting) => {
+                recording(id, &track, &capture.id, since).await?;
+                // It may have been withdrawn or stopped before anyone knew that it started.
+                SyncRecording::of(id).dispatch().await.map(drop)
+            }
             (CaptureState::Active { since: Some(since) }, TrackState::Recording) => {
                 db::table("meeting_recording_tracks")
                     .filter(col("id").eq(track.id))
@@ -647,19 +666,35 @@ pub(crate) async fn captured(id: MeetingId, capture: Capture, state: CaptureStat
                 }
                 SyncRecording::of(id).dispatch().await.map(drop)
             }
-            // Stopped here first, and its file broke off after that.
-            (CaptureState::Failed, TrackState::Ended) => db::table("meeting_recording_tracks")
-                .filter(col("id").eq(track.id))
-                .update(values! { state: TrackState::Failed })
-                .await
-                .map(drop),
+            // Given up or stopped here, and recorded all the same: the next run stops it.
+            (CaptureState::Active { .. }, TrackState::Ended | TrackState::Failed) => {
+                SyncRecording::of(id).dispatch().await.map(drop)
+            }
+            // Its answer got lost, and the media server had taken it on: its file is there.
+            (CaptureState::Ended, TrackState::Failed) if track.capture_id.is_none() => {
+                closed_as(&track, TrackState::Ended, &capture.id).await
+            }
+            // Never taken on, or stopped here first, and its file broke off after that.
+            (CaptureState::Failed, TrackState::Ended | TrackState::Failed) => {
+                closed_as(&track, TrackState::Failed, &capture.id).await
+            }
             _ => Ok(()),
         }
     })
     .await
 }
 
-/// The track `capture` records: the one it is kept with, or the one that waits for an answer.
+/// Keeps how the closed `track` really ended, and with which capture.
+async fn closed_as(track: &TrackRow, state: TrackState, capture: &CaptureId) -> laravel::Result<()> {
+    db::table("meeting_recording_tracks")
+        .filter(col("id").eq(track.id))
+        .update(values! { state: state, capture_id: capture.as_str() })
+        .await
+        .map(drop)
+}
+
+/// The track `capture` records: the one it is kept with, the one that waits for an answer, or else the last one whose
+/// answer never came.
 async fn track_of(capture: &Capture) -> laravel::Result<Option<TrackRow>> {
     let tracks = db::table("meeting_recording_tracks");
     let known: Option<TrackRow> = tracks
@@ -670,11 +705,19 @@ async fn track_of(capture: &Capture) -> laravel::Result<Option<TrackRow>> {
     if known.is_some() {
         return Ok(known);
     }
-    tracks
-        .filter(col("open_track_id").eq(capture.track.as_str()))
+    let unanswered = tracks
+        .filter(col("media_track_id").eq(capture.track.as_str()))
         .filter(col("capture_id").is_null())
+        .order_by(col("id").desc());
+    let waiting: Option<TrackRow> = unanswered
+        .clone()
+        .filter(col("open_track_id").is_not_null())
         .first()
-        .await
+        .await?;
+    match waiting {
+        Some(waiting) => Ok(Some(waiting)),
+        None => unanswered.first().await,
+    }
 }
 
 /// Keeps that `track` is recorded as `capture`, `since` then or now.

@@ -84,6 +84,28 @@ async fn the_list_shows_the_shelf_with_who_created_each(app: Application) -> lar
     Ok(())
 }
 
+// Who may record is offered it only on a media server that can.
+#[laravel::test(app = web::create_app)]
+async fn recording_is_offered_to_who_may(app: Application) -> laravel::Result<()> {
+    offers(&app, json!(["schedule", "invite_guests", "record", "chat"])).await
+}
+
+#[laravel::test(app = web::create_app_that_cant_record)]
+async fn recording_is_offered_to_nobody_without_a_service_for_it(app: Application) -> laravel::Result<()> {
+    offers(&app, json!(["schedule", "invite_guests", "chat"])).await
+}
+
+async fn offers(app: &Application, abilities: Value) -> laravel::Result<()> {
+    let ada = User::recorder("Ada").await?;
+    app.get("/meetings")
+        .acting_as(&ada)
+        .await
+        .assert_inertia()
+        .equals("abilities", abilities)
+        .etc();
+    Ok(())
+}
+
 // Before the room, a participant sees the meeting with its participants by name; a host sees its guests, a member
 // none.
 #[laravel::test(app = web::create_app)]

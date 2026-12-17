@@ -8,7 +8,7 @@ use laravel::errors::Status;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::{Attendee, Consented, Role};
+use crate::{Attendee, Consented};
 
 /// The media server meetings run on, such as [`LiveKit`](crate::LiveKit).
 ///
@@ -253,6 +253,9 @@ pub enum Source {
 }
 
 /// What an attendee may do in a room, as the package derives it from their place in the meeting.
+///
+/// Moderating isn't among it, for a host neither: the package checks who takes someone out or ends the meeting and
+/// tells the media server itself. A browser that may administer its room could take the notice of a recording away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Grants {
@@ -262,15 +265,12 @@ pub struct Grants {
     pub subscribe: bool,
     /// Whether they may send data, such as a raised hand or a reaction.
     pub publish_data: bool,
-    /// Whether they may moderate the room: mute and take out others.
-    pub moderate: bool,
 }
 
 impl Grants {
-    /// What a participant with `role` may do: everyone sends camera, microphone and screen and hears everyone, a
-    /// host moderates as well.
+    /// What a participant may do, a host or not: send camera, microphone and screen, and hear and see everyone.
     #[must_use]
-    pub fn for_role(role: Role) -> Self {
+    pub fn for_participant() -> Self {
         Self {
             publish: vec![
                 Source::Camera,
@@ -280,7 +280,6 @@ impl Grants {
             ],
             subscribe: true,
             publish_data: true,
-            moderate: role == Role::Host,
         }
     }
 
@@ -291,7 +290,6 @@ impl Grants {
             publish: vec![Source::Camera, Source::Microphone],
             subscribe: true,
             publish_data: true,
-            moderate: false,
         }
     }
 }

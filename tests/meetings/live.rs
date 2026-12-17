@@ -206,6 +206,15 @@ async fn live_livekit_takes_the_tokens_and_its_webhooks_change_the_meeting(app: 
         "the package's CreateRoom made no room"
     );
     assert_eq!(rooms["rooms"][0]["max_participants"], 100);
+    // A host's browser holds this token: it must not be able to take the notice of a recording out of the room.
+    let rewritten = client::post(format!(
+        "{}/twirp/livekit.RoomService/UpdateRoomMetadata",
+        api_url(&live)
+    ))
+    .token(joined.token.expose())
+    .json(json!({ "room": room, "metadata": "{}" }))
+    .await?;
+    assert_eq!(rewritten.status(), 401, "a host's join token administers the room");
 
     let identity = Attendee::Member(ada.member()).to_string();
     let mut client = tokio::process::Command::new(&live.lk)

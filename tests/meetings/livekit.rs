@@ -75,7 +75,9 @@ async fn review_of(ada: &User) -> laravel::Result<MeetingId> {
 }
 
 #[laravel::test(app = create_app)]
-async fn a_join_token_names_the_attendee_and_grants_what_their_role_may(_app: Application) -> laravel::Result<()> {
+async fn a_join_token_names_the_attendee_and_gives_a_host_no_hold_on_the_room(
+    _app: Application,
+) -> laravel::Result<()> {
     let _http = client::fake();
     let ada = User::organizer("Ada").await?;
     let id = review_of(&ada).await?;
@@ -96,7 +98,6 @@ async fn a_join_token_names_the_attendee_and_grants_what_their_role_may(_app: Ap
             "canPublishSources": ["camera", "microphone", "screen_share", "screen_share_audio"],
             "canSubscribe": true,
             "canPublishData": true,
-            "roomAdmin": true,
         })
     );
     Ok(())
@@ -473,4 +474,74 @@ async fn livekits_reports_of_a_microphone_and_an_egress_are_read(app: Applicatio
     send(egress("egress_ended", "EGRESS_FAILED")).await;
     assert_eq!(track("state").await?.as_deref(), Some("failed"));
     Ok(())
+}
+
+#[laravel::test(app = create_app_that_records)]
+async fn an_aborted_egress_failed(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let _http = client::fake()
+        .with("*/ListParticipants", microphone_of(&ada))
+        .with("*/StartTrackEgress", json!({ "egress_id": "EG_1" }))
+        .with(
+            "*/ListEgress",
+            json!({ "items": [{ "egress_id": "EG_1", "track": { "track_id": "TR_1" } }] }),
+        )
+        .with("*", json!({}));
+    let id = recorded_by(&ada).await?;
+    app.job(SyncRecording::of(id)).await.assert_succeeded();
+    assert_eq!(track("state").await?.as_deref(), Some("recording"));
+    let body = json!({ "event": "egress_ended", "egressInfo": {
+        "egressId": "EG_1", "roomName": room_of(id).await?, "status": "EGRESS_ABORTED", "track": { "trackId": "TR_1" },
+    } })
+    .to_string();
+
+    webhook(&app, &body, Some(signature(&body, KEY, SECRET, 300)))
+        .await
+        .assert_no_content();
+
+    assert_eq!(track("state").await?.as_deref(), Some("failed"));
+    Ok(())
+}
+
+/// LiveKit's answer that `user` is in the room with a microphone on.
+fn microphone_of(user: &User) -> Value {
+    json!({ "participants": [
+        { "identity": format!("p:{}", user.id), "tracks": [{ "sid": "TR_1", "source": "MICROPHONE" }] },
+    ] })
+}
+
+/// Runs the job of a recording while `ListEgress` answers `answer`, and fails unless the job does: what LiveKit
+/// records isn't known then, and nothing may be started on top of it.
+async fn fails_when_the_list_is(app: &Application, answer: impl Into<client::FakeHandler>) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let http = client::fake()
+        .with("*/ListParticipants", microphone_of(&ada))
+        .with("*/ListEgress", answer)
+        .with("*", json!({}));
+    let id = recorded_by(&ada).await?;
+
+    app.job(SyncRecording::of(id)).await.assert_failed();
+
+    assert!(
+        !http
+            .sent()
+            .iter()
+            .any(|request| request.url().ends_with("/StartTrackEgress"))
+    );
+    assert_eq!(track("state").await?, None);
+    Ok(())
+}
+
+#[laravel::test(app = create_app_that_records)]
+async fn a_missing_egress_service_isnt_an_empty_list(app: Application) -> laravel::Result<()> {
+    fails_when_the_list_is(&app, 404).await
+}
+
+#[laravel::test(app = create_app_that_records)]
+async fn an_answer_that_cant_be_read_isnt_an_empty_list(app: Application) -> laravel::Result<()> {
+    fails_when_the_list_is(&app, "<html>Bad gateway</html>").await
 }

@@ -12,10 +12,13 @@ All notable changes to this crate are documented here. The format follows
   `DELETE /{meeting}/recording`, the MCP tools `meeting_recording_start` and `meeting_recording_stop`, and the ability
   `MeetingAbility::Record`. Each attendee is asked and recorded on a track of their own only once they consented
   (`Consented`); everyone in the room sees before that the meeting is recorded, and who is (`RoomNotice`). Withdrawing
-  stops the attendee's track and marks all of theirs in the meeting. Recorded files aren't read, encrypted or deleted
-  yet.
+  stops the attendee's track and marks all of theirs in the meeting, whatever else fails. Recorded files aren't read,
+  encrypted or deleted yet.
 - `NewMeeting::allowing_recording`, `Meeting::allows_recording`, and `allows_recording` in `POST /` and
   `meeting_create`, which take `Record`.
+- The job `ForgetMember` for a deleted account of a person or an agent: it withdraws every consent they gave, takes them
+  out of every meeting, hands a meeting without a host to whoever was invited first, and ends and deletes one nobody is
+  left in unless it was recorded.
 - The jobs `SyncRecording` and, every five minutes, `SweepRecordings`, which bring the media server in line with what
   should be recorded and close a track whose webhook never came.
 - `LiveKit::recording_into(folder)`, recording with LiveKit Egress. `MediaServer` has methods for recording with a
@@ -36,10 +39,22 @@ All notable changes to this crate are documented here. The format follows
   consented.
 - Someone who left, was taken out or turned away may still withdraw a consent they gave in the meeting.
 - The room reads the meeting again only for the reader's own consent, not for everyone's.
+- A guest confirms to have read the privacy notice only where there is one; `GUEST_CONSENT_REQUIRED` asks for what the
+  box says.
+- An answer of LiveKit's that can't be read is an error, not an empty list.
+
+### Security
+
+- A host's join token no longer administers the room on the media server (LiveKit's `roomAdmin`): with it a browser
+  could have rewritten the room's notice that it is recorded. Hosts take out, let in and end through the package as
+  before. `Grants::moderate` is gone.
 
 ### Upgrading
 
 - Breaking: `arrive` takes the consents a guest gives on arrival as its third argument: `arrive(id, name, &[])`.
+- Breaking: `Grants::for_role(role)` is `Grants::for_participant()`, and `Grants` has no `moderate`. A client of the
+  application's own that moderated the room with its join token does it through the package's routes.
+- Dispatch `ForgetMember` wherever the application deletes an account, beside the chat's.
 - A media server of the application's own records once it implements the new methods of `MediaServer` and reports
   `MediaEvent::MicrophoneOn` and `MediaEvent::Captured`; without them it goes on as before.
 - Run the migrations: `meetings.allows_recording`, `meeting_consents.declined_at` with `given_at` nullable, and the

@@ -80,13 +80,16 @@ MCP-Werkzeug), signiert und 1 bis 168 Stunden gültig, ohne Angabe 24. Ein Gast 
 1. Der Link zeigt den Titel der Besprechung. Nach Ablauf antwortet er `410 Gone` mit `GUEST_LINK_EXPIRED`; ein
    veränderter Link antwortet `403`.
 2. Der Gast gibt einen Namen an (`GuestName`: 1 bis 80 Zeichen, keine Steuerzeichen, nichts, was den Text umdreht),
-   bestätigt den Datenschutzhinweis und wartet. Die Leitenden erfahren davon (`GuestWaiting`).
+   stimmt zu, dass Name, Ton und Bild geteilt werden, nachdem er den Datenschutzhinweis gelesen hat, falls es einen
+   gibt, und wartet. Die Leitenden erfahren davon (`GuestWaiting`).
 3. Eine leitende Person lässt ihn ein (`admit`) oder weist ihn ab (`turn_away`), was ihn auch aus dem Raum nimmt.
 4. Der Gast fragt über eigene, für ihn signierte Adressen, 12 Stunden gültig, wo er steht, und holt sein Token.
 
 Die Lobby gehört dem Paket, nicht dem Medienserver: Ein Gast bekommt ein Token für den Raum erst, wenn er eingelassen
 wurde, so sieht ein Wartender nichts vom Raum, nicht einmal, wer da ist. Ein Gast darf Kamera und Mikrofon senden,
-nicht seinen Bildschirm, und moderiert nichts.
+nicht seinen Bildschirm. Kein Token moderiert den Raum, auch keines der Leitung: Das Paket prüft, wer jemanden
+herausnimmt oder die Besprechung beendet, und sagt es dem Medienserver selbst. So kann kein Browser den Hinweis auf eine
+Aufnahme aus dem Raum nehmen.
 
 ## Einwilligungen
 
@@ -116,24 +119,44 @@ Wer leitet, nimmt den Ton einer geplanten Besprechung auf, die das erlaubt: `sta
   aufgenommenen Dateien nicht: Bis eine spätere das tut, löscht die Anwendung die Dateien der so markierten Spuren. Die
   Seiten sagen, dass sie zum Löschen vorgemerkt sind, nicht, dass sie weg sind.
 - **Gehen, herausgenommen oder abgewiesen werden, das Ende der Besprechung und ein leerer Raum** stoppen, was sie
-  betrifft.
+  betrifft, ebenso [ein gelöschtes Konto](#gelöschte-konten).
+- **Stoppen wartet auf nichts.** Ein Hinweis, der sich im Raum nicht zeigen lässt, verhindert, dass eine Spur startet,
+  nie, dass sie stoppt.
 
 Was aufgenommen werden soll, steht in der Datenbank, und der Job `SyncRecording` gleicht den Medienserver nach jeder
 Änderung daran an. Der Job `SweepRecordings` tut dasselbe alle fünf Minuten für jede laufende Aufnahme und offene Spur,
 sodass ein Webhook, der nie kam, keine offen lässt: Eine Spur, die der Medienserver nicht mehr aufnimmt, ist beendet;
 eine, zu der er nie geantwortet hat, wird nach einer Minute erneut angefragt; und eine, die einen Tag nach dem Ende
-ihrer Aufnahme noch offen ist, ist gescheitert. Kann der Medienserver nicht aufnehmen, erfahren es die Leitenden
-(`RecordingUnavailable`), und die Besprechung geht weiter. Lass neben dem Queue-Worker den Scheduler laufen
-(`schedule:run` oder `schedule:work`).
+ihrer Aufnahme noch offen ist, ist gescheitert. Jede Anfrage ist eine Zeile mit eigenem Dateinamen, auch eine abgelehnte
+oder eine, deren Antwort verloren ging: Der Medienserver kann die Datei trotzdem geschrieben haben, und ein Widerruf
+markiert sie wie die anderen. Kann der Medienserver nicht aufnehmen, erfahren es die Leitenden (`RecordingUnavailable`),
+und die Besprechung geht weiter. Lass neben dem Queue-Worker den Scheduler laufen (`schedule:run` oder `schedule:work`).
 
 Bei LiveKit nimmt dessen Dienst Egress auf: `LiveKit::recording_into(folder)` nennt den Ordner, wie Egress ihn sieht,
 und jede Spur wird darin eine Ogg-Datei mit zufälligem Namen. Ohne `recording_into` antwortet `start_recording` mit
-`409`, und die Seiten bieten keine Aufnahme an. Ein anderer Medienserver setzt die Methoden des Traits zum Aufnehmen um,
-die von sich aus sagen, dass er es nicht kann.
+`409`, keine Besprechung lässt sich mit erlaubter Aufnahme planen (`422` unter `allows_recording`), und die Seiten
+bieten keine Aufnahme an. Ein anderer Medienserver setzt die Methoden des Traits zum Aufnehmen um, die von sich aus
+sagen, dass er es nicht kann.
 
 Eine aufgenommene Besprechung lässt sich nicht aus der Datenbank löschen, solange es ihre Aufnahmen gibt
-(`ON DELETE RESTRICT`), damit keine Datei die Zeile verliert, die sagt, wem sie gehört. Das Paket selbst löscht keine
-Besprechungen.
+(`ON DELETE RESTRICT`), damit keine Datei die Zeile verliert, die sagt, wem sie gehört. Das Paket selbst löscht eine
+Besprechung nur, wenn das Konto der letzten teilnehmenden Person gelöscht ist, und nie eine aufgenommene.
+
+## Gelöschte Konten
+
+Wo immer die Anwendung ein Konto löscht, das einer Person oder eines Agenten, stößt sie in derselben Transaktion den Job
+`ForgetMember` an, wie den des Chats:
+
+```rust,ignore
+laravel_rust_meetings::ForgetMember::new(Member::Person(user.id)).dispatch().await?;
+```
+
+Das zählt wie ein Widerruf jeder Einwilligung: Die Spuren des Mitglieds stoppen, keine startet neu, und alles, was von
+ihm aufgenommen wurde, ist als widerrufen markiert, auch in beendeten Besprechungen. Es verlässt jede Besprechung, und
+der Medienserver nimmt es aus einem Raum, in dem es gerade ist. War es die letzte Leitung, übernimmt, wer zuerst
+eingeladen wurde. Eine Besprechung, in der niemand mehr übrig ist, endet und wird mit ihren Gästen gelöscht, außer sie
+wurde aufgenommen. Die Zeilen der Einwilligungen bleiben als Nachweis, wann sie gegeben und widerrufen wurden, mit dem
+Schlüssel eines Kontos, das es nicht mehr gibt, und ohne Namen.
 
 ## Der Medienserver
 

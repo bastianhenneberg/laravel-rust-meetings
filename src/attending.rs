@@ -68,7 +68,7 @@ pub enum CallAnswer {
 /// - The media server's or the database's error.
 pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Result<Joined> {
     let member = account.member();
-    let (meeting, role) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
+    let meeting = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
         still_running(&meeting)?;
         let participant = match participant(id, member).await? {
@@ -93,14 +93,9 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
                     .await?;
             }
         }
-        Ok((meeting, participant.role))
+        Ok(meeting)
     })
     .await?;
-    let role = if account.may(MeetingAbility::Moderate).await? {
-        Role::Host
-    } else {
-        role
-    };
     let media = laravel::resolve::<Media>().await?;
     let room = meeting.room();
     open_after_commit(&media, &room).await?;
@@ -109,7 +104,7 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
         meeting_id: id,
         attendee,
         token: media
-            .join_token(&room, attendee, &account.display_name(), &Grants::for_role(role))
+            .join_token(&room, attendee, &account.display_name(), &Grants::for_participant())
             .await?,
     })
 }
@@ -229,30 +224,36 @@ pub async fn remove(id: MeetingId, by: &impl MeetingAccount, member: Member) -> 
         {
             return Err(refused(LAST_HOST));
         }
-        let recipients = members_of(id).await?;
-        db::table("meeting_participants")
-            .filter(col("id").eq(removed.id))
-            .delete()
-            .await?;
+        take_out(&meeting, &removed, by_member).await?;
         if let Some(conversation) = meeting.conversation_id
             && meeting.kind != MeetingKind::Instant
         {
             crate::conversation::removed(conversation, by_member, member).await?;
         }
-        ParticipantRemoved {
-            meeting_id: id,
-            member,
-            by: by_member,
-            recipients,
-        }
-        .dispatch()
-        .await?;
-        TellMediaServer::remove(meeting.room(), Attendee::Member(member))
-            .dispatch()
-            .await?;
-        recordings::sync_if_running(id).await
+        Ok(())
     }))
     .await
+}
+
+/// Takes the participant `removed` out of `meeting`, whose row the caller locked, and out of its room.
+pub(crate) async fn take_out(meeting: &MeetingRow, removed: &ParticipantRow, by: Member) -> laravel::Result<()> {
+    let recipients = members_of(meeting.id).await?;
+    db::table("meeting_participants")
+        .filter(col("id").eq(removed.id))
+        .delete()
+        .await?;
+    ParticipantRemoved {
+        meeting_id: meeting.id,
+        member: removed.member(),
+        by,
+        recipients,
+    }
+    .dispatch()
+    .await?;
+    TellMediaServer::remove(meeting.room(), Attendee::Member(removed.member()))
+        .dispatch()
+        .await?;
+    recordings::sync_if_running(meeting.id).await
 }
 
 /// Ends the meeting `id` for everyone, as `by`, who hosts it: nobody joins it any more, and the media server closes its

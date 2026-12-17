@@ -10,109 +10,15 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
     Attendee, ConsentAnswer, ConsentChanged, ConsentKind, GuestName, MEETING_NOT_STARTED, MeetingAccount, MeetingId,
-    MeetingsServiceProvider, Microphone, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded,
-    RecordingStarted, RecordingState, RecordingUnavailable, SweepRecordings, SyncRecording, TrackId,
-    TrackRecordingEnded, TrackRecordingStarted, admit, arrive, end, give_consent, join, meeting, remove, schedule,
-    start_huddle, start_recording, stop_recording, turn_away, withdraw_consent,
+    NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded, RecordingStarted, RecordingState,
+    RecordingUnavailable, SweepRecordings, SyncRecording, TrackRecordingEnded, TrackRecordingStarted, admit, arrive,
+    end, join, meeting, remove, schedule, start_huddle, start_recording, stop_recording, turn_away, withdraw_consent,
 };
 use serde_json::{Value, json};
 
-use crate::common::{count, group_of, room_of};
-use crate::web::{self, Directory, FakeMedia, User, asked_about, in_room, report, send};
-
-/// A meeting Ada hosts with Grace and Alan, which allows recording and runs.
-struct Scene {
-    ada: User,
-    grace: User,
-    alan: User,
-    id: MeetingId,
-    room: String,
-}
-
-impl Scene {
-    async fn new() -> laravel::Result<Self> {
-        let ada = User::recorder("Ada").await?;
-        let grace = User::using("Grace").await?;
-        let alan = User::using("Alan").await?;
-        let review = NewMeeting::titled(Title::parse("Review")?)
-            .with_members([grace.member(), alan.member()])
-            .letting_guests_in()
-            .allowing_recording();
-        let id = schedule(ada.member(), review).await?.id;
-        join(id, &ada).await?;
-        Ok(Self {
-            ada,
-            grace,
-            alan,
-            id,
-            room: room_of(id).await?,
-        })
-    }
-
-    /// `attendee`'s microphone is on, as the track `track`.
-    fn microphone(&self, attendee: Attendee, track: &str) {
-        let track = TrackId::new(format!("{track}-{}", self.room));
-        in_room(&self.room, |room| room.microphones.push(Microphone { attendee, track }));
-    }
-
-    async fn consents(&self, attendee: Attendee) -> laravel::Result<()> {
-        give_consent(self.id, attendee, ConsentKind::Recording).await
-    }
-
-    async fn sync(&self, app: &Application) {
-        app.job(SyncRecording::of(self.id)).await.assert_succeeded();
-    }
-
-    /// The tracks the media server records, without the room in their names.
-    fn recorded(&self) -> Vec<String> {
-        let suffix = format!("-{}", self.room);
-        in_room(&self.room, |room| {
-            room.captures
-                .iter()
-                .map(|capture| capture.track.as_str().trim_end_matches(&suffix).to_owned())
-                .collect()
-        })
-    }
-
-    /// Who the room shows as recorded; nothing while it shows no recording.
-    fn shown(&self) -> Option<Vec<Attendee>> {
-        in_room(&self.room, |room| {
-            room.notice
-                .recording
-                .as_ref()
-                .map(|recorded| recorded.attendees.clone())
-        })
-    }
-
-    /// What the media server was asked besides rooms and tokens, the verbs alone.
-    fn steps(&self) -> Vec<String> {
-        asked_about(&self.room)
-            .iter()
-            .filter_map(|line| line.split(' ').next())
-            .filter(|verb| ["announce", "record", "stop"].contains(verb))
-            .map(str::to_owned)
-            .collect()
-    }
-}
-
-fn attending(user: &User) -> Attendee {
-    Attendee::Member(user.member())
-}
-
-/// The states of the tracks, oldest first.
-async fn states() -> laravel::Result<Vec<String>> {
-    db::table("meeting_recording_tracks")
-        .order_by("id")
-        .pluck("state")
-        .await
-}
-
-async fn withdrawn_tracks() -> laravel::Result<u64> {
-    db::table("meeting_recording_tracks")
-        .filter(col("withdrawn_at").is_not_null())
-        .count()
-        .await
-}
+use crate::common::{count, group_of};
+use crate::scene::{Scene, attending, states, withdrawn_tracks};
+use crate::web::{self, User, in_room, report, send};
 
 #[laravel::test(app = web::create_app)]
 async fn only_who_consents_is_recorded_and_the_room_shows_it_first(app: Application) -> laravel::Result<()> {
@@ -417,7 +323,7 @@ async fn a_request_whose_worker_died_is_taken_for_lost_and_asked_again(app: Appl
     app.travel(2.minutes());
     scene.sync(&app).await;
 
-    assert_eq!(states().await?, ["recording"]);
+    assert_eq!(states().await?, ["failed", "recording"]);
     assert_eq!(scene.recorded(), ["grace"]);
     Ok(())
 }
@@ -492,12 +398,12 @@ async fn a_media_server_that_refuses_is_asked_again_and_the_hosts_hear_of_it(app
     for _ in 0..2 {
         app.job(SyncRecording::of(scene.id)).await.assert_failed();
     }
-    // One row, however often it is asked for.
-    assert_eq!(states().await?, ["failed"]);
+    // A row for each request: the media server may have taken one on and written its file.
+    assert_eq!(states().await?, ["failed", "failed"]);
     assert_eq!(scene.shown(), Some(Vec::new()));
     in_room(&scene.room, |room| room.refuses = None);
     scene.sync(&app).await;
-    assert_eq!(states().await?, ["recording", "recording"]);
+    assert_eq!(states().await?, ["failed", "failed", "recording", "recording"]);
 
     // One that breaks off is told to the hosts, and left alone for a while.
     let capture = in_room(&scene.room, |room| room.captures.remove(0));
@@ -510,10 +416,13 @@ async fn a_media_server_that_refuses_is_asked_again_and_the_hosts_hear_of_it(app
     report(&app, &broken).await.assert_no_content();
     broadcasts.assert_broadcasted_where::<RecordingUnavailable>(|told| told.channels.len() == 1);
     scene.sync(&app).await;
-    assert_eq!(states().await?, ["failed", "recording"]);
+    assert_eq!(states().await?, ["failed", "failed", "failed", "recording"]);
     app.travel(6.minutes());
     scene.sync(&app).await;
-    assert_eq!(states().await?, ["failed", "recording", "recording"]);
+    assert_eq!(
+        states().await?,
+        ["failed", "failed", "failed", "recording", "recording"]
+    );
     Ok(())
 }
 
@@ -571,19 +480,33 @@ async fn recording_is_for_hosts_of_a_running_meeting_that_allows_it(app: Applica
     Ok(())
 }
 
-fn create_app_that_cant_record() -> Application {
-    web::configure_meetings(MeetingsServiceProvider::on(FakeMedia { records: false }).directory(Directory))
-        .refresh_database()
-        .create()
-}
-
-#[laravel::test(app = create_app_that_cant_record)]
-async fn a_media_server_that_isnt_set_up_to_record_is_never_asked(_app: Application) -> laravel::Result<()> {
+#[laravel::test(app = web::create_app_that_cant_record)]
+async fn a_media_server_that_isnt_set_up_to_record_is_never_asked(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
-    let _queue = queue::fake();
-    let scene = Scene::new().await?;
+    let ada = User::recorder("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let asked = json!({ "title": "Review", "allows_recording": true });
 
-    let refused = start_recording(scene.id, &scene.ada).await.unwrap_err();
+    send(&app, "POST", "/meetings", Some(&ada), Some(asked))
+        .await
+        .assert_unprocessable()
+        .assert_json_path("errors.allows_recording.0", RECORDING_NOT_SET_UP);
+    assert_eq!(count("meetings").await?, 0);
+
+    // One scheduled before the recording service was taken away. Without a queue, a job that fails would fail the
+    // request it runs in.
+    let review = NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]);
+    let id = schedule(ada.member(), review).await?.id;
+    join(id, &ada).await?;
+    db::table("meetings").update(values! { allows_recording: true }).await?;
+    let consent = format!("/meetings/{id}/consents/recording");
+    for method in ["PUT", "DELETE"] {
+        send(&app, method, &consent, Some(&grace), None)
+            .await
+            .assert_no_content();
+    }
+    app.job(SyncRecording::of(id)).await.assert_succeeded();
+    let refused = start_recording(id, &ada).await.unwrap_err();
 
     assert_eq!(refused.status(), StatusCode::CONFLICT);
     assert_eq!(refused.to_string(), RECORDING_NOT_SET_UP);

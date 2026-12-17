@@ -18,13 +18,17 @@ pub(crate) const ATTEMPTS: u32 = 5;
 
 /// The meeting `id`, locked against other changes until the transaction ends; `404` when it isn't there.
 pub(crate) async fn locked(id: MeetingId) -> laravel::Result<MeetingRow> {
+    locked_if_there(id).await?.or_abort(404)
+}
+
+/// The meeting `id`, locked as [`locked`] does, for a job that may run after it was deleted.
+pub(crate) async fn locked_if_there(id: MeetingId) -> laravel::Result<Option<MeetingRow>> {
     lock_on_sqlite(id).await?;
     db::table("meetings")
         .filter(col("id").eq(id))
         .lock_for_update()
         .first()
-        .await?
-        .or_abort(404)
+        .await
 }
 
 /// Takes SQLite's lock for a change of the meeting `id` before anything else in the transaction reads. SQLite has no

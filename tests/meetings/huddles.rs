@@ -78,7 +78,7 @@ async fn a_member_of_the_conversation_joins_and_each_join_opens_the_room(_app: A
             format!("open {room} 100"),
             format!("token {room} p:{} publish=4", grace.id),
             format!("open {room} 100"),
-            format!("token {room} p:{} publish=4 moderate", ada.id),
+            format!("token {room} p:{} publish=4", ada.id),
         ]
     );
     Ok(())
