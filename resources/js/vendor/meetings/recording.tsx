@@ -173,24 +173,36 @@ function useJustOver(recorded: boolean): boolean {
     return over;
 }
 
-/** Above the videos: that the room is recorded, with the reader's answer; and for a moment, that it ended. */
-export function RecordingNotice({ recorded, consent }: { recorded: boolean; consent?: RecordingConsent }) {
+const NOTICE = 'flex items-center gap-2 rounded-lg border border-destructive p-3 text-sm font-medium text-destructive';
+
+/**
+ * That the room is recorded, and for a moment, that it ended: for a place that never scrolls away. It is always there,
+ * so a screen reader hears the recording begin and end.
+ */
+export function RecordingNotice({ recorded }: { recorded: boolean }) {
     const { t } = useTranslation();
     const over = useJustOver(recorded);
 
     return (
-        <div className={recorded || over ? 'mb-3 grid gap-2 rounded-lg border border-destructive p-3' : undefined}>
-            {/* Always there, so a screen reader hears the recording begin and end. */}
-            <p aria-live="polite" className="flex items-center gap-2 text-sm font-medium text-destructive">
-                {recorded && (
-                    <>
-                        <RecordIcon />
-                        {t('meetings.recording.running')}
-                    </>
-                )}
-                {over && t('meetings.recording.over')}
-            </p>
-            {recorded && consent && <RecordingAnswer consent={consent} />}
-        </div>
+        <p aria-live="polite" className={recorded || over ? NOTICE : 'sr-only'}>
+            {recorded && (
+                <>
+                    <RecordIcon />
+                    {t('meetings.recording.running')}
+                </>
+            )}
+            {over && t('meetings.recording.over')}
+        </p>
+    );
+}
+
+/** The same on top of a panel that covers the room on a phone, for the eyes alone: a screen reader has the notice. */
+export function RecordingNoticeOnPanel() {
+    const { t } = useTranslation();
+    return (
+        <p aria-hidden className={`${NOTICE} md:hidden`}>
+            <RecordIcon />
+            {t('meetings.recording.running')}
+        </p>
     );
 }

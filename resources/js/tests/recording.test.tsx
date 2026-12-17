@@ -109,6 +109,31 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         expect(screen.getByText(text(locale, 'meetings.recording.over'))).toBeTruthy();
     });
 
+    it('keeps saying so while the videos scroll and a panel covers them, and reads it out once', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...roomProps()} />);
+        await connected();
+        act(() => FakeRoom.last.record([]));
+        const running = () => screen.getAllByText(text(locale, 'meetings.recording.running'));
+
+        expect(running()).toHaveLength(1);
+        expect(running()[0].closest('.overflow-y-auto')).toBeNull();
+        expect(screen.getByText(text(locale, 'meetings.recording.question')).closest('.overflow-y-auto')).toBeTruthy();
+
+        await userEvent.click(button('meetings.room.people'));
+
+        const panel = screen.getByRole('complementary', { name: text(locale, 'meetings.room.people') });
+        const onPanel = running().filter((notice) => panel.contains(notice));
+        expect(onPanel).toHaveLength(1);
+        expect(onPanel[0].getAttribute('aria-hidden')).toBe('true');
+        expect(onPanel[0].closest('.overflow-y-auto')).toBeNull();
+        expect(running().filter((notice) => notice.closest('[aria-live]'))).toHaveLength(1);
+
+        act(() => FakeRoom.last.record(null));
+        expect(screen.queryAllByText(text(locale, 'meetings.recording.running'))).toHaveLength(0);
+    });
+
     it.each([
         ['given', 'meetings.recording.withdraw', 'meetings.toasts.consent_withdrawn'],
         [null, 'meetings.recording.decline', 'meetings.toasts.consent_declined'],
@@ -309,7 +334,10 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         );
 
         expect(screen.queryByLabelText(text(locale, 'meetings.lobby.recording'))).toBeNull();
+        // Nobody confirms to have read a notice that isn't there.
         expect(screen.queryByRole('link')).toBeNull();
+        expect(screen.queryByLabelText(text(locale, 'meetings.lobby.consent'))).toBeNull();
+        expect(screen.getByLabelText(text(locale, 'meetings.lobby.consent_without_notice'))).toBeTruthy();
     });
 
     it('lets who may record schedule a meeting that allows it', async () => {

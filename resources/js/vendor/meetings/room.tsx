@@ -20,7 +20,13 @@ import {
     ScreenIcon,
     SpeakerViewIcon,
 } from './icons';
-import { recordedIn, type RecordingConsent, RecordingNotice } from './recording';
+import {
+    recordedIn,
+    RecordingAnswer,
+    type RecordingConsent,
+    RecordingNotice,
+    RecordingNoticeOnPanel,
+} from './recording';
 import { REACTIONS, useSignals } from './signals';
 import { Sounds, Stage, type View } from './stage';
 
@@ -259,9 +265,14 @@ export function MeetingRoom({
 
     return (
         <section aria-label={t('meetings.room.label')} className="@container flex h-full min-h-0 flex-col gap-3">
+            <RecordingNotice recorded={recorded !== null} />
             <div className="flex min-h-0 flex-1 gap-3">
                 <div className="relative min-h-0 flex-1 overflow-y-auto">
-                    <RecordingNotice recorded={recorded !== null} consent={recording} />
+                    {recorded && recording && (
+                        <div className="mb-3 rounded-lg border p-3">
+                            <RecordingAnswer consent={recording} />
+                        </div>
+                    )}
                     {waiting.length > 0 && shownPanel !== 'people' && (
                         <div
                             role="status"
@@ -325,6 +336,7 @@ export function MeetingRoom({
                         aria-label={shownPanel ? panelTitle[shownPanel] : undefined}
                         className="fixed inset-0 z-40 flex min-h-0 flex-col gap-2 bg-background p-3 md:static md:z-auto md:w-96 md:rounded-lg md:border md:p-3"
                     >
+                        {recorded && <RecordingNoticeOnPanel />}
                         <div className="flex items-center justify-between gap-2">
                             <h2 className="font-medium">{shownPanel && panelTitle[shownPanel]}</h2>
                             <Button
