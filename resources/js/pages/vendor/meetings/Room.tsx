@@ -167,6 +167,7 @@ export default function Room({
         reload();
     });
 
+    const running = present.recording?.state === 'running';
     const record = async (on: boolean) => {
         try {
             await (on ? api.startRecording(meeting.id) : api.stopRecording(meeting.id));
@@ -239,8 +240,9 @@ export default function Room({
                 hostActions={
                     hosts && (
                         <>
-                            {meeting.allows_recording && abilities.includes('record') && (
-                                <RecordMeeting running={present.recording?.state === 'running'} onRecord={record} />
+                            {/* Whoever hosts may stop a recording; starting one takes the right to record. */}
+                            {(running || (meeting.allows_recording && abilities.includes('record'))) && (
+                                <RecordMeeting running={running} onRecord={record} />
                             )}
                             <EndForEveryone onEnd={() => void end()} />
                         </>

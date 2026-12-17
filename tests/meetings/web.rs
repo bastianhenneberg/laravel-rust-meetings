@@ -290,6 +290,8 @@ pub struct FakeRoom {
     pub notice: RoomNotice,
     /// What it refuses: `announce`, `record`, `captures` or `stop`.
     pub refuses: Option<&'static str>,
+    /// The one recording it fails to stop.
+    pub keeps: Option<CaptureId>,
     /// Who withdraws their consent in which meeting while the next recording is being started.
     pub withdraws: Option<(MeetingId, Attendee)>,
     /// Whether it records the next track and its answer gets lost on the way.
@@ -321,16 +323,6 @@ fn refused(room: &str, what: &str) -> laravel::Result<()> {
 pub struct FakeMedia {
     /// Whether it is set up to record.
     pub records: bool,
-}
-
-impl FakeMedia {
-    /// An error for `step` in `room`, when a test wants one or there is no recording service to ask.
-    fn refused(&self, room: &str, step: &str) -> laravel::Result<()> {
-        if !self.records {
-            return Err(laravel::Error::msg("the fake has no recording service"));
-        }
-        refused(room, step)
-    }
 }
 
 impl MediaServer for FakeMedia {
@@ -371,7 +363,7 @@ impl MediaServer for FakeMedia {
     }
 
     fn announce(&self, room: &RoomName, notice: &RoomNotice) -> impl Future<Output = laravel::Result<()>> + Send {
-        std::future::ready(self.refused(room.as_str(), "announce").map(|()| {
+        std::future::ready(refused(room.as_str(), "announce").map(|()| {
             asked().push(format!("announce {room} {}", json!(notice)));
             in_room(room.as_str(), |room| room.notice = notice.clone());
         }))
@@ -388,7 +380,8 @@ impl MediaServer for FakeMedia {
         file: &str,
         consent: &Consented,
     ) -> laravel::Result<CaptureId> {
-        self.refused(room.as_str(), "record")?;
+        assert!(self.records, "it isn't set up to record");
+        refused(room.as_str(), "record")?;
         asked().push(format!("record {room} {} {}", track.as_str(), consent.attendee()));
         assert!(file.strip_suffix(".ogg").is_some_and(|name| name.len() == 40), "{file}");
         let withdraws = in_room(room.as_str(), |room| room.withdraws.take());
@@ -414,14 +407,19 @@ impl MediaServer for FakeMedia {
 
     fn captures(&self, room: &RoomName) -> impl Future<Output = laravel::Result<Vec<Capture>>> + Send {
         std::future::ready(
-            self.refused(room.as_str(), "captures")
-                .map(|()| in_room(room.as_str(), |room| room.captures.clone())),
+            refused(room.as_str(), "captures").map(|()| in_room(room.as_str(), |room| room.captures.clone())),
         )
     }
 
     fn stop_recording(&self, capture: &CaptureId) -> impl Future<Output = laravel::Result<()>> + Send {
         let room = capture.as_str().split('_').nth(1).unwrap_or_default();
-        std::future::ready(self.refused(room, "stop").map(|()| {
+        let kept = in_room(room, |room| room.keeps.as_ref() == Some(capture));
+        let stopped = if kept {
+            Err(laravel::Error::msg("the fake keeps it"))
+        } else {
+            refused(room, "stop")
+        };
+        std::future::ready(stopped.map(|()| {
             asked().push(format!("stop {}", capture.as_str()));
             in_room(room, |room| room.captures.retain(|running| running.id != *capture));
         }))

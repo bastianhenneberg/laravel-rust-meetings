@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
@@ -145,6 +145,37 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
 
         expect(screen.getByRole('status').textContent).toBe(text(locale, 'meetings.lobby.turned_away'));
     });
+
+    it.each(['asks', 'waits', 'left'])(
+        'says that the meeting ended to a guest who %s once it is gone',
+        async (when) => {
+            vi.useFakeTimers({ shouldAdvanceTime: true });
+            inLocale(locale);
+            const gone = { status: 404, body: { message: 'Not Found' } };
+            serve((request) => {
+                if (request.url === link && when !== 'asks') {
+                    const state = when === 'waits' ? 'waiting' : 'admitted';
+                    return { status: 201, body: { guest: { ...charles, state }, ...own } };
+                }
+                return request.url === own.token_url
+                    ? { status: 200, body: { meeting_id: 5, attendee: 'g:7', url: 'wss://media.test', token: 't' } }
+                    : gone;
+            });
+            render(<Guest meeting={meeting(5)} arrive_url={link} closed={null} privacy_notice_url={null} />);
+
+            await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
+            await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent_without_notice')));
+            await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.lobby.ask') }));
+            if (when === 'left') {
+                await waitFor(() => expect(FakeRoom.last?.connect).toHaveBeenCalled());
+                await act(async () => FakeRoom.last.emit('disconnected', DisconnectReason.ROOM_DELETED));
+            }
+            await act(async () => vi.advanceTimersByTime(3000));
+
+            expect(await screen.findByText(text(locale, 'meetings.lobby.ended'))).toBeTruthy();
+            expect(screen.queryByRole('button', { name: text(locale, 'meetings.lobby.ask') })).toBeNull();
+        },
+    );
 
     it('says when the link has run out', async () => {
         inLocale(locale);

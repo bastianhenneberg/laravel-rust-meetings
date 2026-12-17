@@ -6,6 +6,7 @@ use laravel_rust_chat::Member;
 
 use crate::attending::{Ending, end_now, hosts_of, members_of, participant, take_out};
 use crate::consents;
+use crate::events::{HostReplaced, MeetingDeleted};
 use crate::locking::{ATTEMPTS, locked_if_there};
 use crate::rows::{MeetingRow, is_member};
 use crate::{MeetingId, MeetingKind, Role};
@@ -20,10 +21,13 @@ use crate::{MeetingId, MeetingKind, Role};
 /// - Every consent they gave counts as withdrawn: their tracks stop, none starts again, and all that was recorded of
 ///   them is marked as withdrawn, in meetings that are over, too.
 /// - They leave every meeting, and the media server takes them out of a room they are in. When they were the last host
-///   of a meeting that isn't over, whoever was invited first takes over.
+///   of a meeting that isn't over, the person invited first takes over ([`HostReplaced`]); an agent only where no person
+///   is left.
 /// - A meeting nobody is left in ends, and so does a call with one person left. It is deleted with its guests, unless
-///   it was recorded: its recordings say whose the files are, and stay.
+///   it was recorded: its recordings say whose the files are, and stay ([`MeetingDeleted`]).
 ///
+/// In each meeting the consents go first and by themselves: whatever fails afterwards, such as a listener of the
+/// application, they are recorded no more.
 /// Running it again changes nothing more, and finishes what a run that failed left.
 #[derive(Debug, Queueable)]
 pub struct ForgetMember {
@@ -49,8 +53,10 @@ impl ForgetMember {
     async fn handle(self) -> laravel::Result<()> {
         let mut result = Ok(());
         for id in meetings_with(self.member).await? {
+            let withdrawn = withdraw_in(id, self.member).await;
+            let left = leave(id, self.member).await;
             // One meeting that fails keeps none of the others recording them.
-            result = result.and(forget_in(id, self.member).await);
+            result = result.and(withdrawn).and(left);
         }
         result
     }
@@ -68,12 +74,22 @@ async fn meetings_with(member: Member) -> laravel::Result<Vec<MeetingId>> {
     Ok(ids)
 }
 
-async fn forget_in(id: MeetingId, member: Member) -> laravel::Result<()> {
+async fn withdraw_in(id: MeetingId, member: Member) -> laravel::Result<()> {
+    Box::pin(db::transaction_with_attempts(
+        ATTEMPTS,
+        async move |_| match locked_if_there(id).await? {
+            Some(meeting) => consents::withdraw_all(&meeting, member).await,
+            None => Ok(()),
+        },
+    ))
+    .await
+}
+
+async fn leave(id: MeetingId, member: Member) -> laravel::Result<()> {
     Box::pin(db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let Some(meeting) = locked_if_there(id).await? else {
             return Ok(());
         };
-        consents::withdraw_all(&meeting, member).await?;
         if let Some(place) = participant(id, member).await? {
             if meeting.ended_at.is_none() {
                 take_out(&meeting, &place, member).await?;
@@ -98,16 +114,26 @@ async fn go_on_without(meeting: &MeetingRow, gone: Member) -> laravel::Result<()
         if left.is_empty() || (meeting.kind == MeetingKind::Call && left.len() == 1) {
             end_now(meeting, Ending::By(gone)).await?;
         } else if hosts_of(meeting.id).await?.is_empty() {
+            let person = left.iter().find(|member| matches!(member, Member::Person(_)));
+            let heir = *person.unwrap_or(&left[0]);
             db::table("meeting_participants")
                 .filter(col("meeting_id").eq(meeting.id))
-                .filter(is_member(left[0], "member")?)
+                .filter(is_member(heir, "member")?)
                 .update(values! { role: Role::Host })
                 .await?;
+            HostReplaced {
+                meeting_id: meeting.id,
+                before: gone,
+                after: heir,
+            }
+            .dispatch()
+            .await?;
         }
     }
     let recordings = db::table("meeting_recordings").filter(col("meeting_id").eq(meeting.id));
     if left.is_empty() && !recordings.exists().await? {
         db::table("meetings").filter(col("id").eq(meeting.id)).delete().await?;
+        MeetingDeleted { meeting_id: meeting.id }.dispatch().await?;
     }
     Ok(())
 }

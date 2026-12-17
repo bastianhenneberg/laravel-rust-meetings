@@ -223,6 +223,8 @@ pub async fn start_recording(id: MeetingId, by: &impl MeetingAccount) -> laravel
 
 /// Stops recording the meeting `id`, as `by`, who hosts it; the meeting goes on. Stopping it again changes nothing.
 ///
+/// Hosting is enough: whoever hosts may stop a recording they may not start.
+///
 /// # Errors
 ///
 /// - `404` when the meeting isn't there or `by` doesn't take part in it.
@@ -347,19 +349,24 @@ impl SyncRecording {
 impl SyncRecording {
     async fn handle(self, media: Inject<Media>) -> laravel::Result<()> {
         let id = self.meeting_id;
-        // Nothing is recorded that could be stopped, and nothing can be started.
-        if !media.can_record() {
-            return Ok(());
-        }
         let meeting: Option<MeetingRow> = db::table("meetings").filter(col("id").eq(id)).first().await?;
         let Some(room) = meeting.map(|meeting| meeting.room()) else {
             return Ok(());
         };
+        let can_record = media.can_record();
+        if !can_record && open_tracks(id).await?.is_empty() {
+            // Nothing is recorded that could be stopped, and nothing can be started. Only what the room says may be out
+            // of date, when the recording ended after its last track.
+            return match latest_in(id).await? {
+                Some(_) => announce(id, &room, &media).await,
+                None => Ok(()),
+            };
+        }
         // Stopping comes first and waits for nothing: whoever withdrew isn't recorded on because a notice fails.
         let stopped = stop_unwanted(id, &room, &media).await;
         let shown = announce(id, &room, &media).await;
-        if stopped.is_err() || shown.is_err() {
-            // Nobody is recorded before the room shows it.
+        if stopped.is_err() || shown.is_err() || !can_record {
+            // Nobody is recorded before the room shows it, nor once the recording isn't set up any more.
             return stopped.and(shown);
         }
         let started = start_missing(id, &room, &media).await;

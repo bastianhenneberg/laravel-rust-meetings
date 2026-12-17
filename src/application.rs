@@ -25,8 +25,8 @@ pub enum MeetingAbility {
     InviteGuests,
     /// Act as a host in every meeting they take part in.
     Moderate,
-    /// Schedule meetings that may be recorded, and start and stop the recording in those they host. Nobody is
-    /// recorded without their own consent, whoever may record.
+    /// Schedule meetings that may be recorded, and start recording those they host; whoever hosts may stop it. Nobody
+    /// is recorded without their own consent, whoever may record.
     Record,
     /// Write in the chat of the meetings they take part in, and see it beside the room: an application with a chat
     /// answers it as it answers whether someone may use that.

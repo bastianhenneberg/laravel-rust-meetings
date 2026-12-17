@@ -250,6 +250,22 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         expect(reloads()).toHaveBeenCalledTimes(1);
     });
 
+    it('lets a host stop a recording they may not start', async () => {
+        inLocale(locale);
+        const asked = serve((request) =>
+            request.method === 'delete' ? { status: 204 } : { status: 200, body: joined },
+        );
+        const { rerender } = render(<Room {...roomProps({ recording: running })} abilities={[]} />);
+        await connected();
+
+        await userEvent.click(button('meetings.recording.stop'));
+
+        expect(asked.at(-1)).toEqual({ method: 'delete', url: `${base}/5/recording`, data: undefined });
+        rerender(<Room {...roomProps()} abilities={[]} />);
+        noButton('meetings.recording.start');
+        noButton('meetings.recording.stop');
+    });
+
     it('lets a participant answer before the room, and withdraw once the meeting is over', async () => {
         inLocale(locale);
         const asked = serve();

@@ -100,7 +100,8 @@ The question names what is recorded. An application links its privacy notice to 
 ## Recording
 
 A host records the sound of a scheduled meeting that allows it: `start_recording(meeting, account)` and
-`stop_recording(meeting, account)`, for who may `Record`. Huddles and calls are never recorded.
+`stop_recording(meeting, account)`. Starting takes `Record`; whoever hosts may stop it, also without. Huddles and calls
+are never recorded.
 
 - **Only who consented is recorded.** Everyone is recorded on a track of their own, and a track needs a `Consented`,
   which only the package makes, from a consent that is given now; the table of the tracks refers to the consent, too.
@@ -145,10 +146,11 @@ laravel_rust_meetings::ForgetMember::new(Member::Person(user.id)).dispatch().awa
 ```
 
 It counts as withdrawing every consent the member gave: their tracks stop, none starts again, and all that was recorded
-of them is marked as withdrawn, in meetings that are over, too. They leave every meeting, and the media server takes
-them out of a room they are in. Where they were the last host, whoever was invited first takes over. A meeting nobody is
-left in ends and is deleted with its guests, unless it was recorded. The rows of their consents stay as the record of
-when they were given and withdrawn, with the key of an account that is gone and no name.
+of them is marked as withdrawn, in meetings that are over, too. That comes first in each meeting and stays, even when
+what follows fails. They leave every meeting, and the media server takes them out of a room they are in. Where they were
+the last host, the person invited first takes over, an agent only where no person is left (`HostReplaced`). A meeting
+nobody is left in ends and is deleted with its guests, unless it was recorded (`MeetingDeleted`). The rows of their
+consents stay as the record of when they were given and withdrawn, with the key of an account that is gone and no name.
 
 ## The media server
 
@@ -205,7 +207,7 @@ The application gives the package its accounts and its rights:
 
 - `MeetingAccount`: who acts (`member`), the name the room shows (`display_name`), and whether they `may` do a
   `MeetingAbility`: `Use` meetings at all, `Schedule` meetings, `InviteGuests` (hand out guest links), `Moderate`,
-  `Record` (allow a recording when scheduling, and start and stop it as a host) and `Chat` (write in the meeting's chat
+  `Record` (allow a recording when scheduling, and start it as a host) and `Chat` (write in the meeting's chat
   and see it beside the room; answer it as whether they may use the chat).
 - `MeetingUser`: the account that signs in, `MeetingAccount + Authenticatable<Id = i64>`. With the feature `ui` the
   routes want a `MeetingRoutesUser`, which is a `ChatUser` of the chat too: the room shows the meeting's conversation.
@@ -235,7 +237,8 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `POST /{meeting}/messages` | `Chat` | writes in the meeting's chat; a call's first message opens it |
 | `DELETE /{meeting}/participants/{member}` | | takes out, as a host, or leaves |
 | `POST /{meeting}/end` | | ends the meeting, as a host |
-| `POST`, `DELETE /{meeting}/recording` | `Record` | starts or stops recording, as a host |
+| `POST /{meeting}/recording` | `Record` | starts recording, as a host |
+| `DELETE /{meeting}/recording` | `Use` | stops recording, as a host |
 | `POST /{meeting}/guest-link` | `InviteGuests` | a guest link, as a host |
 | `GET /{meeting}/guests` | | the guests, as a host |
 | `PUT`, `DELETE /{meeting}/guests/{guest}/admission` | | lets a guest in, or turns them away, as a host |
@@ -270,7 +273,8 @@ behind a token is `MeetingHolder::meeting_account`.
 | `meeting_remove` | | takes out, as a host, or leaves |
 | `meeting_join_token` | | the media server's address and a token |
 | `meeting_end` | | ends a meeting, as a host |
-| `meeting_recording_start`, `meeting_recording_stop` | `Record` | starts or stops recording, as a host |
+| `meeting_recording_start` | `Record` | starts recording, as a host |
+| `meeting_recording_stop` | `Use` | stops recording, as a host |
 | `meeting_guest_link` | `InviteGuests` | a guest link, as a host |
 | `meeting_guests_list` | | the guests, as a host |
 | `meeting_guest_admit`, `meeting_guest_turn_away` | | lets a guest in, or turns them away, as a host |
@@ -289,8 +293,8 @@ the members it is for: `MeetingCreated`, `Invited`, `ParticipantRemoved`, `CallA
 `GuestWaiting`, `GuestAnswered` (to the hosts), `ConsentChanged` (of someone who declined only to themselves),
 `RecordingStarted`, `RecordingEnded` and `RecordingUnavailable` (to the hosts). `MeetingCreated` names its creator as
 the application shows them (`by_profile`), so a page shows who calls without asking. `AttendeeJoined` and
-`AttendeeLeft`, from the media server's reports, and `TrackRecordingStarted` and `TrackRecordingEnded` are for the
-application's own listeners and aren't broadcast.
+`AttendeeLeft`, from the media server's reports, `TrackRecordingStarted` and `TrackRecordingEnded`, and `HostReplaced`
+and `MeetingDeleted`, after an account was deleted, are for the application's own listeners and aren't broadcast.
 
 ## Pages
 

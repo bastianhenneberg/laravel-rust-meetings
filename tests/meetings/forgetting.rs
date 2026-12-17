@@ -1,20 +1,48 @@
 //! Forgetting a member whose account is gone: they are recorded no more, whatever they consented to, and leave every
 //! meeting.
 
+use std::sync::Mutex;
+
 use laravel::broadcast;
-use laravel::db::{self, col};
-use laravel::event;
+use laravel::db::{self, col, values};
+use laravel::event::{self, Event, listener};
 use laravel::queue;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
-    Attendee, CallState, ConsentChanged, ConsentKind, ForgetMember, GuestName, MeetingAccount, MeetingEnded, MeetingId,
-    NewMeeting, ParticipantRemoved, SyncRecording, TellMediaServer, arrive, call, end, schedule, stop_recording,
+    Attendee, CallState, ConsentChanged, ConsentKind, ForgetMember, GuestName, HostReplaced, MeetingAccount,
+    MeetingDeleted, MeetingEnded, MeetingId, NewMeeting, ParticipantRemoved, SyncRecording, TellMediaServer, arrive,
+    call, end, remove, schedule, stop_recording,
 };
 
-use crate::common::{count, participant_column};
+use crate::common::{count, meeting_column, participant_column, room_of};
 use crate::scene::{Scene, attending, states, withdrawn_tracks};
-use crate::web::{self, User, asked_about};
+use crate::web::{self, ASSISTANT, User, asked_about};
+
+/// The rooms of the meetings where the application's listener fails once a participant is out.
+static FAILING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[listener(at_dispatch)]
+pub async fn fails_where_told(event: Event<ParticipantRemoved>) -> laravel::Result<()> {
+    let room = room_of(event.meeting_id).await?;
+    if FAILING.lock().unwrap().contains(&room) {
+        return Err(laravel::Error::msg("the application's listener fails"));
+    }
+    Ok(())
+}
+
+fn create_app_with_a_listener() -> Application {
+    web::configure()
+        .with_events(|events, _| {
+            events.discover(env!("CARGO_CRATE_NAME"));
+        })
+        .create()
+}
+
+async fn role(id: MeetingId, member: Member) -> laravel::Result<Option<String>> {
+    participant_column(id, member, "role").await
+}
 
 async fn forget(app: &Application, user: &User) {
     app.job(ForgetMember::new(user.member())).await.assert_succeeded();
@@ -95,18 +123,134 @@ async fn every_meeting_is_left_once_those_that_are_over_too(app: Application) ->
     Ok(())
 }
 
-#[laravel::test(app = web::create_app)]
-async fn a_meeting_whose_last_host_is_gone_gets_another(app: Application) -> laravel::Result<()> {
+#[laravel::test(app = create_app_with_a_listener)]
+async fn who_is_gone_is_recorded_no_more_though_leaving_fails(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
     let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    scene.starts(&app).await?;
+    FAILING.lock().unwrap().push(scene.room.clone());
+
+    app.job(ForgetMember::new(scene.grace.member())).await.assert_failed();
+
+    assert_eq!(withdrawn_tracks().await?, 1);
+    scene.sync(&app).await;
+    assert_eq!(scene.recorded().len(), 0);
+    Ok(())
+}
+
+#[laravel::test(app = create_app_with_a_listener)]
+async fn a_meeting_that_fails_holds_up_no_other_and_is_left_by_the_next_try(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let failing = plain(&scene.ada, &[&scene.grace]).await?;
+    let newest = plain(&scene.ada, &[&scene.grace]).await?;
+    let room = room_of(failing).await?;
+    FAILING.lock().unwrap().push(room.clone());
+    let grace = scene.grace.member();
+
+    app.job(ForgetMember::new(grace)).await.assert_failed();
+
+    assert_eq!((role(scene.id, grace).await?, role(newest, grace).await?), (None, None));
+    assert_eq!(role(failing, grace).await?.as_deref(), Some("member"));
+    FAILING.lock().unwrap().retain(|failing| *failing != room);
+    forget(&app, &scene.grace).await;
+    assert_eq!(role(failing, grace).await?, None);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn who_had_left_before_withdraws_too(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    scene.starts(&app).await?;
+    remove(scene.id, &scene.ada, scene.grace.member()).await?;
+
+    forget(&app, &scene.grace).await;
+
+    assert_eq!(withdrawn_tracks().await?, 1);
+    assert_eq!(role(scene.id, scene.ada.member()).await?.as_deref(), Some("host"));
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_whose_last_host_is_gone_gets_the_first_person_invited(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let (grace, alan) = (User::using("Grace").await?, User::using("Alan").await?);
+    let review = NewMeeting::titled(Title::parse("Review")?);
+    let review = review.with_members([ASSISTANT, grace.member(), alan.member()]);
+    let id = schedule(ada.member(), review).await?.id;
+
+    forget(&app, &ada).await;
+
+    assert_eq!(role(id, ada.member()).await?, None);
+    assert_eq!(role(id, grace.member()).await?.as_deref(), Some("host"));
+    for other in [ASSISTANT, alan.member()] {
+        assert_eq!(role(id, other).await?.as_deref(), Some("member"));
+    }
+    // An agent hosts only where no person is left; the meeting goes on.
+    forget(&app, &grace).await;
+    forget(&app, &alan).await;
+    assert_eq!(role(id, ASSISTANT).await?.as_deref(), Some("host"));
+    let replaced: Vec<(Member, Member)> = events
+        .dispatched::<HostReplaced>()
+        .iter()
+        .map(|replaced| (replaced.before, replaced.after))
+        .collect();
+    assert_eq!(
+        replaced,
+        [
+            (ada.member(), grace.member()),
+            (grace.member(), alan.member()),
+            (alan.member(), ASSISTANT),
+        ]
+    );
+    events.assert_not_dispatched::<MeetingEnded>();
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_with_another_host_gets_no_second_one(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    db::table("meeting_participants")
+        .filter(col("member_id").eq(scene.alan.id))
+        .update(values! { role: "host" })
+        .await?;
 
     forget(&app, &scene.ada).await;
 
-    let role = async |user: &User| participant_column::<String>(scene.id, user.member(), "role").await;
-    assert_eq!(role(&scene.ada).await?, None);
-    assert_eq!(role(&scene.grace).await?.as_deref(), Some("host"));
-    assert_eq!(role(&scene.alan).await?.as_deref(), Some("member"));
+    assert_eq!(role(scene.id, scene.grace.member()).await?.as_deref(), Some("member"));
+    assert_eq!(role(scene.id, scene.alan.member()).await?.as_deref(), Some("host"));
+    events.assert_not_dispatched::<HostReplaced>();
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_call_that_is_over_ends_no_second_time(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let _queue = queue::fake();
+    let (ada, grace) = (User::using("Ada").await?, User::using("Grace").await?);
+    let past = call(ada.member(), grace.member()).await?.id;
+    end(past, &ada).await?;
+    let ended = meeting_column::<Timestamp>(past, "ended_at").await?;
+
+    app.travel(10.minutes());
+    forget(&app, &grace).await;
+
+    assert_eq!(meeting_column::<Timestamp>(past, "ended_at").await?, ended);
+    events.assert_dispatched_times::<MeetingEnded>(1);
     Ok(())
 }
 
@@ -134,6 +278,8 @@ async fn a_meeting_nobody_is_left_in_goes_with_its_guests_unless_it_was_recorded
     assert_eq!(guests, ["Charles"]);
     assert_eq!(count("meeting_participants").await?, 0);
     events.assert_dispatched_times::<MeetingEnded>(2);
+    events.assert_dispatched_where::<MeetingDeleted>(|deleted| deleted.meeting_id == alone);
+    events.assert_dispatched_times::<MeetingDeleted>(1);
     queue.assert_pushed_where::<TellMediaServer>(|told| told.closes() && told.room().as_str() == scene.room);
     scene.sync(&app).await;
     assert_eq!(scene.shown(), None);

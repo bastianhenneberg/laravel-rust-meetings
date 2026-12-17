@@ -21,6 +21,12 @@ const ASK_EVERY_MS = 3000;
 
 type Stage = 'arriving' | 'waiting' | 'admitted' | 'turned_away' | 'taken_out' | 'ended' | 'left' | 'expired';
 
+/** What a refusal says about the meeting: the link ran out, or the meeting is over and gone with its last participant. */
+function closedBy(error: unknown): Stage | null {
+    const status = error instanceof MeetingRefusal ? error.status : 0;
+    return status === 410 ? 'expired' : status === 404 ? 'ended' : null;
+}
+
 /** What the lobby says at each stage of a guest who isn't in the room. */
 const SAID: Partial<Record<Stage, MessageKey>> = {
     waiting: 'meetings.lobby.waiting',
@@ -66,8 +72,9 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
                     }
                 })
                 .catch((error: unknown) => {
-                    if (error instanceof MeetingRefusal && error.status === 410) {
-                        setStage('expired');
+                    const over = closedBy(error);
+                    if (over) {
+                        setStage(over);
                     }
                 });
         }, ASK_EVERY_MS);
@@ -82,11 +89,12 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
             setAnswer(mayRecord ? 'given' : null);
             setStage(welcome.guest.state);
         } catch (error) {
-            const refusal = error instanceof MeetingRefusal ? error : new MeetingRefusal(0, {}, '');
-            if (refusal.status === 410) {
-                setStage('expired');
+            const over = closedBy(error);
+            if (over) {
+                setStage(over);
                 return;
             }
+            const refusal = error instanceof MeetingRefusal ? error : new MeetingRefusal(0, {}, '');
             const fields = Object.entries(refusal.errors);
             setErrors(
                 fields.length > 0
@@ -99,7 +107,7 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
     const leftRoom = (state_url: string) => {
         void guestApi.state(state_url).then(
             ({ state }) => setStage(state === 'turned_away' ? 'taken_out' : state === 'ended' ? 'ended' : 'left'),
-            () => setStage('left'),
+            (error: unknown) => setStage(closedBy(error) === 'ended' ? 'ended' : 'left'),
         );
     };
 

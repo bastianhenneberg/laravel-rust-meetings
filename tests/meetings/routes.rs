@@ -90,10 +90,7 @@ fn every_route(m: MeetingId) -> Vec<Route> {
             ability: MeetingAbility::Record,
             ..route("POST", format!("/meetings/{m}/recording"), true, None)
         },
-        Route {
-            ability: MeetingAbility::Record,
-            ..route("DELETE", format!("/meetings/{m}/recording"), true, None)
-        },
+        route("DELETE", format!("/meetings/{m}/recording"), true, None),
         route("GET", format!("/meetings/{m}/guests"), true, None),
         route("PUT", format!("/meetings/{m}/guests/1/admission"), true, None),
         route("DELETE", format!("/meetings/{m}/guests/1/admission"), true, None),

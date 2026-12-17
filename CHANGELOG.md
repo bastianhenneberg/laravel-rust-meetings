@@ -8,17 +8,18 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
-- Recording the sound of a scheduled meeting that allows it: `start_recording`, `stop_recording`, the routes `POST` and
-  `DELETE /{meeting}/recording`, the MCP tools `meeting_recording_start` and `meeting_recording_stop`, and the ability
-  `MeetingAbility::Record`. Each attendee is asked and recorded on a track of their own only once they consented
-  (`Consented`); everyone in the room sees before that the meeting is recorded, and who is (`RoomNotice`). Withdrawing
-  stops the attendee's track and marks all of theirs in the meeting, whatever else fails. Recorded files aren't read,
-  encrypted or deleted yet.
+- Recording the sound of a scheduled meeting that allows it: `start_recording`, `stop_recording`, the routes `POST`
+  and `DELETE /{meeting}/recording`, the MCP tools `meeting_recording_start` and `meeting_recording_stop`, and the
+  ability `MeetingAbility::Record`, which starting takes; whoever hosts may stop it. Each attendee is asked and
+  recorded on a track of their own only once they consented (`Consented`); everyone in the room sees before that the
+  meeting is recorded, and who is (`RoomNotice`). Withdrawing stops the attendee's track and marks all of theirs in
+  the meeting, whatever else fails. Recorded files aren't read, encrypted or deleted yet.
 - `NewMeeting::allowing_recording`, `Meeting::allows_recording`, and `allows_recording` in `POST /` and
   `meeting_create`, which take `Record`.
-- The job `ForgetMember` for a deleted account of a person or an agent: it withdraws every consent they gave, takes them
-  out of every meeting, hands a meeting without a host to whoever was invited first, and ends and deletes one nobody is
-  left in unless it was recorded.
+- The job `ForgetMember` for a deleted account of a person or an agent: it withdraws every consent they gave, takes
+  them out of every meeting, hands a meeting without a host to the person invited first, or to an agent where no
+  person is left, and ends and deletes one nobody is left in unless it was recorded. The withdrawal stays even when
+  the rest fails.
 - The jobs `SyncRecording` and, every five minutes, `SweepRecordings`, which bring the media server in line with what
   should be recorded and close a track whose webhook never came.
 - `LiveKit::recording_into(folder)`, recording with LiveKit Egress. `MediaServer` has methods for recording with a
@@ -27,7 +28,7 @@ All notable changes to this crate are documented here. The format follows
 - `ConsentAnswer`: who declined is kept apart from who wasn't asked or withdrew. `Present::recording_answer` and
   `Present::recording`.
 - The events `RecordingStarted`, `RecordingEnded`, `RecordingUnavailable`, `TrackRecordingStarted` and
-  `TrackRecordingEnded`.
+  `TrackRecordingEnded`, and `HostReplaced` and `MeetingDeleted` after an account was deleted.
 - `MeetingsServiceProvider::privacy_notice(url)`, the privacy notice the pages link to beside a consent.
 - With the feature `ui`: allowing a recording when scheduling, starting and stopping it, the question in the room, in
   the lobby and on the meeting's page, where it is withdrawn after the meeting, too, and who is recorded among the

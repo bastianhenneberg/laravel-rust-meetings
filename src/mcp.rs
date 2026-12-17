@@ -82,7 +82,7 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_guest_admit` | | lets a waiting guest in, as a host |
 /// | `meeting_guest_turn_away` | | turns a guest away, as a host |
 /// | `meeting_recording_start` | `Record` | starts recording, as a host |
-/// | `meeting_recording_stop` | `Record` | stops recording, as a host |
+/// | `meeting_recording_stop` | `Use` | stops recording, as a host |
 /// | `meeting_consent_give` | | gives the holder's consent to a recording or a transcript |
 /// | `meeting_consent_withdraw` | | declines it, or withdraws it |
 ///
@@ -198,7 +198,7 @@ impl Action {
         match self {
             Self::MeetingGuestLink => MeetingAbility::InviteGuests,
             Self::MeetingMessage => MeetingAbility::Chat,
-            Self::MeetingRecordingStart | Self::MeetingRecordingStop => MeetingAbility::Record,
+            Self::MeetingRecordingStart => MeetingAbility::Record,
             _ => MeetingAbility::Use,
         }
     }

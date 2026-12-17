@@ -9,16 +9,17 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
-    Attendee, ConsentAnswer, ConsentChanged, ConsentKind, GuestName, MEETING_NOT_STARTED, MeetingAccount, MeetingId,
-    NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded, RecordingStarted, RecordingState,
-    RecordingUnavailable, SweepRecordings, SyncRecording, TrackRecordingEnded, TrackRecordingStarted, admit, arrive,
-    end, join, meeting, remove, schedule, start_huddle, start_recording, stop_recording, turn_away, withdraw_consent,
+    Attendee, ConsentAnswer, ConsentChanged, ConsentKind, ForgetMember, GuestName, MEETING_NOT_STARTED, MeetingAccount,
+    MeetingId, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded, RecordingStarted,
+    RecordingState, RecordingUnavailable, SweepRecordings, SyncRecording, TrackRecordingEnded, TrackRecordingStarted,
+    admit, arrive, end, join, meeting, remove, schedule, start_huddle, start_recording, stop_recording, turn_away,
+    withdraw_consent,
 };
 use serde_json::{Value, json};
 
-use crate::common::{count, group_of};
+use crate::common::{count, group_of, room_of};
 use crate::scene::{Scene, attending, states, withdrawn_tracks};
-use crate::web::{self, User, in_room, report, send};
+use crate::web::{self, User, asked_about, in_room, report, send};
 
 #[laravel::test(app = web::create_app)]
 async fn only_who_consents_is_recorded_and_the_room_shows_it_first(app: Application) -> laravel::Result<()> {
@@ -511,6 +512,36 @@ async fn a_media_server_that_isnt_set_up_to_record_is_never_asked(app: Applicati
     assert_eq!(refused.status(), StatusCode::CONFLICT);
     assert_eq!(refused.to_string(), RECORDING_NOT_SET_UP);
     assert_eq!(count("meeting_recordings").await?, 0);
+    let room = room_of(id).await?;
+    assert!(
+        asked_about(&room)
+            .iter()
+            .all(|asked| asked.starts_with("open") || asked.starts_with("token"))
+    );
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_host_stops_a_recording_they_may_not_start(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    scene.starts(&app).await?;
+    app.job(ForgetMember::new(scene.ada.member())).await.assert_succeeded();
+    let recording = format!("/meetings/{}/recording", scene.id);
+
+    // Alan takes part, and Grace hosts since Ada's account is gone.
+    for (method, user) in [("DELETE", &scene.alan), ("POST", &scene.grace)] {
+        send(&app, method, &recording, Some(user), None)
+            .await
+            .assert_forbidden();
+    }
+    send(&app, "DELETE", &recording, Some(&scene.grace), None)
+        .await
+        .assert_no_content();
+
+    let states: Vec<String> = db::table("meeting_recordings").pluck("state").await?;
+    assert_eq!(states, ["ended"]);
     Ok(())
 }
 

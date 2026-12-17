@@ -105,7 +105,8 @@ Die Abfrage nennt, was aufgenommen wird. Ihren Datenschutzhinweis verlinkt eine 
 ## Aufnahme
 
 Wer leitet, nimmt den Ton einer geplanten Besprechung auf, die das erlaubt: `start_recording(meeting, account)` und
-`stop_recording(meeting, account)`, für alle, die `Record` dürfen. Huddles und Anrufe werden nie aufgenommen.
+`stop_recording(meeting, account)`. Starten verlangt `Record`; beenden darf sie, wer leitet, auch ohne. Huddles und
+Anrufe werden nie aufgenommen.
 
 - **Nur wer eingewilligt hat, wird aufgenommen.** Jede Person hat eine eigene Spur, und eine Spur verlangt ein
   `Consented`, das nur das Paket macht, aus einer Einwilligung, die jetzt gilt; auch die Tabelle der Spuren verweist
@@ -152,11 +153,13 @@ laravel_rust_meetings::ForgetMember::new(Member::Person(user.id)).dispatch().awa
 ```
 
 Das zählt wie ein Widerruf jeder Einwilligung: Die Spuren des Mitglieds stoppen, keine startet neu, und alles, was von
-ihm aufgenommen wurde, ist als widerrufen markiert, auch in beendeten Besprechungen. Es verlässt jede Besprechung, und
-der Medienserver nimmt es aus einem Raum, in dem es gerade ist. War es die letzte Leitung, übernimmt, wer zuerst
-eingeladen wurde. Eine Besprechung, in der niemand mehr übrig ist, endet und wird mit ihren Gästen gelöscht, außer sie
-wurde aufgenommen. Die Zeilen der Einwilligungen bleiben als Nachweis, wann sie gegeben und widerrufen wurden, mit dem
-Schlüssel eines Kontos, das es nicht mehr gibt, und ohne Namen.
+ihm aufgenommen wurde, ist als widerrufen markiert, auch in beendeten Besprechungen. Das kommt in jeder Besprechung
+zuerst und bleibt bestehen, auch wenn das Weitere scheitert. Es verlässt jede Besprechung, und der Medienserver nimmt es
+aus einem Raum, in dem es gerade ist. War es die letzte Leitung, übernimmt der zuerst eingeladene Mensch, ein Agent nur,
+wenn kein Mensch mehr übrig ist (`HostReplaced`). Eine Besprechung, in der niemand mehr übrig ist, endet und wird mit
+ihren Gästen gelöscht, außer sie wurde aufgenommen (`MeetingDeleted`). Die Zeilen der Einwilligungen bleiben als
+Nachweis, wann sie gegeben und widerrufen wurden, mit dem Schlüssel eines Kontos, das es nicht mehr gibt, und ohne
+Namen.
 
 ## Der Medienserver
 
@@ -217,7 +220,7 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 - `MeetingAccount`: wer handelt (`member`), der Name, den der Raum zeigt (`display_name`), und ob jemand eine
   `MeetingAbility` `may`: Besprechungen überhaupt nutzen (`Use`), Besprechungen planen (`Schedule`), Gastlinks
   herausgeben (`InviteGuests`), moderieren (`Moderate`), beim Planen eine Aufnahme erlauben und sie als Leitung starten
-  und beenden (`Record`) und im Chat der Besprechung schreiben und ihn neben dem Raum sehen (`Chat`; so zu beantworten,
+  (`Record`) und im Chat der Besprechung schreiben und ihn neben dem Raum sehen (`Chat`; so zu beantworten,
   wie ob jemand den Chat nutzen darf).
 - `MeetingUser`: das Konto, das sich anmeldet, `MeetingAccount + Authenticatable<Id = i64>`. Mit dem Feature `ui`
   wollen die Routen einen `MeetingRoutesUser`, der auch ein `ChatUser` des Chats ist: Der Raum zeigt die Unterhaltung
@@ -249,7 +252,8 @@ mit einer der `MESSAGES`.
 | `POST /{meeting}/messages` | `Chat` | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
 | `DELETE /{meeting}/participants/{member}` | | nimmt heraus, als Leitung, oder geht |
 | `POST /{meeting}/end` | | beendet die Besprechung, als Leitung |
-| `POST`, `DELETE /{meeting}/recording` | `Record` | startet oder beendet die Aufnahme, als Leitung |
+| `POST /{meeting}/recording` | `Record` | startet die Aufnahme, als Leitung |
+| `DELETE /{meeting}/recording` | `Use` | beendet die Aufnahme, als Leitung |
 | `POST /{meeting}/guest-link` | `InviteGuests` | ein Gastlink, als Leitung |
 | `GET /{meeting}/guests` | | die Gäste, als Leitung |
 | `PUT`, `DELETE /{meeting}/guests/{guest}/admission` | | lässt einen Gast ein oder weist ihn ab, als Leitung |
@@ -284,7 +288,8 @@ Konto hinter einem Token ist `MeetingHolder::meeting_account`.
 | `meeting_remove` | | nimmt heraus, als Leitung, oder geht |
 | `meeting_join_token` | | die Adresse des Medienservers und ein Token |
 | `meeting_end` | | beendet eine Besprechung, als Leitung |
-| `meeting_recording_start`, `meeting_recording_stop` | `Record` | startet oder beendet die Aufnahme, als Leitung |
+| `meeting_recording_start` | `Record` | startet die Aufnahme, als Leitung |
+| `meeting_recording_stop` | `Use` | beendet die Aufnahme, als Leitung |
 | `meeting_guest_link` | `InviteGuests` | ein Gastlink, als Leitung |
 | `meeting_guests_list` | | die Gäste, als Leitung |
 | `meeting_guest_admit`, `meeting_guest_turn_away` | | lässt einen Gast ein oder weist ihn ab, als Leitung |
@@ -305,9 +310,9 @@ ist, gesendet auf den Kanälen der Mitglieder, die sie betrifft: `MeetingCreated
 Leitenden).
 `MeetingCreated` nennt, wie die Anwendung die Person zeigt, die sie angelegt hat (`by_profile`), damit eine Seite ohne
 Nachfrage zeigt, wer anruft.
-`AttendeeJoined` und `AttendeeLeft`, aus den Meldungen des Medienservers, sowie `TrackRecordingStarted` und
-`TrackRecordingEnded` sind für eigene Listener der Anwendung und
-werden nicht gesendet.
+`AttendeeJoined` und `AttendeeLeft`, aus den Meldungen des Medienservers, `TrackRecordingStarted` und
+`TrackRecordingEnded` sowie `HostReplaced` und `MeetingDeleted`, nachdem ein Konto gelöscht wurde, sind für eigene
+Listener der Anwendung und werden nicht gesendet.
 
 ## Seiten
 

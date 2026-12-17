@@ -246,15 +246,15 @@ async fn scheduling_guest_links_recording_and_the_chat_need_their_own_right(app:
     )
     .await;
 
-    for tool in ["meeting_recording_start", "meeting_recording_stop"] {
-        let arguments = json!({ "meeting": scene.meeting.get(), "unknown": 7 });
-        assert_eq!(refused(&app, &token, tool, arguments).await, FORBIDDEN, "{tool}");
+    let arguments = json!({ "meeting": scene.meeting.get(), "unknown": 7 });
+    let recording = refused(&app, &token, "meeting_recording_start", arguments).await;
+    for refusal in [scheduling, linking, writing, recording] {
+        assert_eq!(refusal, FORBIDDEN);
     }
-    assert_eq!(
-        (scheduling.as_str(), linking.as_str(), writing.as_str()),
-        (FORBIDDEN, FORBIDDEN, FORBIDDEN)
-    );
     assert_eq!(rows().await?, before);
+    // Whoever hosts may stop a recording.
+    let stopping = json!({ "meeting": scene.meeting.get() });
+    done(&app, &token, "meeting_recording_stop", stopping).await;
     done(
         &app,
         &token,

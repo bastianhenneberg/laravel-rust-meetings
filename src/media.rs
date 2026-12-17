@@ -15,7 +15,7 @@ use crate::{Attendee, Consented};
 /// The package asks it for no more than this: a token for one attendee of one room, to open, close and leave a room,
 /// and to read what it reports. A browser or a native client then connects to the media server itself, and the
 /// application is out of the path of sound and pictures. Another media server, or a fake one in tests, implements the
-/// same methods; the ones for recording only when it records, as [`can_record`](Self::can_record) says.
+/// same methods; the ones for recording only when it records, or did, as [`can_record`](Self::can_record) says.
 pub trait MediaServer: Send + Sync + 'static {
     /// A token that lets `attendee`, shown as `name`, into `room` with `grants`, for as long as
     /// [`JOIN_TOKEN_SECONDS`](crate::JOIN_TOKEN_SECONDS) says.
@@ -60,7 +60,8 @@ pub trait MediaServer: Send + Sync + 'static {
     /// [`WebhookRejected`] for a webhook whose signature doesn't hold, or whose body isn't what it signed.
     fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected>;
 
-    /// Whether it can record, as it is set up: without, no meeting is recorded and no page offers it.
+    /// Whether it can record, as it is set up: without, no track is started and no page offers it. What it records
+    /// already, such as when it was set up otherwise before, is still stopped with the methods below.
     fn can_record(&self) -> bool {
         false
     }

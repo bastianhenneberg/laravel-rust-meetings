@@ -6,13 +6,16 @@ use laravel::db::{self, col, values};
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    Attendee, Capture, CaptureId, ConsentKind, GuestName, MeetingAccount, SyncRecording, admit, arrive, give_consent,
-    remove, start_recording, stop_recording, turn_away,
+    Attendee, Capture, CaptureId, ConsentKind, GuestName, MeetingAccount, Microphone, NewMeeting, SyncRecording,
+    TrackId, admit, arrive, give_consent, join, remove, schedule, start_recording, stop_recording, turn_away,
+    withdraw_consent,
 };
 
+use crate::common::room_of;
 use crate::scene::{Scene, attending, states, withdrawn_tracks};
-use crate::web::{self, in_room, report};
+use crate::web::{self, User, in_room, report};
 
 /// The scene while Grace, who consented, is recorded.
 async fn grace_recorded(app: &Application) -> laravel::Result<(Scene, Attendee)> {
@@ -348,5 +351,141 @@ async fn taking_out_and_turning_away_are_followed_at_once(_app: Application) -> 
     assert_eq!(synced(), before + 1);
     turn_away(scene.id, &scene.ada, guest).await?;
     assert_eq!(synced(), before + 2);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_track_that_cant_be_stopped_leaves_no_other_running_and_is_tried_again(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let (scene, grace) = grace_recorded(&app).await?;
+    scene.microphone(grace, "phone");
+    scene.sync(&app).await;
+    let first = in_room(&scene.room, |room| {
+        room.keeps = Some(room.captures[0].id.clone());
+        room.captures[0].id.clone()
+    });
+
+    scene.withdraws(grace).await?;
+    let alan = attending(&scene.alan);
+    scene.microphone(alan, "alan");
+    scene.consents(alan).await?;
+    app.job(SyncRecording::of(scene.id)).await.assert_failed();
+
+    // Nobody else is recorded before everyone is stopped who withdrew.
+    assert_eq!(scene.recorded(), ["grace"]);
+    assert_eq!(states().await?, ["recording", "ended"]);
+    in_room(&scene.room, |room| {
+        assert_eq!(room.captures[0].id, first);
+        room.keeps = None;
+    });
+    scene.sync(&app).await;
+    assert_eq!(scene.recorded(), ["alan"]);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_track_that_waits_for_its_answer_takes_no_other_tracks_recording(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let (scene, _) = grace_recorded(&app).await?;
+    // The first one's end was reported though the media server still lists it, and another run asked anew.
+    let tracks = || db::table("meeting_recording_tracks");
+    let track: String = tracks().value("media_track_id").await?.unwrap();
+    let recording_id: i64 = tracks().value("recording_id").await?.unwrap();
+    let consent_id: i64 = tracks().value("consent_id").await?.unwrap();
+    let now = Timestamp::now();
+    tracks()
+        .update(values! { state: "ended", open_track_id: None::<String>, ended_at: now })
+        .await?;
+    tracks()
+        .insert(values! {
+            recording_id: recording_id,
+            consent_id: consent_id,
+            state: "starting",
+            media_track_id: track.as_str(),
+            open_track_id: track.as_str(),
+            file: "another.ogg",
+            created_at: now,
+        })
+        .await?;
+
+    scene.sync(&app).await;
+
+    assert_eq!(scene.recorded(), NOBODY);
+    assert_eq!(states().await?, ["ended", "starting"]);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app_that_cant_record)]
+async fn what_runs_is_stopped_though_recording_isnt_set_up_any_more(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let review = NewMeeting::titled(Title::parse("Review")?);
+    let id = schedule(ada.member(), review).await?.id;
+    join(id, &ada).await?;
+    let room = room_of(id).await?;
+    give_consent(id, attending(&ada), ConsentKind::Recording).await?;
+    let consent_id: i64 = db::table("meeting_consents").value("id").await?.unwrap();
+    let now = Timestamp::now();
+    let recording_id = db::table("meeting_recordings")
+        .insert_get_id(
+            values! {
+                meeting_id: id,
+                state: "running",
+                running_key: id,
+                started_by_kind: "person",
+                started_by_id: ada.id,
+                started_at: now,
+            },
+            "id",
+        )
+        .await?;
+    let capture = Capture {
+        id: CaptureId::new(format!("EG_{room}_1")),
+        track: TrackId::new(format!("TR_{room}")),
+    };
+    db::table("meeting_recording_tracks")
+        .insert(values! {
+            recording_id: recording_id,
+            consent_id: consent_id,
+            state: "recording",
+            media_track_id: capture.track.as_str(),
+            open_track_id: capture.track.as_str(),
+            capture_id: capture.id.as_str(),
+            file: "kept.ogg",
+            created_at: now,
+            started_at: now,
+        })
+        .await?;
+    in_room(&room, |room| {
+        let another = TrackId::new("TR_another");
+        room.captures.push(capture);
+        room.microphones.push(Microphone {
+            attendee: attending(&ada),
+            track: another,
+        });
+    });
+    let sync = async || {
+        app.job(SyncRecording::of(id)).await.assert_succeeded();
+    };
+    let running = || in_room(&room, |room| (room.captures.len(), room.notice.recording.is_some()));
+
+    // Nothing new starts, and what may run goes on.
+    sync().await;
+    assert_eq!(running(), (1, true));
+
+    withdraw_consent(id, attending(&ada), ConsentKind::Recording).await?;
+    sync().await;
+    assert_eq!(running(), (0, true));
+    assert_eq!(states().await?, ["ended"]);
+
+    // A host needs no right to record to stop it, and the room hears of it.
+    stop_recording(id, &ada).await?;
+    sync().await;
+    assert_eq!(running(), (0, false));
     Ok(())
 }

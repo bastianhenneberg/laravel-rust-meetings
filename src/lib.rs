@@ -71,9 +71,9 @@ pub use creating::{
     HUDDLE_ANNOUNCED_TO_AT_MOST, MAX_INVITED_AT_ONCE, NewMeeting, RING_SECONDS, Started, call, schedule, start_huddle,
 };
 pub use events::{
-    AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered, GuestWaiting, Invited,
-    MeetingCreated, MeetingEnded, ParticipantRemoved, RecordingEnded, RecordingStarted, RecordingUnavailable,
-    TrackRecordingEnded, TrackRecordingStarted,
+    AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered, GuestWaiting, HostReplaced,
+    Invited, MeetingCreated, MeetingDeleted, MeetingEnded, ParticipantRemoved, RecordingEnded, RecordingStarted,
+    RecordingUnavailable, TrackRecordingEnded, TrackRecordingStarted,
 };
 pub use forgetting::ForgetMember;
 pub use guests::{
@@ -175,9 +175,8 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             route
                 .post("/{meeting}/recording", meetings::store_recording::<U>)
                 .middleware(Allows::<U>::to(Record));
-            route
-                .delete("/{meeting}/recording", meetings::destroy_recording::<U>)
-                .middleware(Allows::<U>::to(Record));
+            // Whoever hosts may stop it, also who took over from a host that may record.
+            route.delete("/{meeting}/recording", meetings::destroy_recording::<U>);
             route
                 .post("/{meeting}/guest-link", meetings::store_guest_link::<U>)
                 .middleware(Allows::<U>::to(InviteGuests));

@@ -227,6 +227,28 @@ pub struct TrackRecordingEnded {
     pub failed: bool,
 }
 
+/// The account of a meeting's last host was deleted, and someone else who takes part hosts it now. It isn't broadcast:
+/// the meeting's participants hear that the host before is out.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct HostReplaced {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who hosted it, and has no account any more.
+    pub before: Member,
+    /// Who hosts it now.
+    pub after: Member,
+}
+
+/// A meeting was deleted with its guests: the account of the last one who took part is gone, and it was never
+/// recorded. It isn't broadcast.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct MeetingDeleted {
+    /// The meeting that was.
+    pub meeting_id: MeetingId,
+}
+
 /// An attendee came into the meeting's room, as the media server reported, for the application's log, such as of an
 /// AI agent that joined. It isn't broadcast: the room shows it.
 #[derive(Clone, Copy, Debug, Event)]
