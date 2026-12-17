@@ -1,5 +1,5 @@
 import { http } from '@inertiajs/react';
-import { useEffect, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -124,6 +124,16 @@ export function MemberPicker({
     );
 }
 
+/** A name with what is known of it: badges that don't fit beside it go below, and the buttons stay where they are. */
+function NameAndBadges({ name, children }: { name: string; children: ReactNode }) {
+    return (
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-32 flex-1 truncate">{name}</span>
+            {children}
+        </div>
+    );
+}
+
 /** The participants of a meeting and who of them is `recorded`, with a host's buttons to take one out and to invite more. */
 export function Participants({
     present,
@@ -182,17 +192,16 @@ export function Participants({
                     const own = memberKey(participant.member) === memberKey(me);
                     return (
                         <li key={memberKey(participant.member)} className="flex flex-wrap items-center gap-2">
-                            <span className="min-w-0 flex-1 truncate">
-                                {own ? `${name} (${t('meetings.you')})` : name}
-                            </span>
-                            {participant.member.kind === 'agent' && (
-                                <Badge variant="outline">{t('meetings.agent')}</Badge>
-                            )}
-                            {participant.role === 'host' && (
-                                <Badge variant="secondary">{t('meetings.show.host')}</Badge>
-                            )}
-                            {participant.is_present && <Badge>{t('meetings.show.present')}</Badge>}
-                            {recorded.includes(memberKey(participant.member)) && <RecordedBadge />}
+                            <NameAndBadges name={own ? `${name} (${t('meetings.you')})` : name}>
+                                {participant.member.kind === 'agent' && (
+                                    <Badge variant="outline">{t('meetings.agent')}</Badge>
+                                )}
+                                {participant.role === 'host' && (
+                                    <Badge variant="secondary">{t('meetings.show.host')}</Badge>
+                                )}
+                                {participant.is_present && <Badge>{t('meetings.show.present')}</Badge>}
+                                {recorded.includes(memberKey(participant.member)) && <RecordedBadge />}
+                            </NameAndBadges>
                             {open && hosts && !own && (
                                 <Button
                                     type="button"
@@ -261,15 +270,16 @@ export function Guests({
         <ul className="grid gap-2">
             {guests.map((guest) => (
                 <li key={guest.id} className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate">{guest.name}</span>
-                    <Badge variant={guest.state === 'waiting' ? 'default' : 'outline'}>
-                        {t(
-                            guest.state === 'turned_away' && guest.joined_at !== null
-                                ? 'meetings.guests.taken_out'
-                                : `meetings.guests.${guest.state}`,
-                        )}
-                    </Badge>
-                    {recorded.includes(`g:${guest.id}`) && <RecordedBadge />}
+                    <NameAndBadges name={guest.name}>
+                        <Badge variant={guest.state === 'waiting' ? 'default' : 'outline'}>
+                            {t(
+                                guest.state === 'turned_away' && guest.joined_at !== null
+                                    ? 'meetings.guests.taken_out'
+                                    : `meetings.guests.${guest.state}`,
+                            )}
+                        </Badge>
+                        {recorded.includes(`g:${guest.id}`) && <RecordedBadge />}
+                    </NameAndBadges>
                     {guest.state === 'waiting' && (
                         <div className="flex w-full gap-2">
                             <Button
