@@ -633,6 +633,27 @@ async fn recordings_kept_on_two_disks_in_one_folder_stop_the_start() {
     }
 }
 
+// The database itself refuses a stored track without its encrypted file, and a file on a track that isn't stored.
+#[laravel::test(app = crate::web::create_app)]
+async fn a_track_is_stored_exactly_when_it_names_its_encrypted_file(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let id: i64 = db::table("meeting_recording_tracks").value("id").await?.unwrap();
+    let track = || db::table("meeting_recording_tracks").filter(col("id").eq(id));
+
+    let without_file =
+        db::transaction(async |_| track().update(db::values! { sealed_file: None::<String> }).await).await;
+    assert!(without_file.is_err(), "a stored track without its file");
+    let file_but_lost = db::transaction(async |_| track().update(db::values! { state: "lost" }).await).await;
+    assert!(file_but_lost.is_err(), "a lost track with a file");
+
+    assert_eq!(track().value::<String>("state").await?.unwrap(), "stored");
+    assert!(track().value::<String>("sealed_file").await?.is_some());
+    drop(kept.store);
+    Ok(())
+}
+
 async fn file_of(state: &str) -> laravel::Result<String> {
     Ok(db::table("meeting_recording_tracks")
         .filter(col("state").eq(state))
