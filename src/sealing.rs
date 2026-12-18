@@ -146,7 +146,10 @@ impl fmt::Debug for Sealed {
 }
 
 impl Sealed {
-    /// The file at `path`, to be read with `key`. Whether the key is the right one, the first block read says.
+    /// The file at `path`, to be read with `key`.
+    ///
+    /// Its last block is opened here once: only the real last block passes as the last, so a file cut anywhere is
+    /// refused before any sound is read, and so is a wrong key.
     pub(crate) fn open(path: &Path, key: &FileKey) -> laravel::Result<Self> {
         let mut file = File::open(path)?;
         let mut header = [0; HEADER];
@@ -160,21 +163,19 @@ impl Sealed {
         let mut prefix = [0; PREFIX];
         prefix.copy_from_slice(&header[MAGIC.len()..]);
         let sealed = file.metadata()?.len() - HEADER as u64;
-        // A last block holds at least its tag: less after the full blocks is one cut short.
-        if (1..TAG as u64).contains(&(sealed % SEALED_BLOCK as u64)) {
-            return Err(laravel::Error::msg("a sealed file is cut short"));
-        }
         let blocks = sealed.div_ceil(SEALED_BLOCK as u64).max(1);
         let len = sealed
             .checked_sub(blocks * TAG as u64)
             .ok_or_else(|| laravel::Error::msg("a sealed file is cut short"))?;
-        Ok(Self {
+        let mut opened = Self {
             file,
             header,
             stream: key.stream(prefix),
             blocks,
             len,
-        })
+        };
+        opened.block(blocks - 1)?;
+        Ok(opened)
     }
 
     /// How many bytes of sound it holds.
@@ -284,11 +285,14 @@ mod tests {
         }
     }
 
+    fn refused(path: &Path, key: &FileKey) -> String {
+        Sealed::open(path, key).unwrap_err().to_string()
+    }
+
     #[test]
     fn another_key_reads_nothing() {
         let (folder, _) = sealed("other-key", &sound(100));
-        let mut opened = Sealed::open(&folder.join("sealed"), &FileKey::generate().unwrap()).unwrap();
-        assert!(opened.read_at(0, 10).unwrap_err().to_string().contains(CHANGED));
+        assert!(refused(&folder.join("sealed"), &FileKey::generate().unwrap()).contains(CHANGED));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -326,10 +330,6 @@ mod tests {
                 .contains(CHANGED)
         );
 
-        // Without its last block, the block before can't pass for the last.
-        std::fs::write(&path, &original[..block(2).start]).unwrap();
-        let mut cut = Sealed::open(&path, &key).unwrap();
-        assert!(cut.read_at(BLOCK as u64, 1).unwrap_err().to_string().contains(CHANGED));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -359,18 +359,25 @@ mod tests {
     }
 
     #[test]
-    fn a_file_cut_inside_its_last_tag_is_cut_short() {
-        let plain = sound(3 * BLOCK);
-        let (folder, key) = sealed("cut-in-tag", &plain);
+    fn a_file_cut_anywhere_is_refused_when_opened() {
+        let plain = sound(3 * BLOCK + 500);
+        let (folder, key) = sealed("cut", &plain);
         let path = folder.join("sealed");
         let original = std::fs::read(&path).unwrap();
-        for rest in [1, TAG - 1] {
-            std::fs::write(&path, &original[..HEADER + 2 * SEALED_BLOCK + rest]).unwrap();
-            let opened = Sealed::open(&path, &key).map(|sealed| sealed.len());
-            assert!(
-                opened.is_err_and(|error| error.to_string().contains("cut short")),
-                "{rest} bytes of the last block"
-            );
+        for full in 1..=3 {
+            for rest in [0, 1, TAG - 1, TAG, TAG + 1, SEALED_BLOCK - 1] {
+                let Some(cut) = original.get(..HEADER + full * SEALED_BLOCK + rest) else {
+                    continue;
+                };
+                if cut.len() == original.len() {
+                    continue;
+                }
+                std::fs::write(&path, cut).unwrap();
+                assert!(
+                    refused(&path, &key).contains(CHANGED),
+                    "{full} full blocks and {rest} bytes of the next"
+                );
+            }
         }
         std::fs::remove_dir_all(folder).unwrap();
     }
