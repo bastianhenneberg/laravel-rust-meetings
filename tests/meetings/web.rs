@@ -734,6 +734,8 @@ pub enum Heard {
     Busy,
     /// Nothing: it can't read the sound.
     Unreadable,
+    /// Nothing: the media server wrote an empty file, which no run sends to the transcriber.
+    Empty,
     /// The first `after` segments, then it fails.
     BreaksAfter(usize, Vec<(u64, u64, &'static str)>),
     /// The first `after` segments; then `attendee` withdraws their consent to the transcript of `meeting`, and the
@@ -819,6 +821,9 @@ impl Transcriber for FakeTranscriber {
                 retry_after: Duration::from_secs(60),
             }),
             Heard::Unreadable => Err(TranscriberError::Unreadable("not a sound".to_owned())),
+            Heard::Empty => Err(TranscriberError::Failed(laravel::Error::msg(
+                "an empty file reached the transcriber",
+            ))),
             Heard::BreaksAfter(after, said) => {
                 let mut items = segments(&said[..after]);
                 items.push(Err(TranscriberError::Failed(laravel::Error::msg(

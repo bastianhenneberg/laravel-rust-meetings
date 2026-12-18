@@ -168,7 +168,7 @@ pub(crate) enum TrackState {
     Stored,
     /// The media server broke it off.
     Failed,
-    /// Its file never came from the media server.
+    /// Its file never came from the media server, came empty, or holds no sound that can be read.
     Lost,
 }
 

@@ -226,8 +226,10 @@ pub struct RecordingResumed {
     pub recipients: Vec<Member>,
 }
 
-/// The file of an attendee's track never came from the media server, such as when it broke down while it recorded,
-/// for the application's log. The recording goes on with a new track once it is back.
+/// The sound of an attendee's track is lost, for the application's log.
+///
+/// Its file never came from the media server, such as when it broke down while it recorded, or came without sound that
+/// can be read. The recording goes on with a new track once the media server is back.
 #[derive(Clone, Copy, Debug, Event)]
 #[non_exhaustive]
 pub struct TrackLost {

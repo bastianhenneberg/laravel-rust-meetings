@@ -291,9 +291,10 @@ async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
 
 /// Takes the file of `track` into the store. A file that hasn't arrived yet is left to the next run, which
 /// [`SweepRecordings`](crate::SweepRecordings) starts; one that hasn't in time, the track is lost for, until it comes.
+/// An empty file is no more than none: the media server leaves one for a track it got no sound for.
 async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
     let plain = store.inbox_path(&track.file)?;
-    if !exists(&plain).await? {
+    if !arrived(&plain).await? {
         let arriving = now()? - ARRIVING_SECONDS.seconds();
         if track.state == TrackState::Ended && track.ended_at.is_none_or(|ended| ended <= arriving) {
             lost(id, track).await?;
@@ -364,19 +365,19 @@ pub(crate) async fn meetings_with_late_files(store: &RecordingStore) -> laravel:
         .filter(col("withdrawn_at").is_null())
         .get()
         .await?;
-    let mut arrived = Vec::new();
+    let mut late = Vec::new();
     for track in lost {
-        if exists(&store.inbox_path(&track.file)?).await? {
-            arrived.push(track.recording_id);
+        if arrived(&store.inbox_path(&track.file)?).await? {
+            late.push(track.recording_id);
         }
     }
-    if arrived.is_empty() {
+    if late.is_empty() {
         return Ok(Vec::new());
     }
     db::table("meeting_recordings")
         .select(["meeting_id"])
         .distinct()
-        .filter(col("id").is_in(arrived))
+        .filter(col("id").is_in(late))
         .order_by(col("meeting_id").asc())
         .pluck("meeting_id")
         .await
@@ -504,7 +505,17 @@ async fn mix(id: MeetingId, recording: RecordingId, store: &RecordingStore) -> l
             Ok(mixed) => Some(mixed),
             // A track was withdrawn and its file deleted while it was read: the run that did mixes again.
             Err(_) if stored_tracks(recording).await? != ids => return Ok(()),
-            Err(error) => return Err(error),
+            Err(error) => {
+                let unreadable = unreadable(&tracks, store).await?;
+                if unreadable.is_empty() {
+                    return Err(error);
+                }
+                // Mixed again, they would break each run: their sound is lost, and the others' is mixed without it.
+                for track in unreadable {
+                    lost_in_store(id, track, store).await?;
+                }
+                return StoreRecordings::of(id).dispatch().await.map(drop);
+            }
         },
         None => None,
     };
@@ -600,6 +611,94 @@ pub(crate) fn mix_filter(offsets: &[i64]) -> String {
     )
 }
 
+/// The tracks among `tracks` that ffmpeg can't read on their own, such as a file the media server broke off mid-block.
+async fn unreadable<'a>(tracks: &'a [StoredTrack], store: &RecordingStore) -> laravel::Result<Vec<&'a StoredTrack>> {
+    let work = WorkFolder::new()?;
+    let mut unreadable = Vec::new();
+    for (index, track) in tracks.iter().enumerate() {
+        let plain = unsealed(track, index, &work, store).await?;
+        let read = Process::new([
+            store.ffmpeg.clone(),
+            "-nostdin".to_owned(),
+            "-loglevel".to_owned(),
+            "error".to_owned(),
+            "-i".to_owned(),
+            path_text(&plain)?,
+            "-f".to_owned(),
+            "null".to_owned(),
+            "-".to_owned(),
+        ])
+        .timeout(MIXING_MINUTES.minutes())
+        .run()
+        .await?;
+        remove(&plain).await?;
+        if !read.successful() {
+            unreadable.push(track);
+        }
+    }
+    Ok(unreadable)
+}
+
+/// Keeps that the stored file of `track` holds no sound that can be read, and deletes it.
+async fn lost_in_store(id: MeetingId, track: &StoredTrack, store: &RecordingStore) -> laravel::Result<()> {
+    let track_id = track.id;
+    let changed = db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        locked(id).await?;
+        let kept: Option<KeptAs> = db::table("meeting_recording_tracks")
+            .select(["recording_id", "consent_id"])
+            .filter(col("id").eq(track_id))
+            .filter(col("state").eq(TrackState::Stored))
+            .first()
+            .await?;
+        let Some(kept) = kept else {
+            return Ok(false);
+        };
+        db::table("meeting_recording_tracks")
+            .filter(col("id").eq(track_id))
+            .update(values! { state: TrackState::Lost, sealed_file: None::<String>, key: None::<String> })
+            .await?;
+        needs_mix(kept.recording_id).await?;
+        transcribing::not_transcribed(id, track_id, kept.recording_id, true).await?;
+        if let Some(attendee) = crate::consents::attendee_of(kept.consent_id).await? {
+            TrackLost {
+                meeting_id: id,
+                recording_id: kept.recording_id,
+                attendee,
+            }
+            .dispatch()
+            .await?;
+        }
+        Ok(true)
+    })
+    .await?;
+    if changed {
+        remove(&store.store_path(&track.sealed_file)?).await?;
+    }
+    Ok(())
+}
+
+#[derive(FromRow)]
+struct KeptAs {
+    recording_id: RecordingId,
+    consent_id: i64,
+}
+
+/// Decrypts `track` into `work` as the input numbered `index`, and answers where.
+async fn unsealed(
+    track: &StoredTrack,
+    index: usize,
+    work: &WorkFolder,
+    store: &RecordingStore,
+) -> laravel::Result<PathBuf> {
+    let sealed = store.store_path(&track.sealed_file)?;
+    let plain = work.path.join(format!("{index}.ogg"));
+    let key_text = track.key.as_str().to_owned();
+    let target = plain.clone();
+    task::spawn_blocking(move || Sealed::open(&sealed, &FileKey::from_text(&key_text)?)?.unseal_into(&target))
+        .await??;
+    Ok(plain)
+}
+
 /// Decrypts the tracks into a folder of its own, mixes them, and encrypts the mix; answers its file, its key as the
 /// database keeps it, and its length.
 async fn mix_files(
@@ -617,12 +716,7 @@ async fn mix_files(
         "error".to_owned(),
     ];
     for (index, track) in tracks.iter().enumerate() {
-        let sealed = store.store_path(&track.sealed_file)?;
-        let plain = work.path.join(format!("{index}.ogg"));
-        let key_text = track.key.as_str().to_owned();
-        let target = plain.clone();
-        task::spawn_blocking(move || Sealed::open(&sealed, &FileKey::from_text(&key_text)?)?.unseal_into(&target))
-            .await??;
+        let plain = unsealed(track, index, &work, store).await?;
         command.extend(["-i".to_owned(), path_text(&plain)?]);
     }
     let mixed = work.path.join("mix.ogg");
@@ -924,9 +1018,16 @@ fn is_recording_folder(folder: &str) -> bool {
     !folder.is_empty() && folder.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-async fn exists(path: &Path) -> laravel::Result<bool> {
+/// Whether a file with sound in it lies at `path`: not just any file, as an empty one holds none.
+async fn arrived(path: &Path) -> laravel::Result<bool> {
     let path = path.to_owned();
-    Ok(task::spawn_blocking(move || path.try_exists()).await??)
+    task::spawn_blocking(move || match std::fs::metadata(&path) {
+        Ok(file) => Ok(file.len() > 0),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    })
+    .await?
+    .map_err(Into::into)
 }
 
 /// Deletes the file at `path`; one that isn't there is fine.

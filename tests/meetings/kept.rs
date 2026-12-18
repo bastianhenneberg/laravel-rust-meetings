@@ -19,9 +19,13 @@ use crate::common::count;
 use crate::scene::{Scene, attending, states};
 use crate::web::{INBOX, STORE, User, fake_disks, in_room, report, send};
 
-/// What the fake ffmpeg writes: the decrypted tracks one after the other, so that a test sees what went in.
+/// What a track holds that the fake ffmpeg can't read.
+const UNREADABLE: &str = "not a sound;";
+
+/// What the fake ffmpeg writes: the decrypted tracks one after the other, so that a test sees what went in. An input
+/// that holds [`UNREADABLE`] fails it, as a mix and when read alone (to `-`, which writes nothing).
 pub fn fake_mixer() -> process::ProcessFake {
-    process::fake().with("ffmpeg *", |ran: &Invocation| {
+    process::fake().with("ffmpeg *", |ran: &Invocation| -> process::FakeResult {
         let arguments: Vec<String> = ran
             .arguments()
             .iter()
@@ -33,8 +37,16 @@ pub fn fake_mixer() -> process::ProcessFake {
                 mixed.extend(std::fs::read(&pair[1]).unwrap());
             }
         }
-        std::fs::write(arguments.last().unwrap(), mixed).unwrap();
-        ""
+        if String::from_utf8_lossy(&mixed).contains(UNREADABLE) {
+            return process::result()
+                .exit_code(1)
+                .error_output("Invalid data found when processing input");
+        }
+        let target = arguments.last().unwrap();
+        if target != "-" {
+            std::fs::write(target, mixed).unwrap();
+        }
+        "".into()
     })
 }
 
@@ -56,6 +68,14 @@ impl Kept {
 
     /// The same, with the files of `missing` never written by the media server.
     async fn leaving_out(app: &Application, missing: &[&str]) -> laravel::Result<Self> {
+        Self::writing(app, |name| {
+            (!missing.contains(&name)).then(|| format!("sound of {name};"))
+        })
+        .await
+    }
+
+    /// The same, with what the media server wrote for Ada and for Grace: no file at all for `None`.
+    async fn writing(app: &Application, sound: impl Fn(&str) -> Option<String>) -> laravel::Result<Self> {
         let (inbox, store) = fake_disks();
         let mixer = fake_mixer();
         let scene = Scene::new().await?;
@@ -78,9 +98,8 @@ impl Kept {
         scene.starts(app).await?;
         for file in in_room(&room, |room| room.files.clone()) {
             let whose = in_room(&room, |room| room.files.iter().position(|written| *written == file)).unwrap();
-            let name = ["ada", "grace"][whose];
-            if !missing.contains(&name) {
-                storage::disk(INBOX)?.put(&file, format!("sound of {name};")).await?;
+            if let Some(sound) = sound(["ada", "grace"][whose]) {
+                storage::disk(INBOX)?.put(&file, sound).await?;
             }
         }
         stop_recording(scene.id, &scene.ada).await?;
@@ -494,6 +513,91 @@ async fn a_file_that_never_comes_is_waited_for_and_then_lost(app: Application) -
         listed.json()[0]["recorded"],
         json!([format!("p:{}", kept.scene.ada.id)])
     );
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn an_empty_file_is_lost_and_the_rest_is_mixed_without_a_run_again(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let events = event::fake();
+    let kept = Kept::writing(&app, |name| {
+        Some(if name == "ada" {
+            "sound of ada;".to_owned()
+        } else {
+            String::new()
+        })
+    })
+    .await?;
+
+    assert_eq!(
+        states().await?,
+        ["stored", "ended"],
+        "an empty file may still be on its way"
+    );
+    app.travel(2.minutes());
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+
+    assert_eq!(states().await?, ["stored", "lost"]);
+    events.assert_dispatched_where::<TrackLost>(|lost| lost.attendee == attending(&kept.scene.grace));
+    assert_eq!(kept.listens(&app, &kept.scene.ada).await.text(), "sound of ada;");
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/meetings/{}/recordings", kept.scene.id),
+        Some(&kept.scene.ada),
+        None,
+    )
+    .await;
+    assert_eq!(listed.json()[0]["state"], "ready");
+    assert_eq!(listed.json()[0]["missing_parts"], true);
+    let stores = queue.pushed::<StoreRecordings>().len();
+    app.travel(10.minutes());
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    assert_eq!(
+        queue.pushed::<StoreRecordings>().len(),
+        stores,
+        "the empty file is no late one"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_track_that_cant_be_read_is_lost_and_the_rest_is_mixed(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let events = event::fake();
+    let kept = Kept::writing(&app, |name| {
+        Some(if name == "ada" {
+            "sound of ada;".to_owned()
+        } else {
+            UNREADABLE.to_owned()
+        })
+    })
+    .await?;
+
+    assert_eq!(states().await?, ["stored", "lost"]);
+    events.assert_dispatched_where::<TrackLost>(|lost| lost.attendee == attending(&kept.scene.grace));
+    assert_eq!(
+        kept.kept_files().await?.len(),
+        1,
+        "Grace's unreadable file is deleted, nothing is mixed yet"
+    );
+    queue.assert_pushed::<StoreRecordings>();
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+
+    assert_eq!(kept.listens(&app, &kept.scene.ada).await.text(), "sound of ada;");
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/meetings/{}/recordings", kept.scene.id),
+        Some(&kept.scene.ada),
+        None,
+    )
+    .await;
+    assert_eq!(listed.json()[0]["state"], "ready");
+    assert_eq!(listed.json()[0]["missing_parts"], true);
     Ok(())
 }
 

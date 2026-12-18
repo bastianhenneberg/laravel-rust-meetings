@@ -750,7 +750,7 @@ duration_ms: number | null,
  */
 state: MeetingKeptState, 
 /**
- * Whether the media server lost a part of it, such as while it was down.
+ * Whether a part of it is lost, such as while the media server was down, or a track it sent without sound.
  */
 missing_parts: boolean, 
 /**

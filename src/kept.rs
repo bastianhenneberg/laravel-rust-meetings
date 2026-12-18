@@ -63,7 +63,7 @@ pub struct KeptRecording {
     pub duration_ms: Option<i64>,
     /// Where its sound stands.
     pub state: KeptState,
-    /// Whether the media server lost a part of it, such as while it was down.
+    /// Whether a part of it is lost, such as while the media server was down, or a track it sent without sound.
     pub missing_parts: bool,
     /// Whose sound is kept in it.
     #[cfg_attr(feature = "typescript", ts(type = "Array<string>"))]

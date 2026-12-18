@@ -78,8 +78,13 @@ impl Written {
         scene.sync(app).await;
         let sounds = [format!("{room}: ada;"), format!("{room}: grace;")];
         let written = in_room(&room, |room| room.files.clone());
-        for (file, sound) in written.iter().zip(&sounds) {
-            storage::disk(INBOX)?.put(file, sound.clone()).await?;
+        for ((file, sound), heard) in written.iter().zip(&sounds).zip([&ada, &grace]) {
+            let content = if matches!(heard, Heard::Empty) {
+                ""
+            } else {
+                sound.as_str()
+            };
+            storage::disk(INBOX)?.put(file, content.to_owned()).await?;
         }
         let [ada_sound, grace_sound] = sounds;
         hears(&ada_sound, ada);
@@ -577,6 +582,33 @@ async fn sound_that_cant_be_read_leaves_a_part_missing(app: Application) -> lara
     events.assert_dispatched_where::<TranscriptReady>(|ready| ready.missing_parts == 1);
     let shown = laravel_rust_meetings::transcripts_of(written.scene.id, &written.scene.ada).await?;
     assert_eq!(shown[0].missing_parts, 1);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn an_empty_track_is_missing_from_the_transcript_without_a_run(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let events = event::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Empty).await?;
+
+    app.travel(2.minutes());
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    app.job(StoreRecordings::of(written.scene.id)).await.assert_succeeded();
+    written.transcribes(&app).await.assert_succeeded();
+
+    assert_eq!(lines().await?.len(), 2);
+    assert_eq!(tracks().await?, [track("done", true), track("failed", false)]);
+    let missing: Vec<i32> = db::table("meeting_transcripts").pluck("missing_parts").await?;
+    assert_eq!(missing, [1]);
+    events.assert_dispatched_where::<TranscriptPartFailed>(|failed| failed.attendee == attending(&written.scene.grace));
+    events.assert_dispatched_where::<TranscriptReady>(|ready| ready.missing_parts == 1);
+    // The empty file starts no run again: once Grace's settled track is cleared away, the sweep finds nothing to do.
+    app.job(StoreRecordings::of(written.scene.id)).await.assert_succeeded();
+    let stores = queue.pushed::<StoreRecordings>().len();
+    app.travel(10.minutes());
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    assert_eq!(queue.pushed::<StoreRecordings>().len(), stores);
     Ok(())
 }
 

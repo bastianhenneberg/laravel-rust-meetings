@@ -177,13 +177,15 @@ providers.add(MeetingsServiceProvider::on(livekit).keeping_recordings(store));
 - **Verschlüsselt auf der Platte.** Ist eine Spur beendet, versiegelt der Job `StoreRecordings` ihre Datei mit einem
   eigenen Schlüssel und löscht die unverschlüsselte: AES-256-GCM in der STREAM-Konstruktion (aead-stream von
   RustCrypto), in Blöcken von 64 KiB, damit ein Player an jeder Stelle liest und ein geänderter, vertauschter oder
-  fehlender Block abgewiesen wird. Der Schlüssel liegt in der Datenbank, verschlüsselt mit dem `APP_KEY` der
-  Anwendung. Eine Datei, die noch nicht da ist, holt der nächste Durchlauf von `SweepRecordings`; ist sie zwei Minuten
-  nach dem Ende ihrer Spur noch nicht gekommen, gilt sie als verloren, und die Leitenden erfahren es (`TrackLost`);
-  kommt sie doch noch, verwahrt sie der Sweep dann. Kein Job stellt sich selbst wieder ein, damit eine Anwendung mit
-  der Warteschlange `sync` nicht in einer Schleife wartet. Laufen zwei Jobs zugleich, versiegelt jeder in eine eigene
-  Datei, und nur der, der die Spur noch wartend findet, behält sie. Was ein abgestürzter Lauf liegen lässt,
-  unverschlüsselt oder versiegelt, löscht die tägliche Bereinigung, sobald es eine Stunde alt ist.
+  fehlender Block abgewiesen wird. Der Schlüssel liegt in der Datenbank, verschlüsselt mit dem `APP_KEY` der Anwendung.
+  Eine Datei, die noch nicht da ist, holt der nächste Durchlauf von `SweepRecordings`; ist sie zwei Minuten nach dem
+  Ende ihrer Spur noch nicht gekommen, gilt sie als verloren, und die Leitenden erfahren es (`TrackLost`); kommt sie
+  doch noch, verwahrt sie der Sweep dann. Eine leere Datei zählt wie keine, und eine Spur, die ffmpeg nicht lesen kann,
+  gilt beim Mischen als verloren: Ihre Datei wird gelöscht, und die anderen werden ohne sie gemischt. Kein Job stellt
+  sich selbst wieder ein, damit eine Anwendung mit der Warteschlange `sync` nicht in einer Schleife wartet. Laufen zwei
+  Jobs zugleich, versiegelt jeder in eine eigene Datei, und nur der, der die Spur noch wartend findet, behält sie. Was
+  ein abgestürzter Lauf liegen lässt, unverschlüsselt oder versiegelt, löscht die tägliche Bereinigung, sobald es eine
+  Stunde alt ist.
 - **Eine Mischung zum Anhören.** Sind alle Spuren einer Aufnahme verwahrt, mischt ffmpeg sie, jede zu ihrer Startzeit,
   zu einer Ogg-Opus-Datei (64 kbit/s, mono), versiegelt wie die Spuren. `mixing_with(path)` nennt das Programm; die
   Mischung läuft in einem Ordner, den nur die Anwendung lesen darf und der danach gelöscht wird. Ein Widerruf mischt

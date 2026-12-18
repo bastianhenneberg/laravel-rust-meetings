@@ -40,6 +40,12 @@ All notable changes to this crate are documented here. The format follows
 - `PruneRecordings` leaves a recording whose sound still waits to be written down.
 - A meeting is deleted with its last participant only when it has no transcript either.
 
+### Fixed
+
+- A track the media server left empty, or whose sound ffmpeg can't read, no longer fails every mix of its recording
+  again and again: it is lost like a file that never came, the others are mixed, the recording shows that a part is
+  missing, and its part of the transcript counts as missing.
+
 ## 0.5.0 – 2026-12-18
 
 ### Added
