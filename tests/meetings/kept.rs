@@ -543,3 +543,57 @@ async fn recordings_kept_on_a_disk_that_isnt_there_stop_the_start() {
 
     assert!(error.contains("the disk `nowhere`, which isn't configured"), "{error}");
 }
+
+#[laravel::test(app = crate::web::create_app)]
+async fn two_runs_at_once_keep_every_track_readable(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let (inbox, store) = fake_disks();
+    let mixer = fake_mixer();
+    let scene = Scene::new().await?;
+    let room = scene.room.clone();
+    for user in [&scene.ada, &scene.grace] {
+        report(&app, &format!("joined {room} p:{}", user.id))
+            .await
+            .assert_no_content();
+    }
+    let (ada, grace) = (attending(&scene.ada), attending(&scene.grace));
+    scene.microphone(ada, "ada");
+    scene.microphone(grace, "grace");
+    scene.consents(ada).await?;
+    scene.consents(grace).await?;
+    scene.starts(&app).await?;
+    for (whose, file) in in_room(&room, |room| room.files.clone()).into_iter().enumerate() {
+        // Big enough that both runs encrypt at the same time.
+        storage::disk(INBOX)?
+            .put(&file, ["ada", "grace"][whose].repeat(1_000_000))
+            .await?;
+    }
+    stop_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+
+    let (first, second) = tokio::join!(
+        app.job(StoreRecordings::of(scene.id)),
+        app.job(StoreRecordings::of(scene.id))
+    );
+    first.assert_succeeded();
+    second.assert_succeeded();
+
+    assert_eq!(states().await?, ["stored", "stored"]);
+    let sealed: Vec<String> = db::table("meeting_recording_tracks").pluck("sealed_file").await?;
+    let mix: String = db::table("meeting_recordings").value("mix_file").await?.unwrap();
+    let mut kept = sealed;
+    kept.push(mix);
+    kept.sort();
+    assert_eq!(files(STORE).await?, kept, "each run deleted its own file, if it lost");
+    assert_eq!(files(INBOX).await?, Vec::<String>::new());
+    let recording: i64 = db::table("meeting_recordings").value("id").await?.unwrap();
+    let heard = app
+        .get(format!("/meetings/{}/recordings/{recording}/audio", scene.id))
+        .acting_as(&scene.ada)
+        .await;
+    heard.assert_ok();
+    assert_eq!(heard.text().len(), 8_000_000);
+    drop((inbox, store, mixer));
+    Ok(())
+}

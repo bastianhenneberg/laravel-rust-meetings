@@ -4,6 +4,8 @@
 //!
 //! One job, [`StoreRecordings`], brings the files of a meeting in line with its rows, after every change and when the
 //! sweep finds work left: it may run twice at once, late, or again after a failure, and ends with the same result.
+//! Each run encrypts into a file of its own name, and only the run that finds the track still waiting keeps its file;
+//! the other deletes its own.
 
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -156,10 +158,15 @@ fn not_local(disk: &str) -> laravel::Error {
 /// How long after a track ended its file may still be on its way from the media server.
 const ARRIVING_SECONDS: i64 = 120;
 
-/// The file a track is kept in, encrypted.
-fn sealed_name(recording: RecordingId, file: &str) -> String {
-    let stem = file.strip_suffix(".ogg").unwrap_or(file);
-    format!("{}/{stem}.sealed", recording.get())
+/// A new name for the encrypted file of a track: one of its own for every run that encrypts it.
+fn sealed_name(recording: RecordingId, file: &str) -> laravel::Result<String> {
+    let stem = file.rsplit('/').next().unwrap_or(file);
+    let stem = stem.strip_suffix(".ogg").unwrap_or(stem);
+    Ok(format!(
+        "{}/{stem}-{}.sealed",
+        recording.get(),
+        laravel_rust_support::random_token(16)?
+    ))
 }
 
 #[derive(FromRow)]
@@ -169,6 +176,7 @@ struct KeptTrack {
     consent_id: i64,
     state: TrackState,
     file: String,
+    sealed_file: Option<String>,
     ended_at: Option<Timestamp>,
     withdrawn_at: Option<Timestamp>,
 }
@@ -253,41 +261,56 @@ async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> larav
         return Ok(());
     }
     let key = FileKey::generate()?;
-    let name = sealed_name(track.recording_id, &track.file);
+    let name = sealed_name(track.recording_id, &track.file)?;
     let sealed = store.store_path(&name)?;
     let (from, to, key_text) = (plain.clone(), sealed.clone(), key.to_text());
-    task::spawn_blocking(move || {
+    let sealing = task::spawn_blocking(move || {
         if let Some(folder) = to.parent() {
             std::fs::create_dir_all(folder)?;
         }
         seal(&from, &to, &FileKey::from_text(&key_text)?)
     })
-    .await??;
+    .await?;
+    if let Err(error) = sealing {
+        // Another run took the file and deleted it while this one read it.
+        return if still_to_take(track.id).await? { Err(error) } else { Ok(()) };
+    }
     let encrypted_key = laravel::crypt::encrypt_string(&key.to_text())?;
-    let track_id = track.id;
+    let (track_id, recording_id, kept_as) = (track.id, track.recording_id, name.clone());
     let kept = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked(id).await?;
-        let still: Option<KeptTrack> = db::table("meeting_recording_tracks")
+        let changed = db::table("meeting_recording_tracks")
             .filter(col("id").eq(track_id))
-            .first()
+            .filter(col("state").eq(TrackState::Ended))
+            .filter(col("withdrawn_at").is_null())
+            .update(values! {
+                state: TrackState::Stored,
+                sealed_file: kept_as.as_str(),
+                key: encrypted_key.as_str(),
+                stored_at: now()?,
+            })
             .await?;
-        let Some(still) = still.filter(|still| still.state == TrackState::Ended && still.withdrawn_at.is_none()) else {
-            return Ok(false);
-        };
-        db::table("meeting_recording_tracks")
-            .filter(col("id").eq(still.id))
-            .update(values! { state: TrackState::Stored, key: encrypted_key.as_str(), stored_at: now()? })
-            .await?;
-        needs_mix(still.recording_id).await?;
-        Ok(true)
+        if changed > 0 {
+            needs_mix(recording_id).await?;
+        }
+        Ok(changed > 0)
     })
     .await?;
     if !kept {
-        // Withdrawn while it was encrypted: the next run deletes the rest.
-        remove(&sealed).await?;
+        // Withdrawn meanwhile, or taken by another run: whatever is left, that run or the next deletes.
+        return remove(&sealed).await;
     }
-    remove(&plain).await?;
-    Ok(())
+    remove(&plain).await
+}
+
+async fn still_to_take(track: i64) -> laravel::Result<bool> {
+    let left = db::table("meeting_recording_tracks")
+        .filter(col("id").eq(track))
+        .filter(col("state").eq(TrackState::Ended))
+        .filter(col("withdrawn_at").is_null())
+        .count()
+        .await?;
+    Ok(left > 0)
 }
 
 /// Keeps that the file of `track` never arrived.
@@ -319,8 +342,8 @@ async fn lost(id: MeetingId, track: &KeptTrack) -> laravel::Result<()> {
 
 /// Deletes the file of the withdrawn `track` and its row; the recording is mixed anew.
 async fn forget_track(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
-    if track.state == TrackState::Stored {
-        remove(&store.store_path(&sealed_name(track.recording_id, &track.file))?).await?;
+    if let Some(sealed) = &track.sealed_file {
+        remove(&store.store_path(sealed)?).await?;
     }
     let (track_id, recording_id) = (track.id, track.recording_id);
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
@@ -369,7 +392,7 @@ async fn recordings_to_mix(id: MeetingId) -> laravel::Result<Vec<RecordingId>> {
 #[derive(FromRow)]
 struct StoredTrack {
     id: i64,
-    file: String,
+    sealed_file: String,
     key: laravel::crypt::Encrypted<String>,
     started_at: Option<Timestamp>,
     ended_at: Option<Timestamp>,
@@ -386,30 +409,29 @@ const MIXING_MINUTES: i64 = 10;
 /// Mixes the stored tracks of `recording` into one file, each at the time it started, and replaces the mix before it.
 async fn mix(id: MeetingId, recording: RecordingId, store: &RecordingStore) -> laravel::Result<()> {
     let tracks: Vec<StoredTrack> = db::table("meeting_recording_tracks")
-        .select(["id", "file", "key", "started_at", "ended_at"])
+        .select(["id", "sealed_file", "key", "started_at", "ended_at"])
         .filter(col("recording_id").eq(recording))
         .filter(col("state").eq(TrackState::Stored))
         .order_by(col("id").asc())
         .get()
         .await?;
+    let ids: Vec<i64> = tracks.iter().map(|track| track.id).collect();
     let mixed = match mixed_from(&tracks) {
-        Some(timing) => Some(mix_files(recording, &tracks, &timing, store).await?),
+        Some(timing) => match mix_files(recording, &tracks, &timing, store).await {
+            Ok(mixed) => Some(mixed),
+            // A track was withdrawn and its file deleted while it was read: the run that did mixes again.
+            Err(_) if stored_tracks(recording).await? != ids => return Ok(()),
+            Err(error) => return Err(error),
+        },
         None => None,
     };
-    let ids: Vec<i64> = tracks.iter().map(|track| track.id).collect();
     let (new_file, new_key, duration_ms) = match &mixed {
         Some((file, key, duration_ms)) => (Some(file.clone()), Some(key.clone()), Some(*duration_ms)),
         None => (None, None, None),
     };
     let replaced = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked(id).await?;
-        let now_stored: Vec<i64> = db::table("meeting_recording_tracks")
-            .filter(col("recording_id").eq(recording))
-            .filter(col("state").eq(TrackState::Stored))
-            .order_by(col("id").asc())
-            .pluck("id")
-            .await?;
-        if now_stored != ids {
+        if stored_tracks(recording).await? != ids {
             // A track was deleted or stored meanwhile: this mix is out of date already, and the next run mixes again.
             return Ok(None);
         }
@@ -442,6 +464,15 @@ async fn mix(id: MeetingId, recording: RecordingId, store: &RecordingStore) -> l
         }
         StoreRecordings::of(id).dispatch().await.map(drop)
     }
+}
+
+async fn stored_tracks(recording: RecordingId) -> laravel::Result<Vec<i64>> {
+    db::table("meeting_recording_tracks")
+        .filter(col("recording_id").eq(recording))
+        .filter(col("state").eq(TrackState::Stored))
+        .order_by(col("id").asc())
+        .pluck("id")
+        .await
 }
 
 /// When each track starts in the mix, in milliseconds, and how long the mix lasts; nothing without tracks.
@@ -502,7 +533,7 @@ async fn mix_files(
         "error".to_owned(),
     ];
     for (index, track) in tracks.iter().enumerate() {
-        let sealed = store.store_path(&sealed_name(recording, &track.file))?;
+        let sealed = store.store_path(&track.sealed_file)?;
         let plain = work.path.join(format!("{index}.ogg"));
         let key_text = track.key.as_str().to_owned();
         let target = plain.clone();
@@ -653,18 +684,18 @@ pub(crate) async fn delete(
 ) -> laravel::Result<()> {
     #[derive(FromRow)]
     struct FileRow {
-        state: TrackState,
         file: String,
+        sealed_file: Option<String>,
     }
     let tracks: Vec<FileRow> = db::table("meeting_recording_tracks")
-        .select(["state", "file"])
+        .select(["file", "sealed_file"])
         .filter(col("recording_id").eq(recording))
         .get()
         .await?;
     for track in &tracks {
-        match track.state {
-            TrackState::Stored => remove(&store.store_path(&sealed_name(recording, &track.file))?).await?,
-            _ => remove(&store.inbox_path(&track.file)?).await?,
+        match &track.sealed_file {
+            Some(sealed) => remove(&store.store_path(sealed)?).await?,
+            None => remove(&store.inbox_path(&track.file)?).await?,
         }
     }
     let mix: Option<MixRow> = db::table("meeting_recordings")

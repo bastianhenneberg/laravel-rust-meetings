@@ -10,7 +10,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.timestamp("retry_at").nullable();
             // When the media server was last asked for it.
             table.timestamp("requested_at").nullable();
-            // The key of the encrypted file, itself encrypted with the application's key.
+            // The encrypted file and its key, the key itself encrypted with the application's key.
+            table.string("sealed_file").nullable();
             table.text("key").nullable();
             table.timestamp("stored_at").nullable();
             table.index(["state", "retry_at"]);
@@ -34,8 +35,11 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             );
             table.check(
                 "meeting_recording_tracks_stored_check",
-                (col("state").eq("stored") & col("key").is_not_null() & col("stored_at").is_not_null())
-                    | (col("state").ne("stored") & col("key").is_null()),
+                (col("state").eq("stored")
+                    & col("sealed_file").is_not_null()
+                    & col("key").is_not_null()
+                    & col("stored_at").is_not_null())
+                    | (col("state").ne("stored") & col("sealed_file").is_null() & col("key").is_null()),
             );
             table.check(
                 "meeting_recording_tracks_waiting_check",
