@@ -333,7 +333,7 @@ async fn a_mix_written_while_its_recording_is_deleted_is_left_to_the_prune(app: 
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
     let kept = Kept::new(&app).await?;
-    let late = format!("{}/mix-late.sealed", kept.recording.get());
+    let late = format!("{}/mix-{}.sealed", kept.recording.get(), "l".repeat(32));
     storage::disk(STORE)?.put(&late, "a mix that finished just now").await?;
 
     kept.deletes(&app, Some(&kept.scene.ada)).await.assert_no_content();
@@ -579,6 +579,8 @@ async fn the_daily_prune_leaves_what_isnt_a_recording(app: Application) -> larav
     let others = [
         (INBOX, "notes/readme.txt"),
         (INBOX, "cover.png"),
+        (INBOX, "podcast.ogg"),
+        (STORE, "2024/holiday-1.partial"),
         (STORE, "avatars/ada.png"),
     ];
     for (disk, file) in others {
@@ -749,9 +751,10 @@ async fn what_no_row_keeps_any_more_goes_with_the_daily_prune(app: Application) 
     // one, and others left an encrypted file half written and one of a recording that is gone.
     storage::disk(INBOX)?.put(&late, "sound of grace;").await?;
     storage::disk(INBOX)?.put(&kept_plain, "sound of ada;").await?;
-    let half = format!("{}/left.partial", kept.recording.get());
+    let half = format!("{}/{}-{}.partial", kept.recording.get(), "a".repeat(40), "b".repeat(16));
+    let gone = format!("999999/mix-{}.sealed", "c".repeat(32));
     storage::disk(STORE)?.put(&half, "half").await?;
-    storage::disk(STORE)?.put("999999/gone.sealed", "gone").await?;
+    storage::disk(STORE)?.put(&gone, "gone").await?;
     let kept_before = kept.kept_files().await?;
 
     app.job(PruneRecordings::default()).await.assert_succeeded();
@@ -765,7 +768,7 @@ async fn what_no_row_keeps_any_more_goes_with_the_daily_prune(app: Application) 
     app.job(PruneRecordings::default()).await.assert_succeeded();
     assert_eq!(files(INBOX).await?, Vec::<String>::new());
     let mut left = kept_before;
-    left.retain(|file| *file != half && file != "999999/gone.sealed");
+    left.retain(|file| *file != half && *file != gone);
     assert_eq!(kept.kept_files().await?, left);
     assert!(!storage::disk(STORE)?.directory_exists("999999").await?);
     assert_eq!(kept.listens(&app, &kept.scene.ada).await.text(), "sound of ada;");

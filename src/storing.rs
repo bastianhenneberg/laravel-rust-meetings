@@ -170,6 +170,15 @@ fn not_local(disk: &str) -> laravel::Error {
 /// How long after a track ended its file may still be on its way from the media server.
 const ARRIVING_SECONDS: i64 = 120;
 
+/// How long the name the media server is told to write a track under is, before `.ogg`.
+pub(crate) const TRACK_TOKEN: usize = 40;
+
+/// How long the part of an encrypted track's name is that sets each run apart.
+const RUN_TOKEN: usize = 16;
+
+/// How long the random part of a mix's name is.
+const MIX_TOKEN: usize = 32;
+
 /// A new name for the encrypted file of a track: one of its own for every run that encrypts it.
 fn sealed_name(recording: RecordingId, file: &str) -> laravel::Result<String> {
     let stem = file.rsplit('/').next().unwrap_or(file);
@@ -177,7 +186,7 @@ fn sealed_name(recording: RecordingId, file: &str) -> laravel::Result<String> {
     Ok(format!(
         "{}/{stem}-{}.sealed",
         recording.get(),
-        laravel_rust_support::random_token(16)?
+        laravel_rust_support::random_token(RUN_TOKEN)?
     ))
 }
 
@@ -610,7 +619,7 @@ async fn mix_files(
     let file = format!(
         "{}/mix-{}.sealed",
         recording.get(),
-        laravel_rust_support::random_token(32)?
+        laravel_rust_support::random_token(MIX_TOKEN)?
     );
     let key = FileKey::generate()?;
     let target = store.store_path(&file)?;
@@ -858,10 +867,11 @@ async fn remove_unkept(disk: &str, kept: &HashSet<String>, ours: fn(&str) -> boo
 /// Whether `file` is named as the media server is told to write a track into the inbox: `<token>.ogg`.
 fn is_inbox_file(file: &str) -> bool {
     file.strip_suffix(".ogg")
-        .is_some_and(|token| !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        .is_some_and(|track| is_token(track, TRACK_TOKEN))
 }
 
-/// Whether `file` is named as a run encrypts into the store: `<recording>/<name>.sealed`, or `.partial` while written.
+/// Whether `file` is named as a run encrypts into the store, a track as `<recording>/<track>-<run>.sealed` and a mix
+/// as `<recording>/mix-<token>.sealed`, each `.partial` while it is written.
 fn is_store_file(file: &str) -> bool {
     let Some((folder, name)) = file.split_once('/') else {
         return false;
@@ -869,9 +879,15 @@ fn is_store_file(file: &str) -> bool {
     let Some(stem) = name.strip_suffix(".sealed").or_else(|| name.strip_suffix(".partial")) else {
         return false;
     };
-    is_recording_folder(folder)
-        && !stem.is_empty()
-        && stem.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    let mix = stem.strip_prefix("mix-").is_some_and(|mix| is_token(mix, MIX_TOKEN));
+    let track = stem
+        .split_once('-')
+        .is_some_and(|(track, run)| is_token(track, TRACK_TOKEN) && is_token(run, RUN_TOKEN));
+    is_recording_folder(folder) && (mix || track)
+}
+
+fn is_token(text: &str, len: usize) -> bool {
+    text.len() == len && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 fn is_recording_folder(folder: &str) -> bool {
@@ -909,18 +925,31 @@ mod tests {
 
     #[test]
     fn only_what_is_named_like_a_recording_is_ours() {
-        assert!(is_inbox_file("aZ09.ogg"));
-        for other in [".ogg", "notes.txt", "notes/a.ogg", "a-b.ogg", "a.ogg.bak"] {
+        let token = |len: usize| "aZ09".repeat(len).chars().take(len).collect::<String>();
+        let (track, run, mix) = (token(TRACK_TOKEN), token(RUN_TOKEN), token(MIX_TOKEN));
+        assert!(is_inbox_file(&format!("{track}.ogg")));
+        let short = token(TRACK_TOKEN - 1);
+        for other in [
+            "podcast.ogg",
+            &format!("{short}.ogg"),
+            &format!("notes/{track}.ogg"),
+            &format!("{track}.ogg.bak"),
+        ] {
             assert!(!is_inbox_file(other), "{other}");
         }
-        assert!(is_store_file("12/aZ09-x7.sealed"));
-        assert!(is_store_file("12/mix-x7.partial"));
+        assert!(is_store_file(&format!("12/{track}-{run}.sealed")));
+        assert!(is_store_file(&format!("12/{track}-{run}.partial")));
+        assert!(is_store_file(&format!("12/mix-{mix}.sealed")));
+        assert!(is_store_file(&format!("12/mix-{mix}.partial")));
         for other in [
-            "a.sealed",
-            "x/a.sealed",
-            "12/a.png",
-            "12/.sealed",
-            "12/a/b.sealed",
+            "2024/holiday-1.partial",
+            &format!("12/{track}-{}.sealed", token(RUN_TOKEN - 1)),
+            &format!("12/mix-{}.sealed", token(MIX_TOKEN + 1)),
+            &format!("12/mix-{run}.sealed"),
+            &format!("12/{track}-{run}.sealed.bak"),
+            &format!("x/{track}-{run}.sealed"),
+            &format!("{track}-{run}.sealed"),
+            &format!("12/a/{track}-{run}.sealed"),
             "avatars/ada.png",
         ] {
             assert!(!is_store_file(other), "{other}");

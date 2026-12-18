@@ -29,7 +29,7 @@ use crate::media::{Capture, CaptureId, CaptureState, Media, Microphone, Recorded
 use crate::messages::{MEETING_NOT_STARTED, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP};
 use crate::refused::{not_now, refused};
 use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
-use crate::storing::{StoreRecordings, meetings_with_late_files};
+use crate::storing::{StoreRecordings, TRACK_TOKEN, meetings_with_late_files};
 use crate::{Attendee, Consented, MeetingAccount, MeetingId};
 
 /// The key of a recording of a meeting.
@@ -679,7 +679,7 @@ async fn request_for(id: MeetingId, microphone: &Microphone) -> laravel::Result<
             return Ok(None);
         }
         // The name says nothing of who or what is in it.
-        let file = format!("{}.ogg", laravel_rust_support::random_token(40)?);
+        let file = format!("{}.ogg", laravel_rust_support::random_token(TRACK_TOKEN)?);
         let track_id = tracks
             .insert_get_id(
                 values! {
