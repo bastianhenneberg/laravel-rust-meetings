@@ -604,7 +604,7 @@ async fn the_daily_prune_leaves_what_isnt_a_recording(app: Application) -> larav
     Ok(())
 }
 
-// The prune would take a recording of the one disk for a file the other has left: the two disks never share a folder.
+// The disks belong to the recordings alone, as the README asks: two that share a folder stop the start.
 #[laravel::test]
 async fn recordings_kept_on_two_disks_in_one_folder_stop_the_start() {
     use laravel::config::filesystems::{Filesystems, LocalDisk};

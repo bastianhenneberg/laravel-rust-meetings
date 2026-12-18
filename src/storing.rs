@@ -126,8 +126,10 @@ impl RecordingStore {
     }
 
     /// Both disks, configured and local, as `filesystems` names them: the media server writes into a folder, and a
-    /// player reads from any point. Neither lies in the other's folder, since what the daily prune finds named like a
-    /// recording of the one disk would be gone from the other.
+    /// player reads from any point. Neither lies in the other's folder: the disks belong to the recordings alone, and
+    /// this holds an application to that before it keeps anything. Nothing would be lost on a shared folder, since the
+    /// daily prune deletes only what is named like a file of this package, and no file of the inbox is named like one
+    /// of the store.
     ///
     /// A relative root is taken from `base_path`, as the framework opens a local disk.
     pub(crate) fn check(&self, filesystems: &Filesystems, base_path: &Path) -> laravel::Result<()> {

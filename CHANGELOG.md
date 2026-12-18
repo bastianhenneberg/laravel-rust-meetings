@@ -41,6 +41,10 @@ All notable changes to this crate are documented here. The format follows
 - A capture the media server lists as running whose recorder left the room, as when its worker died, counts as over:
   its track ends, and the attendee is recorded in a new one.
 - Starting a recording answers `409`, and the pages offer none, without `keeping_recordings`.
+- The two disks of `RecordingStore` belong to the recordings alone. `PruneRecordings` also deletes, once they are an
+  hour old, the files on them that no row keeps any more: plain ones left by a withdrawal, a failed track or a crashed
+  run, and encrypted ones a crashed run left. It takes only what is named as this crate names its files, and leaves
+  everything else. Two disks that share a folder, or one inside the other's, stop the application from starting.
 
 ### Fixed
 

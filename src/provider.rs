@@ -83,7 +83,8 @@ impl ServiceProvider for MeetingsServiceProvider {
         app.schedule().job(PruneRecordings::default()).daily();
     }
 
-    /// Refuses to start while recordings are to be kept on a disk that isn't there or isn't local.
+    /// Refuses to start while recordings are to be kept on a disk that isn't there or isn't local, or on two disks that
+    /// share a folder.
     fn boot(&self, app: &Container) -> impl Future<Output = laravel::Result<()>> + Send {
         let checked = match self.media.store() {
             Some(store) => store.check(
