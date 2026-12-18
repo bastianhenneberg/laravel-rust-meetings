@@ -122,28 +122,30 @@ export function KeptRecordings({
                                 <p className="text-destructive">{t('meetings.kept.missing_parts')}</p>
                             )}
                             {recording.recorded.length > 0 && (
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="grid gap-2">
                                     <p>
                                         {t('meetings.kept.recorded', {
                                             names: recording.recorded.map(nameOf).join(', '),
                                         })}
                                     </p>
-                                    {recording.can_manage &&
-                                        meetingId !== undefined &&
-                                        recording.recorded.map((attendee) => (
-                                            <Button
-                                                key={attendee}
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                aria-label={t('meetings.kept.withdraw_for_label', {
-                                                    name: nameOf(attendee),
-                                                })}
-                                                onClick={() => setConfirming({ attendee, name: nameOf(attendee) })}
-                                            >
-                                                {`${t('meetings.kept.withdraw_for')}: ${nameOf(attendee)}`}
-                                            </Button>
-                                        ))}
+                                    {recording.can_manage && meetingId !== undefined && (
+                                        <div className="flex flex-wrap gap-2">
+                                            {recording.recorded.map((attendee) => (
+                                                <Button
+                                                    key={attendee}
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    aria-label={t('meetings.kept.withdraw_for_label', {
+                                                        name: nameOf(attendee),
+                                                    })}
+                                                    onClick={() => setConfirming({ attendee, name: nameOf(attendee) })}
+                                                >
+                                                    {`${t('meetings.kept.withdraw_for')}: ${nameOf(attendee)}`}
+                                                </Button>
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                             )}
                             <div className="flex flex-wrap items-center justify-between gap-2">
