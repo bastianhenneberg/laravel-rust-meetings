@@ -654,6 +654,40 @@ async fn a_track_is_stored_exactly_when_it_names_its_encrypted_file(app: Applica
     Ok(())
 }
 
+// A relative root lies under the application's base path, wherever the process started.
+#[laravel::test]
+async fn the_disks_are_compared_where_the_framework_opens_them() {
+    use laravel::config::app::App;
+    use laravel::config::filesystems::{Filesystems, LocalDisk};
+    use laravel_rust_meetings::{MeetingsServiceProvider, RecordingStore};
+
+    let base = std::env::temp_dir().join("meetings-base-path");
+    for (inbox, refused) in [("apart", false), ("inside", true)] {
+        let base = base.clone();
+        let booted = crate::web::configure_meetings(
+            MeetingsServiceProvider::on(crate::web::FakeMedia { records: true })
+                .keeping_recordings(RecordingStore::new(inbox, "here")),
+        )
+        .with_config(move |config, _| {
+            config.section_mut::<App>().base_path = base.clone();
+            let filesystems = config.section_mut::<Filesystems>();
+            filesystems.add_disk("apart", LocalDisk::new("recordings-inbox"));
+            filesystems.add_disk("inside", LocalDisk::new("kept/inbox"));
+            filesystems.add_disk("here", LocalDisk::new(base.join("kept")));
+        })
+        .create()
+        .boot()
+        .await;
+
+        let error = booted.err().map(|error| error.to_string());
+        assert_eq!(
+            error.as_deref().is_some_and(|error| error.contains("share a folder")),
+            refused,
+            "{inbox}: {error:?}"
+        );
+    }
+}
+
 async fn file_of(state: &str) -> laravel::Result<String> {
     Ok(db::table("meeting_recording_tracks")
         .filter(col("state").eq(state))

@@ -128,9 +128,11 @@ impl RecordingStore {
     /// Both disks, configured and local, as `filesystems` names them: the media server writes into a folder, and a
     /// player reads from any point. Neither lies in the other's folder, since what the daily prune finds named like a
     /// recording of the one disk would be gone from the other.
-    pub(crate) fn check(&self, filesystems: &Filesystems) -> laravel::Result<()> {
+    ///
+    /// A relative root is taken from `base_path`, as the framework opens a local disk.
+    pub(crate) fn check(&self, filesystems: &Filesystems, base_path: &Path) -> laravel::Result<()> {
         let [inbox, store] = [&self.inbox, &self.store].map(|disk| match filesystems.disks.get(disk) {
-            Some(DiskConfig::Local(local)) => Ok(std::path::absolute(&local.root)?),
+            Some(DiskConfig::Local(local)) => Ok(std::path::absolute(base_path.join(&local.root))?),
             Some(_) => Err(not_local(disk)),
             None => Err(laravel::Error::msg(format!(
                 "Recordings are kept on the disk `{disk}`, which isn't configured."

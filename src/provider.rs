@@ -1,5 +1,6 @@
 //! Adding meetings to an application.
 
+use laravel::config::app::App;
 use laravel::config::filesystems::Filesystems;
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
@@ -85,7 +86,10 @@ impl ServiceProvider for MeetingsServiceProvider {
     /// Refuses to start while recordings are to be kept on a disk that isn't there or isn't local.
     fn boot(&self, app: &Container) -> impl Future<Output = laravel::Result<()>> + Send {
         let checked = match self.media.store() {
-            Some(store) => store.check(app.config().section::<Filesystems>()),
+            Some(store) => store.check(
+                app.config().section::<Filesystems>(),
+                &app.config().section::<App>().base_path,
+            ),
             None => Ok(()),
         };
         std::future::ready(checked)
