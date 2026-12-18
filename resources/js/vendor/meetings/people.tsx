@@ -10,7 +10,7 @@ import { type MeetingsApi, memberKey, toast } from './api';
 import { type ToastKey } from './toasts';
 import { useTranslation } from './i18n';
 import { CloseIcon } from './icons';
-import { RecordedBadge } from './recording';
+import { RecordedBadge, TranscribedBadge } from './recording';
 import { nameOf, useRefusalToast } from './shown';
 
 /** People and agents the reader may invite whose names start with what they typed, from the chat's search. */
@@ -134,7 +134,10 @@ function NameAndBadges({ name, children }: { name: string; children: ReactNode }
     );
 }
 
-/** The participants of a meeting and who of them is `recorded`, with a host's buttons to take one out and to invite more. */
+/**
+ * The participants of a meeting, who of them is `recorded` and whose words are `transcribed`, with a host's buttons to
+ * take one out and to invite more.
+ */
 export function Participants({
     present,
     names,
@@ -143,6 +146,7 @@ export function Participants({
     api,
     peopleUrl,
     recorded = [],
+    transcribed = [],
     onChanged,
 }: {
     present: MeetingPresent;
@@ -152,6 +156,7 @@ export function Participants({
     api: MeetingsApi;
     peopleUrl?: string;
     recorded?: string[];
+    transcribed?: string[];
     onChanged: () => void;
 }) {
     const { t } = useTranslation();
@@ -201,6 +206,7 @@ export function Participants({
                                 )}
                                 {participant.is_present && <Badge>{t('meetings.show.present')}</Badge>}
                                 {recorded.includes(memberKey(participant.member)) && <RecordedBadge />}
+                                {transcribed.includes(memberKey(participant.member)) && <TranscribedBadge />}
                             </NameAndBadges>
                             {open && hosts && !own && (
                                 <Button
@@ -242,12 +248,14 @@ export function Guests({
     guests,
     api,
     recorded = [],
+    transcribed = [],
     onChanged,
 }: {
     meetingId: number;
     guests: MeetingGuest[];
     api: MeetingsApi;
     recorded?: string[];
+    transcribed?: string[];
     onChanged: () => void;
 }) {
     const { t } = useTranslation();
@@ -279,6 +287,7 @@ export function Guests({
                             )}
                         </Badge>
                         {recorded.includes(`g:${guest.id}`) && <RecordedBadge />}
+                        {transcribed.includes(`g:${guest.id}`) && <TranscribedBadge />}
                     </NameAndBadges>
                     {guest.state === 'waiting' && (
                         <div className="flex w-full gap-2">

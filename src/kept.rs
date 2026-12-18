@@ -230,6 +230,7 @@ async fn kept(rows: Vec<KeptRow>, can_manage: bool) -> laravel::Result<Vec<KeptR
         .select(["recording_id", "consent_id", "state", "capture_id"])
         .filter(col("recording_id").is_in(ids))
         .filter(col("withdrawn_at").is_null())
+        .filter(col("keeps_sound").eq(true))
         .order_by(col("id").asc())
         .get()
         .await?;

@@ -63,6 +63,8 @@ mod reports;
 mod rows;
 mod sealing;
 mod storing;
+mod transcribing;
+mod transcripts;
 #[cfg(feature = "ui")]
 mod ui;
 
@@ -79,7 +81,8 @@ pub use events::{
     AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered, GuestWaiting, HostReplaced,
     Invited, MeetingCreated, MeetingDeleted, MeetingEnded, ParticipantRemoved, RecordingAccessed, RecordingDeleted,
     RecordingEnded, RecordingResumed, RecordingStarted, RecordingUnavailable, TrackLost, TrackRecordingEnded,
-    TrackRecordingStarted,
+    TrackRecordingStarted, TranscriptAccessed, TranscriptDeleted, TranscriptLinesDeleted, TranscriptPartFailed,
+    TranscriptReady,
 };
 pub use forgetting::ForgetMember;
 pub use guests::{
@@ -102,10 +105,18 @@ pub use meeting::{
 pub use messages::*;
 pub use provider::MeetingsServiceProvider;
 pub use recordings::{
-    Recording, RecordingId, RecordingState, SweepRecordings, SyncRecording, start_recording, stop_recording,
+    Recording, RecordingId, RecordingState, Records, SweepRecordings, SyncRecording, start_recording, stop_recording,
 };
 pub use refused::{NotNow, Refused};
 pub use storing::{PruneRecordings, RecordingStore, RetentionDays, RetentionInvalid, StoreRecordings};
+pub use transcribing::{
+    Language, Segment, Segments, TranscribeTrack, Transcriber, TranscriberError, TranscriptionRequest,
+};
+pub use transcripts::{
+    MAX_LINE_CHARS, MAX_QUERY_CHARS, PruneTranscripts, Speaker, TRANSCRIPT_HITS_PER_PAGE, TRANSCRIPTS_PER_PAGE,
+    Transcript, TranscriptHit, TranscriptId, TranscriptLine, TranscriptStatus, all_transcripts, clock,
+    delete_transcript, read_transcript, search_transcripts, transcript_text, transcripts_of,
+};
 #[cfg(feature = "ui")]
 pub use ui::{LIVEKIT_CLIENT, assert_ui_current};
 
@@ -150,7 +161,7 @@ const ARRIVALS_PER_MINUTE: u32 = 10;
 /// - `POST /webhooks/media` takes the media server's reports, and only with its signature: `401` without.
 pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
     use MeetingAbility::{Chat, InviteGuests, Record, Schedule, Use};
-    use http::{Allows, guests, meetings, recordings, webhook};
+    use http::{Allows, guests, meetings, recordings, transcripts, webhook};
 
     route
         .middleware(Authenticate)
@@ -170,6 +181,10 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             route.get("/recordings", http::pages::recordings::<U>);
             #[cfg(not(feature = "ui"))]
             route.get("/recordings", recordings::all::<U>);
+            #[cfg(feature = "ui")]
+            route.get("/transcripts", http::pages::transcripts::<U>);
+            #[cfg(not(feature = "ui"))]
+            route.get("/transcripts", transcripts::search::<U>);
             #[cfg(feature = "ui")]
             route.get("/{meeting}", http::pages::show::<U>);
             #[cfg(feature = "ui")]
@@ -208,6 +223,10 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             route.get("/{meeting}/recordings", recordings::index::<U>);
             route.get("/{meeting}/recordings/{recording}/audio", recordings::show_audio::<U>);
             route.delete("/{meeting}/recordings/{recording}", recordings::destroy::<U>);
+            route.get("/{meeting}/transcripts", transcripts::index::<U>);
+            route.get("/{meeting}/transcripts/{transcript}", transcripts::show::<U>);
+            route.get("/{meeting}/transcripts/{transcript}/text", transcripts::show_text::<U>);
+            route.delete("/{meeting}/transcripts/{transcript}", transcripts::destroy::<U>);
         });
     route
         .without_middleware::<PreventRequestForgery>()

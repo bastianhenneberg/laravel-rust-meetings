@@ -21,6 +21,7 @@ const PAGES: Pages = laravel_rust_support::pages![
     "pages/vendor/meetings/Recordings.tsx",
     "pages/vendor/meetings/Room.tsx",
     "pages/vendor/meetings/Show.tsx",
+    "pages/vendor/meetings/Transcripts.tsx",
     "vendor/meetings/answers.ts",
     "vendor/meetings/api.ts",
     "vendor/meetings/call.tsx",
@@ -43,6 +44,7 @@ const PAGES: Pages = laravel_rust_support::pages![
     "vendor/meetings/slots.tsx",
     "vendor/meetings/stage.tsx",
     "vendor/meetings/toasts.ts",
+    "vendor/meetings/transcripts.tsx",
 ];
 
 /// The version of livekit-client the room is written and tested against, which the application installs exactly.

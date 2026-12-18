@@ -23,5 +23,6 @@ mod routes;
 mod scene;
 mod scheduling;
 mod stopping;
+mod transcripts;
 mod web;
 mod worker;

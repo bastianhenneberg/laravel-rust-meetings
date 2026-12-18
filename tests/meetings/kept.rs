@@ -20,7 +20,7 @@ use crate::scene::{Scene, attending, states};
 use crate::web::{INBOX, STORE, User, fake_disks, in_room, report, send};
 
 /// What the fake ffmpeg writes: the decrypted tracks one after the other, so that a test sees what went in.
-fn fake_mixer() -> process::ProcessFake {
+pub fn fake_mixer() -> process::ProcessFake {
     process::fake().with("ffmpeg *", |ran: &Invocation| {
         let arguments: Vec<String> = ran
             .arguments()
@@ -124,7 +124,7 @@ impl Kept {
     }
 }
 
-async fn files(disk: &str) -> laravel::Result<Vec<String>> {
+pub async fn files(disk: &str) -> laravel::Result<Vec<String>> {
     use laravel::stream::StreamExt;
     let mut found = Vec::new();
     let mut entries = storage::disk(disk)?.all_files("");

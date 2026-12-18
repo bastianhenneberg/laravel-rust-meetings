@@ -11,7 +11,7 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     Attendee, CallAnswer, ConsentKind, GuestName, GuestState, MarkMissed, MeetingAccount, MeetingId, Microphone,
-    NewMeeting, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive, call, end, give_consent,
+    NewMeeting, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive, call, end, give_consent,
     guest_state, join, schedule, start_huddle, start_recording, turn_away, withdraw_consent,
 };
 
@@ -246,7 +246,10 @@ async fn two_hosts_who_start_recording_at_once_start_one_and_record_each_track_o
         give_consent(id, attendee, ConsentKind::Recording).await?;
         in_room(&room, |fake| fake.microphones.push(microphone(attendee, &room)));
 
-        let (first, second) = tokio::join!(start_recording(id, &ada), start_recording(id, &ada));
+        let (first, second) = tokio::join!(
+            start_recording(id, &ada, Records::Sound),
+            start_recording(id, &ada, Records::Sound)
+        );
         assert_eq!(first?.id, second?.id, "round {round}");
         let (one, other) = tokio::join!(app.job(SyncRecording::of(id)), app.job(SyncRecording::of(id)));
         one.assert_succeeded();
@@ -278,7 +281,7 @@ async fn a_consent_withdrawn_as_its_track_starts_leaves_nothing_recorded(app: Ap
         let attendee = Attendee::Member(ada.member());
         give_consent(id, attendee, ConsentKind::Recording).await?;
         in_room(&room, |fake| fake.microphones.push(microphone(attendee, &room)));
-        start_recording(id, &ada).await?;
+        start_recording(id, &ada, Records::Sound).await?;
 
         let (synced, withdrawn) = tokio::join!(
             app.job(SyncRecording::of(id)),
@@ -298,6 +301,175 @@ async fn a_consent_withdrawn_as_its_track_starts_leaves_nothing_recorded(app: Ap
         .count()
         .await?;
     assert_eq!(open, 0);
+    Ok(())
+}
+
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn a_transcript_withdrawn_while_it_is_written_down_keeps_no_line_of_it(app: Application) -> laravel::Result<()> {
+    use crate::transcripts::{ADA_SAYS, Written};
+    use crate::web::{Heard, fake_disks};
+
+    let _disks = fake_disks();
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let said: Vec<(u64, u64, &'static str)> = (0..45)
+        .map(|second| (second * 1000, second * 1000 + 500, "ja"))
+        .collect();
+
+    for round in 0..ROUNDS {
+        let ada = Heard::Says(ADA_SAYS.to_vec());
+        let written =
+            Written::on_faked_disks(&app, Records::SoundAndTranscript, ada, Heard::Slowly(said.clone())).await?;
+        let grace = Attendee::Member(written.scene.grace.member());
+
+        // The withdrawal comes at another point of the run each round: before a block, between two, or after the last.
+        let later = std::time::Duration::from_millis(20 * u64::try_from(round).unwrap_or_default());
+        let (run, withdrawn) = tokio::join!(written.transcribes(&app), async {
+            tokio::time::sleep(later).await;
+            withdraw_consent(written.scene.id, grace, ConsentKind::Transcript).await
+        });
+        run.assert_succeeded();
+        withdrawn?;
+
+        let of_grace = db::table("meeting_transcript_speakers")
+            .filter(col("attendee_id").eq(written.scene.grace.id))
+            .count()
+            .await?;
+        assert_eq!(of_grace, 0, "round {round}");
+        let lines = db::table("meeting_transcript_lines")
+            .filter(col("transcript_id").eq(written.transcript))
+            .count()
+            .await?;
+        assert_eq!(lines, 2, "Ada's alone, round {round}");
+        let waiting = db::table("meeting_recording_tracks")
+            .filter(col("transcript_state").eq("pending"))
+            .count()
+            .await?;
+        assert_eq!(waiting, 0, "round {round}");
+    }
+    Ok(())
+}
+
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn a_transcript_whose_time_is_up_while_it_is_written_down_keeps_no_line_and_no_track_waiting(
+    app: Application,
+) -> laravel::Result<()> {
+    use crate::transcripts::{ADA_SAYS, Written};
+    use crate::web::{Heard, fake_disks};
+    use laravel_rust_meetings::PruneTranscripts;
+
+    let _disks = fake_disks();
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let said: Vec<(u64, u64, &'static str)> = (0..45)
+        .map(|second| (second * 1000, second * 1000 + 500, "ja"))
+        .collect();
+
+    for round in 0..ROUNDS {
+        let ada = Heard::Says(ADA_SAYS.to_vec());
+        let written =
+            Written::on_faked_disks(&app, Records::SoundAndTranscript, ada, Heard::Slowly(said.clone())).await?;
+        app.travel(366.days());
+
+        // The daily prune comes at another point of the run each round: before a block, between two, or after the last.
+        let later = std::time::Duration::from_millis(20 * u64::try_from(round).unwrap_or_default());
+        let (runs, pruned) = tokio::join!(written.transcribes(&app), async {
+            tokio::time::sleep(later).await;
+            app.job(PruneTranscripts::default()).await
+        });
+        runs.assert_succeeded();
+        pruned.assert_succeeded();
+
+        let lines = db::table("meeting_transcript_lines")
+            .filter(col("transcript_id").eq(written.transcript))
+            .count()
+            .await?;
+        assert_eq!(lines, 0, "round {round}");
+        assert_eq!(count("meeting_transcripts").await?, 0, "round {round}");
+        let waiting = db::table("meeting_recording_tracks")
+            .filter(col("transcript_state").eq("pending"))
+            .count()
+            .await?;
+        assert_eq!(waiting, 0, "round {round}");
+    }
+    Ok(())
+}
+
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn two_runs_of_one_track_at_once_write_each_line_once(app: Application) -> laravel::Result<()> {
+    use crate::transcripts::{ADA_SAYS, Written};
+    use crate::web::{Heard, fake_disks};
+    use laravel_rust_meetings::TranscribeTrack;
+
+    let _disks = fake_disks();
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let said: Vec<(u64, u64, &'static str)> = (0..45)
+        .map(|second| (second * 1000, second * 1000 + 500, "ja"))
+        .collect();
+
+    for round in 0..ROUNDS {
+        let ada = Heard::Says(ADA_SAYS.to_vec());
+        let written =
+            Written::on_faked_disks(&app, Records::SoundAndTranscript, ada, Heard::Slowly(said.clone())).await?;
+        let grace: i64 = db::table("meeting_recording_tracks")
+            .filter(col("keeps_sound").eq(false))
+            .filter(col("transcript_state").eq("pending"))
+            .value("id")
+            .await?
+            .unwrap_or_default();
+
+        let (first, second) = tokio::join!(app.job(TranscribeTrack::of(grace)), app.job(TranscribeTrack::of(grace)));
+        first.assert_succeeded();
+        second.assert_succeeded();
+
+        let starts: Vec<i64> = db::table("meeting_transcript_lines")
+            .filter(col("transcript_id").eq(written.transcript))
+            .order_by("start_ms")
+            .pluck("start_ms")
+            .await?;
+        let mut once = starts.clone();
+        once.dedup();
+        assert_eq!(starts, once, "round {round}");
+        assert_eq!(starts.len(), said.len(), "round {round}");
+        let done = db::table("meeting_recording_tracks")
+            .filter(col("id").eq(grace))
+            .filter(col("transcript_state").eq("done"))
+            .count()
+            .await?;
+        assert_eq!(done, 1, "round {round}");
+    }
+    Ok(())
+}
+
+// MySQL and MariaDB find a line only once it is committed, which no other test does: here each write is.
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn a_search_finds_the_words_of_a_transcript_on_every_database(app: Application) -> laravel::Result<()> {
+    use crate::transcripts::{ADA_SAYS, GRACE_SAYS, Written};
+    use crate::web::{Heard, fake_disks};
+    use laravel_rust_meetings::search_transcripts;
+
+    let _disks = fake_disks();
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let (ada, grace) = (Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec()));
+    let written = Written::on_faked_disks(&app, Records::SoundAndTranscript, ada, grace).await?;
+    written.transcribes(&app).await.assert_succeeded();
+
+    let found = search_transcripts(&written.scene.grace, "Morgen", None).await?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].speaker, "Grace");
+    assert_eq!(search_transcripts(&written.scene.grace, "fangen", None).await?.len(), 1);
+    assert_eq!(search_transcripts(&written.lin, "Morgen", None).await?.len(), 0);
+    assert_eq!(search_transcripts(&written.scene.grace, "Abend", None).await?.len(), 0);
     Ok(())
 }
 
@@ -396,6 +568,14 @@ async fn the_migrations_of_recordings_keep_the_meetings_and_consents_that_were_t
 /// Takes the migrations of recordings back, as an application has its tables before it updates the package.
 async fn back_to_before_recordings() -> laravel::Result<()> {
     db::transaction(async |tx| {
+        for transcripts in [
+            "meeting_transcript_readers",
+            "meeting_transcript_lines",
+            "meeting_transcript_speakers",
+            "meeting_transcripts",
+        ] {
+            tx.schema().drop(transcripts).await?;
+        }
         tx.schema().drop("meeting_consent_answers").await?;
         tx.schema().drop("meeting_recording_listeners").await?;
         tx.schema().drop("meeting_recording_tracks").await?;
@@ -419,9 +599,13 @@ async fn back_to_before_recordings() -> laravel::Result<()> {
     })
     .await?;
     let forgotten = db::table("migrations")
-        .filter(col("migration").like("2026_12_28_10000%") | col("migration").like("2026_12_30_10000%"))
+        .filter(
+            col("migration").like("2026_12_28_10000%")
+                | col("migration").like("2026_12_30_10000%")
+                | col("migration").like("2026_12_31_10000%"),
+        )
         .delete()
         .await?;
-    assert_eq!(forgotten, 8);
+    assert_eq!(forgotten, 13);
     Ok(())
 }

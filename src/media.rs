@@ -204,8 +204,12 @@ pub struct RoomNotice {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Recorded {
-    /// The attendees whose sound is recorded now, or is about to be.
+    /// What the host asked everyone for: their sound, a transcript, or both.
+    pub records: crate::Records,
+    /// The attendees whose sound is recorded now to be kept, or is about to be.
     pub attendees: Vec<Attendee>,
+    /// The attendees whose words are written down from what is recorded now, or is about to be.
+    pub transcribed: Vec<Attendee>,
     /// Whether the media server can't record them now, such as while it is down: nobody is recorded until it is back.
     pub interrupted: bool,
 }

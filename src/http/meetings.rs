@@ -13,12 +13,12 @@ use crate::application::Application;
 use crate::attending::{hosting, participant};
 use crate::http::guests::{GuestLink, guest_link};
 use crate::http::{consent_kind, members_of, parsed};
-use crate::messages::{ANSWER_INVALID, CALL_TO_ONESELF, CONTEXT_INCOMPLETE};
+use crate::messages::{ANSWER_INVALID, CALL_TO_ONESELF, CONTEXT_INCOMPLETE, RECORDS_INVALID};
 use crate::refused::invalid;
 use crate::rows::MeetingRow;
 use crate::{
     Attendee, CallAnswer, Guest, GuestId, Joined, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingUser,
-    NewMeeting, Recording, Shelf, Started,
+    NewMeeting, Recording, Records, Shelf, Started,
 };
 
 /// Which meetings of the list: the open ones, the past ones or those that run now, and before which.
@@ -283,12 +283,33 @@ pub(crate) async fn store_end<U: MeetingUser>(
     Ok(NoContent)
 }
 
-/// `POST /{meeting}/recording`: starts recording, as a host.
+/// What a recording asks everyone for.
+#[laravel::input]
+pub(crate) struct RecordsInput {
+    /// `sound`, `transcript` or `sound_and_transcript`; `sound` when left out.
+    records: Option<String>,
+}
+
+/// What `input` asks for; a validation error under `records` for anything else.
+pub(crate) fn records_of(input: Option<&str>) -> laravel::Result<Records> {
+    match input.unwrap_or("sound") {
+        "sound" => Ok(Records::Sound),
+        "transcript" => Ok(Records::Transcript),
+        "sound_and_transcript" => Ok(Records::SoundAndTranscript),
+        _ => Err(invalid("records", RECORDS_INVALID)),
+    }
+}
+
+/// `POST /{meeting}/recording`: starts recording, as a host, for the sound, a transcript or both.
 pub(crate) async fn store_recording<U: MeetingUser>(
     user: Authenticated<U>,
     Params(id): Params<MeetingId>,
+    request: Request,
 ) -> laravel::Result<Json<Recording>> {
-    Ok(Json(crate::start_recording(id, &*user).await?))
+    hosts(id, &*user).await?;
+    let input: RecordsInput = request.parse()?;
+    let records = records_of(input.records.as_deref())?;
+    Ok(Json(crate::start_recording(id, &*user, records).await?))
 }
 
 /// `DELETE /{meeting}/recording`: stops recording, as a host.

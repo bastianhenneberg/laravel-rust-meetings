@@ -22,9 +22,10 @@ import { LinkIcon } from '../../../vendor/meetings/icons';
 import { KeptRecordings } from '../../../vendor/meetings/kept';
 import { Guests, Participants } from '../../../vendor/meetings/people';
 import { meetingOf, useMeetingEvents } from '../../../vendor/meetings/realtime';
-import { answersRecording, RecordingAnswer } from '../../../vendor/meetings/recording';
+import { answers, RecordingAnswer } from '../../../vendor/meetings/recording';
 import { useJoin } from '../../../vendor/meetings/running';
 import { byKey, meetingName, plannedTime, useRefusalToast } from '../../../vendor/meetings/shown';
+import { KeptTranscripts } from '../../../vendor/meetings/transcripts';
 
 const LINK_HOURS = [1, 8, 24, 72, 168];
 
@@ -51,6 +52,8 @@ export default function Show({
     base,
     privacy_notice_url,
     recordings,
+    transcripts,
+    can_transcribe,
 }: PageProps<'vendor/meetings/Show'>) {
     const { t, tc, locale } = useTranslation();
     const refused = useRefusalToast();
@@ -64,6 +67,9 @@ export default function Show({
     const ended = meeting.ended_at !== null;
     const reload = () => router.reload({ only: ['present', 'people'] });
     const reloadRecordings = () => router.reload({ only: ['recordings', 'present'] });
+    const reloadTranscripts = () => router.reload({ only: ['transcripts', 'present'] });
+    // Who was asked about a transcript keeps the answer here, also once the application has no transcriber any more.
+    const asksTranscript = can_transcribe || present.transcript_answer !== null;
     const attendeeName = (attendee: string) =>
         attendee.startsWith('g:')
             ? (guests?.find((guest) => `g:${guest.id}` === attendee)?.name ?? t('meetings.guest'))
@@ -149,14 +155,28 @@ export default function Show({
             </Section>
             {meeting.allows_recording && (
                 <Section title={t('meetings.show.recording')} description={t('meetings.show.recording_description')}>
-                    <RecordingAnswer
-                        over={ended}
-                        consent={{
-                            answer: present.recording_answer,
-                            onAnswer: answersRecording(api, present, reload),
-                            privacyNoticeUrl: privacy_notice_url,
-                        }}
-                    />
+                    <div className="grid gap-4">
+                        <RecordingAnswer
+                            over={ended}
+                            consent={{
+                                kind: 'recording',
+                                answer: present.recording_answer,
+                                onAnswer: answers(api, present, 'recording', reload),
+                                privacyNoticeUrl: privacy_notice_url,
+                            }}
+                        />
+                        {asksTranscript && (
+                            <RecordingAnswer
+                                over={ended}
+                                consent={{
+                                    kind: 'transcript',
+                                    answer: present.transcript_answer,
+                                    onAnswer: answers(api, present, 'transcript', reloadTranscripts),
+                                    privacyNoticeUrl: privacy_notice_url,
+                                }}
+                            />
+                        )}
+                    </div>
                 </Section>
             )}
             {meeting.allows_recording && (
@@ -171,6 +191,15 @@ export default function Show({
                             nameOf={attendeeName}
                             onChanged={reloadRecordings}
                         />
+                    )}
+                </Section>
+            )}
+            {meeting.allows_recording && (asksTranscript || (transcripts?.length ?? 0) > 0) && (
+                <Section title={t('meetings.transcript.title')} description={t('meetings.transcript.description')}>
+                    {transcripts === undefined ? (
+                        <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>
+                    ) : (
+                        <KeptTranscripts transcripts={transcripts} api={api} onChanged={reloadTranscripts} />
                     )}
                 </Section>
             )}

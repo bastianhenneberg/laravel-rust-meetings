@@ -93,6 +93,8 @@ pub(crate) struct ArrivalInput {
     consent: bool,
     /// Whether they consent to be recorded; nobody has to.
     recording: Option<bool>,
+    /// Whether they consent to their words being written down; nobody has to.
+    transcript: Option<bool>,
 }
 
 /// Where a guest stands, and their own addresses.
@@ -112,16 +114,20 @@ pub(crate) async fn store(Params(id): Params<MeetingId>, request: Request) -> la
         name,
         consent,
         recording,
+        transcript,
     } = request.parse()?;
     let name = GuestName::parse(&name).map_err(name_error)?;
     if !consent {
         return Err(invalid("consent", GUEST_CONSENT_REQUIRED));
     }
-    let consents: &[ConsentKind] = match recording {
-        Some(true) => &[ConsentKind::Recording],
-        _ => &[],
-    };
-    let guest = crate::arrive(id, name, consents).await?;
+    let consents: Vec<ConsentKind> = [
+        (recording, ConsentKind::Recording),
+        (transcript, ConsentKind::Transcript),
+    ]
+    .into_iter()
+    .filter_map(|(given, kind)| (given == Some(true)).then_some(kind))
+    .collect();
+    let guest = crate::arrive(id, name, &consents).await?;
     let until = laravel::now().timestamp() + GUEST_ADDRESS_HOURS.hours();
     let own = (id.get(), guest.id.get());
     Ok(Created(Arrived {

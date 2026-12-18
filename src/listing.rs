@@ -58,6 +58,8 @@ pub struct Present {
     pub consents: Vec<Consent>,
     /// What the viewer answered when asked whether they may be recorded; nothing while they haven't.
     pub recording_answer: Option<ConsentAnswer>,
+    /// What the viewer answered when asked whether their words may be written down; nothing while they haven't.
+    pub transcript_answer: Option<ConsentAnswer>,
     /// The meeting's latest recording, running or over, when it allows recording.
     pub recording: Option<Recording>,
 }
@@ -158,6 +160,7 @@ pub async fn meeting(id: MeetingId, viewer: &impl MeetingAccount) -> laravel::Re
         participants: rows.into_iter().map(ParticipantRow::into_participant).collect(),
         guests,
         recording_answer: answer_of(&answers, Attendee::Member(viewer.member()), ConsentKind::Recording),
+        transcript_answer: answer_of(&answers, Attendee::Member(viewer.member()), ConsentKind::Transcript),
         consents: given(&answers),
         recording,
         meeting: row.into_meeting()?,

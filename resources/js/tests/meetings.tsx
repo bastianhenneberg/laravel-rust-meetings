@@ -67,6 +67,7 @@ export function present(id: number, role: 'host' | 'member', change: Partial<Mee
         guests: role === 'host' ? [] : null,
         consents: [],
         recording_answer: null,
+        transcript_answer: null,
         recording: null,
         ...change,
     };

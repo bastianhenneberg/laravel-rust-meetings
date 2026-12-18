@@ -10,7 +10,10 @@ use laravel::event::Event;
 use laravel_rust_chat::{ConversationId, Member, Profiled};
 
 use crate::rows::{MemberKind, columns_of};
-use crate::{Attendee, CallState, ConsentAnswer, ConsentKind, Guest, GuestId, Meeting, MeetingId, RecordingId};
+use crate::{
+    Attendee, CallState, ConsentAnswer, ConsentKind, Guest, GuestId, Meeting, MeetingId, RecordingId, Records,
+    TranscriptId,
+};
 
 /// A meeting was created: a huddle started, a meeting scheduled, or a call placed, which rings for its callee.
 #[derive(Clone, Debug, Event)]
@@ -171,6 +174,8 @@ pub struct RecordingStarted {
     pub meeting_id: MeetingId,
     /// The recording.
     pub recording_id: RecordingId,
+    /// What it keeps: the sound, a transcript or both.
+    pub records: Records,
     /// Who started it.
     pub by: Member,
     /// Who hears of it: the meeting's participants.
@@ -362,4 +367,70 @@ pub(crate) fn member_channel(member: Member) -> laravel::Result<Channel> {
         MemberKind::Agent => "agent",
     };
     Channel::private(format!("meetings.members.{kind}.{id}"))
+}
+
+/// Every track of a transcript was written down or given up: it can be read in full, for the application's log.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct TranscriptReady {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The transcript.
+    pub transcript_id: TranscriptId,
+    /// How many tracks couldn't be written down.
+    pub missing_parts: i32,
+}
+
+/// The track of an attendee couldn't be written down, such as because its sound couldn't be read, for the
+/// application's log: the transcript misses their part.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct TranscriptPartFailed {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The transcript.
+    pub transcript_id: TranscriptId,
+    /// Whose part it is.
+    pub attendee: Attendee,
+}
+
+/// A transcript was read or downloaded, for the application's log; its words aren't in it.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct TranscriptAccessed {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The transcript.
+    pub transcript_id: TranscriptId,
+    /// Who.
+    pub by: Member,
+    /// Whether they downloaded it as text, rather than read it.
+    pub downloaded: bool,
+}
+
+/// The lines of an attendee were deleted from a transcript because their consent to it was withdrawn, for the
+/// application's log.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct TranscriptLinesDeleted {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The transcript.
+    pub transcript_id: TranscriptId,
+    /// Whose lines they were.
+    pub attendee: Attendee,
+    /// Who withdrew the consent for them, such as a host on their request; nobody when they did themselves.
+    pub by: Option<Member>,
+}
+
+/// A transcript was deleted with all its lines, for the application's log: by a host, or when its time was up.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct TranscriptDeleted {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The transcript.
+    pub transcript_id: TranscriptId,
+    /// Who deleted it; nobody when its time was up.
+    pub by: Option<Member>,
 }

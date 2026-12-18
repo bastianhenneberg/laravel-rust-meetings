@@ -29,6 +29,10 @@ laravel_rust_support::messages! {
     GUEST_LINK_DURATION = "A guest link lasts between 1 and 168 hours.";
     /// The error under `kind` for a consent that is neither to a recording nor to a transcript.
     CONSENT_KIND_INVALID = "Choose recording or transcript.";
+    /// The error under `records` for a recording that asks neither for sound nor for a transcript.
+    RECORDS_INVALID = "Choose sound, transcript or both.";
+    /// The error under `query` for a search longer than 200 characters.
+    QUERY_TOO_LONG = "Search for at most 200 characters.";
     /// The error under `answer` for an answer to a call that is neither accept nor decline.
     ANSWER_INVALID = "Choose accept or decline.";
 
@@ -59,6 +63,10 @@ laravel_rust_support::messages! {
     MEETING_NOT_STARTED = "Nobody has joined this meeting yet.";
     /// The refusal to delete a recording that still runs.
     RECORDING_RUNNING = "Stop the recording before you delete it.";
+    /// The answer to a transcript asked for when the application has no transcriber.
+    TRANSCRIPTS_NOT_SET_UP = "Transcripts aren't possible right now.";
+    /// The refusal to delete a transcript whose recording still runs.
+    TRANSCRIPT_RUNNING = "Stop the recording before you delete its transcript.";
 
     /// The description of the MCP tool `meetings_list`.
     TOOL_MEETINGS_LIST = "Lists the meetings of the token's holder, the open ones, those that have ended, or those that run now, newest first.";
@@ -89,13 +97,19 @@ laravel_rust_support::messages! {
     /// The description of the MCP tool `meeting_guest_turn_away`.
     TOOL_MEETING_GUEST_TURN_AWAY = "Turns a waiting guest away, as a host.";
     /// The description of the MCP tool `meeting_recording_start`.
-    TOOL_MEETING_RECORDING_START = "Starts recording a meeting, as a host: everyone in it is told, and only those who consent are recorded.";
+    TOOL_MEETING_RECORDING_START = "Starts recording a meeting, as a host, for its sound, a transcript or both: everyone in it is told and asked, and only those who consent are recorded.";
     /// The description of the MCP tool `meeting_recordings_list`.
     TOOL_MEETING_RECORDINGS_LIST = "Lists the kept recordings of a meeting the holder may listen to, or with the right to manage recordings those of every meeting, newest first; when each is deleted, and whose sound is in it.";
     /// The description of the MCP tool `meeting_recording_delete`.
     TOOL_MEETING_RECORDING_DELETE = "Deletes a recording with all its files, as a host or with the right to manage recordings.";
     /// The description of the MCP tool `meeting_recording_stop`.
     TOOL_MEETING_RECORDING_STOP = "Stops recording a meeting, as a host; the meeting goes on.";
+    /// The description of the MCP tool `meeting_transcripts_search`.
+    TOOL_MEETING_TRANSCRIPTS_SEARCH = "Searches the transcripts the holder may read, of every meeting, for words; newest first, each line with its meeting, time and speaker.";
+    /// The description of the MCP tool `meeting_transcript_read`.
+    TOOL_MEETING_TRANSCRIPT_READ = "Reads the transcripts of a meeting the holder may read: each line with its time from the start of the recording, its speaker and its words; with a query, only the lines that have the words.";
+    /// The description of the MCP tool `meeting_transcript_delete`.
+    TOOL_MEETING_TRANSCRIPT_DELETE = "Deletes a transcript with all its lines, as a host or with the right to manage recordings.";
     /// The description of the MCP tool `meeting_consent_give`.
     TOOL_MEETING_CONSENT_GIVE = "Gives the holder's consent to a recording or a transcript of a meeting.";
     /// The description of the MCP tool `meeting_consent_withdraw`.

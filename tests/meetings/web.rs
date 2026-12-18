@@ -12,12 +12,14 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use std::collections::HashMap;
+use std::time::Duration;
 
 use laravel_rust_chat::{ChatAbility, ChatAccount, ChatDirectory, ChatServiceProvider, ChatUser, Member, Profile};
 use laravel_rust_meetings::{
     Attendee, Capture, CaptureId, CaptureState, ConsentKind, Consented, Grants, JoinToken, MediaEvent, MediaServer,
     MeetingAbility, MeetingAccount, MeetingDirectory, MeetingId, MeetingUser, MeetingsServiceProvider, Microphone,
-    RecordingStore, RoomName, RoomNotice, RoomOptions, TrackId, WebhookRejected, withdraw_consent,
+    RecordingStore, RoomName, RoomNotice, RoomOptions, Segment, Segments, TrackId, Transcriber, TranscriberError,
+    TranscriptId, TranscriptionRequest, WebhookRejected, delete_transcript, withdraw_consent,
 };
 use serde_json::{Value, json};
 
@@ -51,8 +53,20 @@ pub fn on_the_database() -> ApplicationBuilder {
         MeetingsServiceProvider::on(FakeMedia { records: true })
             .directory(Directory)
             .keeping_recordings(store())
+            .transcribe_with(FakeTranscriber)
             .privacy_notice("https://example.com/privacy"),
     )
+}
+
+/// The application that records and keeps, without a transcriber.
+pub fn create_app_that_cant_transcribe() -> Application {
+    configure_meetings(
+        MeetingsServiceProvider::on(FakeMedia { records: true })
+            .directory(Directory)
+            .keeping_recordings(store()),
+    )
+    .refresh_database()
+    .create()
 }
 
 /// The application with `meetings`, on the database as it is.
@@ -706,5 +720,146 @@ pub mod mcp {
         let mut result = call(app, token, tool, arguments).await;
         assert_eq!(result["isError"], json!(true), "{tool}: {result}");
         result["structuredContent"]["errors"].take()
+    }
+}
+
+/// What the fake transcriber hears in a sound: segments, from and to in milliseconds from the start of the track.
+#[derive(Clone)]
+pub enum Heard {
+    /// These segments.
+    Says(Vec<(u64, u64, &'static str)>),
+    /// These segments, a few milliseconds apart, as a service that takes its time.
+    Slowly(Vec<(u64, u64, &'static str)>),
+    /// Nothing: it is busy for a minute.
+    Busy,
+    /// Nothing: it can't read the sound.
+    Unreadable,
+    /// The first `after` segments, then it fails.
+    BreaksAfter(usize, Vec<(u64, u64, &'static str)>),
+    /// The first `after` segments; then `attendee` withdraws their consent to the transcript of `meeting`, and the
+    /// rest follow.
+    WithdrawnAfter {
+        after: usize,
+        said: Vec<(u64, u64, &'static str)>,
+        meeting: MeetingId,
+        attendee: Attendee,
+    },
+    /// The first `after` segments; then `host` deletes the transcript `transcript` of `meeting`, and the rest follow.
+    DeletedAfter {
+        after: usize,
+        said: Vec<(u64, u64, &'static str)>,
+        meeting: MeetingId,
+        transcript: TranscriptId,
+        host: User,
+    },
+}
+
+/// What the fake transcriber hears in each sound, by the sound: each test writes sounds that name its room.
+static HEARS: LazyLock<Mutex<HashMap<String, Heard>>> = LazyLock::new(Mutex::default);
+
+/// What the fake transcriber was asked: the sound, from where, and the words to listen out for.
+static TRANSCRIBED: Mutex<Vec<(String, u64, Vec<String>)>> = Mutex::new(Vec::new());
+
+/// The fake transcriber hears `heard` in `sound`.
+pub fn hears(sound: &str, heard: Heard) {
+    HEARS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(sound.to_owned(), heard);
+}
+
+/// From where the fake transcriber was asked to write down `sound`, and with which words, in order.
+pub fn transcribed(sound: &str) -> Vec<(u64, Vec<String>)> {
+    TRANSCRIBED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(asked, _, _)| asked == sound)
+        .map(|(_, from, words)| (*from, words.clone()))
+        .collect()
+}
+
+/// A transcriber that hears what the test told it to.
+pub struct FakeTranscriber;
+
+fn segments(said: &[(u64, u64, &'static str)]) -> Vec<Result<Segment, TranscriberError>> {
+    said.iter()
+        .map(|(start, end, text)| {
+            Segment::new(Duration::from_millis(*start), Duration::from_millis(*end), text)
+                .map_err(TranscriberError::Failed)
+        })
+        .collect()
+}
+
+impl Transcriber for FakeTranscriber {
+    fn transcribe(
+        &self,
+        request: TranscriptionRequest,
+    ) -> impl Future<Output = Result<Segments, TranscriberError>> + Send {
+        use laravel::stream::StreamExt;
+        let sound = String::from_utf8_lossy(&request.sound).into_owned();
+        TRANSCRIBED.lock().unwrap_or_else(PoisonError::into_inner).push((
+            sound.clone(),
+            u64::try_from(request.from.as_millis()).unwrap(),
+            request.words.clone(),
+        ));
+        let heard = HEARS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&sound)
+            .cloned()
+            .unwrap_or(Heard::Says(Vec::new()));
+        let heard: Result<Segments, TranscriberError> = match heard {
+            Heard::Says(said) => Ok(Box::pin(laravel::stream::iter(segments(&said)))),
+            Heard::Slowly(said) => Ok(Box::pin(laravel::stream::iter(segments(&said)).then(|segment| async {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                segment
+            }))),
+            Heard::Busy => Err(TranscriberError::Busy {
+                retry_after: Duration::from_secs(60),
+            }),
+            Heard::Unreadable => Err(TranscriberError::Unreadable("not a sound".to_owned())),
+            Heard::BreaksAfter(after, said) => {
+                let mut items = segments(&said[..after]);
+                items.push(Err(TranscriberError::Failed(laravel::Error::msg(
+                    "the service went away",
+                ))));
+                Ok(Box::pin(laravel::stream::iter(items)))
+            }
+            Heard::WithdrawnAfter {
+                after,
+                said,
+                meeting,
+                attendee,
+            } => {
+                let first = laravel::stream::iter(segments(&said[..after]));
+                let rest = segments(&said[after..]);
+                let withdrawal = laravel::stream::once(async move {
+                    withdraw_consent(meeting, attendee, ConsentKind::Transcript).await?;
+                    Ok::<_, laravel::Error>(())
+                })
+                .filter_map(|withdrawn| async move {
+                    withdrawn.err().map(|error| Err(TranscriberError::Failed(error)))
+                });
+                Ok(Box::pin(first.chain(withdrawal).chain(laravel::stream::iter(rest))))
+            }
+            Heard::DeletedAfter {
+                after,
+                said,
+                meeting,
+                transcript,
+                host,
+            } => {
+                let first = laravel::stream::iter(segments(&said[..after]));
+                let rest = segments(&said[after..]);
+                let deletion =
+                    laravel::stream::once(async move { delete_transcript(meeting, transcript, &host).await })
+                        .filter_map(|deleted| async move {
+                            deleted.err().map(|error| Err(TranscriberError::Failed(error)))
+                        });
+                Ok(Box::pin(first.chain(deletion).chain(laravel::stream::iter(rest))))
+            }
+        };
+        std::future::ready(heard)
     }
 }

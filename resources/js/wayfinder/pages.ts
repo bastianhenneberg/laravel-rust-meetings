@@ -677,7 +677,11 @@ title: string | null,
 /**
  * Whether it may be recorded, with the guest's own consent.
  */
-allows_recording: boolean, };
+allows_recording: boolean, 
+/**
+ * Whether a recording may write down what is said, with the guest's own consent.
+ */
+can_transcribe: boolean, };
 
 /**
  * A guest of a meeting.
@@ -839,6 +843,10 @@ consents: Array<MeetingConsent>,
  */
 recording_answer: MeetingConsentAnswer | null, 
 /**
+ * What the viewer answered when asked whether their words may be written down; nothing while they haven't.
+ */
+transcript_answer: MeetingConsentAnswer | null, 
+/**
  * The meeting's latest recording, running or over, when it allows recording.
  */
 recording: MeetingRecording | null, };
@@ -873,6 +881,10 @@ id: number,
  */
 state: MeetingRecordingState, 
 /**
+ * What it asks everyone for.
+ */
+records: MeetingRecords, 
+/**
  * Who started it.
  */
 started_by: ChatMember, 
@@ -891,6 +903,11 @@ ended_at: string | null, };
 export type MeetingRecordingState = "running" | "ended";
 
 /**
+ * What a host asks everyone in the room for when they start recording: each attendee consents to it, or doesn't.
+ */
+export type MeetingRecords = "sound" | "transcript" | "sound_and_transcript";
+
+/**
  * What someone may do in a meeting, besides joining it.
  */
 export type MeetingRole = "host" | "member";
@@ -899,6 +916,123 @@ export type MeetingRole = "host" | "member";
  * Which of a member's meetings a list shows.
  */
 export type MeetingShelf = "open" | "past" | "running";
+
+/**
+ * A transcript of a meeting, for someone who may read it.
+ */
+export type MeetingTranscript = { 
+/**
+ * The transcript's key.
+ */
+id: number, 
+/**
+ * Its meeting.
+ */
+meeting_id: number, 
+/**
+ * When its recording started: every line counts from then.
+ */
+started_at: string, 
+/**
+ * When its recording stopped.
+ */
+ended_at: string | null, 
+/**
+ * Where it stands.
+ */
+state: MeetingTranscriptState, 
+/**
+ * How many tracks are still to be written down.
+ */
+waiting_parts: number, 
+/**
+ * How many tracks couldn't be written down.
+ */
+missing_parts: number, 
+/**
+ * Whose words it keeps.
+ */
+speakers: Array<MeetingTranscriptSpeaker>, 
+/**
+ * When it is deleted, once its recording stopped.
+ */
+deleted_at: string | null, 
+/**
+ * Whether the viewer may delete it.
+ */
+can_manage: boolean, };
+
+/**
+ * A line a search found, with where it is.
+ */
+export type MeetingTranscriptHit = { 
+/**
+ * The line.
+ */
+line: MeetingTranscriptLine, 
+/**
+ * Who said it.
+ */
+speaker: string, 
+/**
+ * Its transcript.
+ */
+transcript_id: number, 
+/**
+ * Its meeting.
+ */
+meeting_id: number, 
+/**
+ * The meeting's title, when it has one.
+ */
+title: string | null, 
+/**
+ * When the recording started.
+ */
+started_at: string, };
+
+/**
+ * A line of a transcript: what one speaker said, from when to when, counted from the start of the recording.
+ */
+export type MeetingTranscriptLine = { 
+/**
+ * The line's key.
+ */
+id: number, 
+/**
+ * Who said it, as [`Transcript::speakers`] names them.
+ */
+speaker_id: number, 
+/**
+ * From when, in milliseconds.
+ */
+start_ms: number, 
+/**
+ * Until when.
+ */
+end_ms: number, 
+/**
+ * What they said.
+ */
+text: string, };
+
+/**
+ * Whose words a transcript keeps, under the name they had in the meeting.
+ */
+export type MeetingTranscriptSpeaker = { 
+/**
+ * The speaker's key in the transcript.
+ */
+id: number, 
+/**
+ * Their name.
+ */
+name: string, };
+
+/**
+ * Where a transcript stands.
+ */
+export type MeetingTranscriptState = "writing" | "ready";
 
 /** The chat: the member's conversations, and the one they opened. */
 export type VendorChatIndex = {
@@ -969,6 +1103,8 @@ export type VendorMeetingsRecordings = {
 export type VendorMeetingsRoom = {
     /** Who joins. */
     me: ChatMember;
+    /** Whether a host may ask for a transcript when they start recording: the application has a transcriber. */
+    can_transcribe: boolean;
     /** The meeting, its participants, and its guests for a host. */
     present: MeetingPresent;
     /** The participants, as the application shows them. */
@@ -1001,6 +1137,26 @@ export type VendorMeetingsShow = {
     privacy_notice_url: string | null;
     /** The recordings the reader may listen to, the newest first; after the page. */
     recordings?: Array<MeetingKeptRecording>;
+    /** The transcripts the reader may read, the newest first, without their lines; after the page. */
+    transcripts?: Array<MeetingTranscript>;
+    /** Whether a recording may ask for a transcript: the application has a transcriber. */
+    can_transcribe: boolean;
+};
+
+/** The transcripts of every meeting the reader may read, and a search through them. */
+export type VendorMeetingsTranscripts = {
+    /** The words searched for; empty for none. */
+    query: string;
+    /** The lines that have them, the newest first. */
+    hits: Array<MeetingTranscriptHit>;
+    /** Whether there are more: lines that have the words, or without words, older transcripts. */
+    more: boolean;
+    /** Without words, the newest transcripts, without their lines. */
+    transcripts: Array<MeetingTranscript>;
+    /** The meetings of both, by what the page shows of them. */
+    meetings: Array<MeetingRecorded>;
+    /** Where the meetings' routes are. */
+    base: string;
 };
 
 /** Each page's props, by the page's component. */
@@ -1011,6 +1167,7 @@ export type PagePropsByComponent = {
     'vendor/meetings/Recordings': VendorMeetingsRecordings;
     'vendor/meetings/Room': VendorMeetingsRoom;
     'vendor/meetings/Show': VendorMeetingsShow;
+    'vendor/meetings/Transcripts': VendorMeetingsTranscripts;
 };
 
 /** The props of the page `Component`, such as `PageProps<'users/Index'>`. */

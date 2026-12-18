@@ -4,6 +4,42 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.6.0 – 2026-12-18
+
+### Added
+
+- Transcripts: `MeetingsServiceProvider::transcribe_with(Transcriber)` writes down what attendees say who consented to
+  a transcript, with a speech-to-text service the application runs itself; nothing else leaves the application. The
+  job `TranscribeTrack`, on the queue `transcripts`, writes a kept track down in blocks, one job for each track, and
+  goes on where it was after a crash; a busy service puts it back without a failure (`TranscriberError::Busy`).
+  Without a worker for the queue `transcripts`, no transcript is written.
+- `Records`: the host chooses whether a recording keeps the sound, a transcript or both, and everyone is asked only
+  about that. The room's notice says what is kept and whose words are written down (`Recorded::records`,
+  `Recorded::transcribed`).
+- Reading: `transcripts_of`, `read_transcript`, `transcript_text`, `search_transcripts` and `all_transcripts`; the
+  routes `GET /transcripts`, `GET /{meeting}/transcripts`, `GET /{meeting}/transcripts/{transcript}`, its `/text`, and
+  `DELETE /{meeting}/transcripts/{transcript}`; the MCP tools `meeting_transcripts_search`, `meeting_transcript_read`
+  and `meeting_transcript_delete`. Hosts, managers and who was in the room while it ran and still takes part read a
+  transcript.
+- Deleting: `delete_transcript`, and the daily job `PruneTranscripts` a year after the recording stopped
+  (`keeping_transcripts_for`).
+- The events `TranscriptReady`, `TranscriptPartFailed`, `TranscriptAccessed`, `TranscriptLinesDeleted` and
+  `TranscriptDeleted`.
+- `TranscriptionRequest::new`, for an application's tests of its own `Transcriber`.
+- `Present::transcript_answer`; a guest consents to the transcript in the lobby with `transcript`.
+- With the feature `ui`: the host's choice of what to record, the question about the transcript in the room, on the
+  meeting's page and in the lobby, the transcripts on the meeting's page, and the page `vendor/meetings/Transcripts`.
+
+### Changed
+
+- `RecordingStarted` says what the recording keeps (`records`).
+- `start_recording` takes the `Records` to keep, and `POST /{meeting}/recording` and `meeting_recording_start` read
+  `records` (by default `sound`) after asking whether the account hosts.
+- Withdrawing the consent to a transcript deletes the attendee's lines in the meeting; withdrawing the sound keeps their
+  track until it is written down, out of every mix.
+- `PruneRecordings` leaves a recording whose sound still waits to be written down.
+- A meeting is deleted with its last participant only when it has no transcript either.
+
 ## 0.5.0 – 2026-12-18
 
 ### Added

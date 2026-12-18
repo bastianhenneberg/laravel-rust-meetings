@@ -11,9 +11,9 @@ use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
     Attendee, ConsentAnswer, ConsentChanged, ConsentKind, ForgetMember, GuestName, MEETING_NOT_STARTED, MeetingAccount,
     MeetingId, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded, RecordingResumed,
-    RecordingStarted, RecordingState, RecordingUnavailable, SweepRecordings, SyncRecording, TrackRecordingEnded,
-    TrackRecordingStarted, admit, arrive, end, join, meeting, remove, schedule, start_huddle, start_recording,
-    stop_recording, turn_away, withdraw_consent,
+    RecordingStarted, RecordingState, RecordingUnavailable, Records, SweepRecordings, SyncRecording,
+    TrackRecordingEnded, TrackRecordingStarted, admit, arrive, end, join, meeting, remove, schedule, start_huddle,
+    start_recording, stop_recording, turn_away, withdraw_consent,
 };
 use serde_json::{Value, json};
 
@@ -33,7 +33,7 @@ async fn only_who_consents_is_recorded_and_the_room_shows_it_first(app: Applicat
     scene.consents(ada).await?;
     withdraw_consent(scene.id, alan, ConsentKind::Recording).await?;
 
-    let recording = start_recording(scene.id, &scene.ada).await?;
+    let recording = start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
 
     // Grace hasn't answered and Alan declined: neither is recorded.
@@ -59,7 +59,7 @@ async fn a_notice_that_cant_be_shown_records_nobody(app: Application) -> laravel
     let scene = Scene::new().await?;
     scene.microphone(attending(&scene.ada), "ada");
     scene.consents(attending(&scene.ada)).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     in_room(&scene.room, |room| room.refuses = Some("announce"));
 
     app.job(SyncRecording::of(scene.id)).await.assert_failed();
@@ -80,11 +80,11 @@ async fn withdrawing_stops_ones_own_track_and_marks_all_that_was_recorded(app: A
     scene.consents(ada).await?;
     scene.consents(grace).await?;
     // A first recording, over before the one that runs when Grace withdraws.
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
     stop_recording(scene.id, &scene.ada).await?;
     scene.sync(&app).await;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
     assert_eq!(scene.recorded(), ["ada", "grace"]);
     let before = queue.pushed::<SyncRecording>().len();
@@ -120,7 +120,7 @@ async fn a_consent_withdrawn_while_its_track_starts_stops_it_at_once(app: Applic
     let grace = attending(&scene.grace);
     scene.microphone(grace, "grace");
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     in_room(&scene.room, |room| room.withdraws = Some((scene.id, grace)));
 
     scene.sync(&app).await;
@@ -151,7 +151,7 @@ async fn taking_someone_out_or_turning_a_guest_away_stops_their_track(app: Appli
     // Dora still waits, and a microphone of hers would be one that came in with a stolen token.
     scene.microphone(Attendee::Guest(dora), "dora");
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
     assert_eq!(scene.recorded(), ["grace", "charles"]);
 
@@ -175,8 +175,8 @@ async fn stopping_and_the_end_of_the_meeting_stop_every_track(app: Application) 
     scene.microphone(attending(&scene.ada), "ada");
     scene.consents(attending(&scene.ada)).await?;
 
-    let first = start_recording(scene.id, &scene.ada).await?;
-    let again = start_recording(scene.id, &scene.ada).await?;
+    let first = start_recording(scene.id, &scene.ada, Records::Sound).await?;
+    let again = start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
     stop_recording(scene.id, &scene.ada).await?;
     stop_recording(scene.id, &scene.ada).await?;
@@ -187,7 +187,7 @@ async fn stopping_and_the_end_of_the_meeting_stop_every_track(app: Application) 
     events.assert_dispatched_times::<RecordingStarted>(1);
     events.assert_dispatched_times::<RecordingEnded>(1);
 
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
     end(scene.id, &scene.ada).await?;
     scene.sync(&app).await;
@@ -208,7 +208,7 @@ async fn a_room_that_empties_ends_the_recording_and_not_the_meeting(app: Applica
     let events = event::fake();
     let _queue = queue::fake();
     let scene = Scene::new().await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
 
     report(&app, &format!("finished {}", scene.room))
         .await
@@ -233,7 +233,7 @@ async fn a_microphone_or_someone_joining_is_followed_only_while_recorded(app: Ap
     report(&app, "microphone nowhere").await.assert_no_content();
     queue.assert_not_pushed::<SyncRecording>();
 
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     report(&app, &on).await.assert_no_content();
     report(&app, &joined).await.assert_no_content();
     queue.assert_pushed_times::<SyncRecording>(3);
@@ -248,7 +248,7 @@ async fn a_report_is_kept_once_and_before_the_answer_too(app: Application) -> la
     let grace = attending(&scene.grace);
     scene.microphone(grace, "grace");
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
     let capture = in_room(&scene.room, |room| room.captures.remove(0));
     let line = |what: &str| {
@@ -288,7 +288,7 @@ async fn a_track_whose_end_was_never_reported_is_closed(app: Application) -> lar
     let grace = attending(&scene.grace);
     scene.microphone(grace, "grace");
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
 
     // Grace left: the media server stopped, and its report got lost.
@@ -311,7 +311,7 @@ async fn a_request_whose_worker_died_is_taken_for_lost_and_asked_again(app: Appl
     let grace = attending(&scene.grace);
     scene.microphone(grace, "grace");
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
     in_room(&scene.room, |room| room.captures.clear());
     db::table("meeting_recording_tracks")
@@ -348,7 +348,7 @@ async fn the_sweep_looks_after_every_open_track_and_gives_up_after_a_day(app: Ap
     let grace = attending(&scene.grace);
     scene.microphone(grace, "grace");
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
     stop_recording(scene.id, &scene.ada).await?;
     in_room(&scene.room, |room| room.refuses = Some("captures"));
@@ -376,7 +376,7 @@ async fn what_nobody_asked_for_is_stopped(app: Application) -> laravel::Result<(
     let grace = attending(&scene.grace);
     scene.microphone(grace, "grace");
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
     // A second recording of the same track, such as of a request that was answered after it was given up.
     in_room(&scene.room, |room| {
@@ -406,7 +406,7 @@ async fn a_media_server_that_refuses_holds_up_nothing_and_is_asked_again_when_du
     scene.microphone(grace, "grace");
     scene.consents(ada).await?;
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     in_room(&scene.room, |room| room.refuses = Some("record"));
 
     // No failed job, and one row per track however often it is asked: each track waits on its own.
@@ -456,7 +456,7 @@ async fn tracks_wait_longer_the_more_often_they_were_refused(app: Application) -
     let ada = attending(&scene.ada);
     scene.microphone(ada, "ada");
     scene.consents(ada).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     in_room(&scene.room, |room| room.refuses = Some("record"));
 
     let mut asked = Vec::new();
@@ -552,7 +552,7 @@ async fn a_media_server_that_isnt_set_up_to_record_is_never_asked(app: Applicati
             .assert_no_content();
     }
     app.job(SyncRecording::of(id)).await.assert_succeeded();
-    let refused = start_recording(id, &ada).await.unwrap_err();
+    let refused = start_recording(id, &ada, Records::Sound).await.unwrap_err();
 
     assert_eq!(refused.status(), StatusCode::CONFLICT);
     assert_eq!(refused.to_string(), RECORDING_NOT_SET_UP);
@@ -659,7 +659,7 @@ async fn a_meeting_with_a_recording_cant_be_deleted_from_under_it(app: Applicati
     let scene = Scene::new().await?;
     scene.microphone(attending(&scene.ada), "ada");
     scene.consents(attending(&scene.ada)).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
 
     let deleted = db::transaction(async |_| db::table("meetings").filter(col("id").eq(scene.id)).delete().await).await;
@@ -683,7 +683,7 @@ async fn the_worker_records_and_the_scheduler_sweeps(app: Application) -> larave
     let assistant = Attendee::Member(Member::Person(scene.grace.id));
     scene.microphone(assistant, "grace");
     scene.consents(assistant).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
 
     app.command("queue:work --stop-when-empty").await.assert_successful();
     assert_eq!(scene.recorded(), ["grace"]);

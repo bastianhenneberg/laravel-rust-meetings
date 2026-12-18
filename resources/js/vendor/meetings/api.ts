@@ -1,6 +1,13 @@
 import { http, router } from '@inertiajs/react';
 
-import { type ChatMember, type Meeting, type MeetingRecording } from '@/wayfinder/pages';
+import {
+    type ChatMember,
+    type Meeting,
+    type MeetingRecording,
+    type MeetingRecords,
+    type MeetingTranscript,
+    type MeetingTranscriptLine,
+} from '@/wayfinder/pages';
 
 import {
     type MeetingArrived,
@@ -75,6 +82,9 @@ export type NewMeetingInput = {
     allows_recording: boolean;
 };
 
+/** What someone is asked whether it may be kept of them: the sound of their microphone, or their words written down. */
+export type ConsentKind = 'recording' | 'transcript';
+
 /** The routes of a signed-in account, under `base`, where the application mounted them. */
 export function meetingsApi(base: string) {
     const of = (id: number) => `${base}/${id}`;
@@ -92,10 +102,11 @@ export function meetingsApi(base: string) {
         remove: (id: number, member: ChatMember) =>
             request<null>('delete', `${of(id)}/participants/${memberKey(member)}`),
         end: (id: number) => request<null>('post', `${of(id)}/end`),
-        startRecording: (id: number) => request<MeetingRecording>('post', `${of(id)}/recording`),
+        startRecording: (id: number, records: MeetingRecords) =>
+            request<MeetingRecording>('post', `${of(id)}/recording`, { records }),
         stopRecording: (id: number) => request<null>('delete', `${of(id)}/recording`),
-        consentToRecording: (id: number, given: boolean) =>
-            request<null>(given ? 'put' : 'delete', `${of(id)}/consents/recording`),
+        consentTo: (id: number, kind: ConsentKind, given: boolean) =>
+            request<null>(given ? 'put' : 'delete', `${of(id)}/consents/${kind}`),
         guestLink: (id: number, hours: number) =>
             request<MeetingGuestLink>('post', `${of(id)}/guest-link`, { valid_for_hours: hours }),
         admit: (id: number, guest: number) => request<null>('put', `${of(id)}/guests/${guest}/admission`),
@@ -111,6 +122,16 @@ export function meetingsApi(base: string) {
                     ? `${of(id)}/guests/${attendee.slice(2)}/consents/recording`
                     : `${of(id)}/participants/${attendee}/consents/recording`,
             ),
+        transcriptsUrl: `${base}/transcripts`,
+        transcripts: (id: number) => request<MeetingTranscript[]>('get', `${of(id)}/transcripts`),
+        transcriptLines: (id: number, transcript: number, query = '') =>
+            request<MeetingTranscriptLine[]>(
+                'get',
+                `${of(id)}/transcripts/${transcript}${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''}`,
+            ),
+        transcriptTextUrl: (id: number, transcript: number) => `${of(id)}/transcripts/${transcript}/text`,
+        deleteTranscript: (id: number, transcript: number) =>
+            request<null>('delete', `${of(id)}/transcripts/${transcript}`),
     };
 }
 
@@ -118,9 +139,9 @@ export type MeetingsApi = ReturnType<typeof meetingsApi>;
 
 /** A guest's requests, at the signed addresses of the link and of their arrival. */
 export const guestApi = {
-    arrive: (url: string, name: string, consent: boolean, recording: boolean) =>
-        request<MeetingArrived>('post', url, { name, consent, recording }),
+    arrive: (url: string, name: string, consent: boolean, recording: boolean, transcript: boolean) =>
+        request<MeetingArrived>('post', url, { name, consent, recording, transcript }),
     state: (url: string) => request<MeetingStanding>('get', url),
     token: (url: string) => request<MeetingJoined>('post', url),
-    consentToRecording: (url: string, given: boolean) => request<null>('put', url, { kind: 'recording', given }),
+    consentTo: (url: string, kind: ConsentKind, given: boolean) => request<null>('put', url, { kind, given }),
 };

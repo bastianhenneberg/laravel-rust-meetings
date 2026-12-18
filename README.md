@@ -100,9 +100,11 @@ The question names what is recorded. An application links its privacy notice to 
 
 ## Recording
 
-A host records the sound of a scheduled meeting that allows it: `start_recording(meeting, account)` and
+A host records a scheduled meeting that allows it: `start_recording(meeting, account, records)` and
 `stop_recording(meeting, account)`. Starting takes `Record`; whoever hosts may stop it, also without. Huddles and calls
-are never recorded.
+are never recorded. `Records` says what the recording keeps: the sound (`Records::Sound`), a
+[transcript](#transcripts) (`Records::Transcript`), or both; everyone is asked only about that, and each kind needs its
+own consent. A transcript takes a transcriber; without one, asking for it answers `409`.
 
 - **Only who consented is recorded.** Everyone is recorded on a track of their own, and a track needs a `Consented`,
   which only the package makes, from a consent that is given now; the table of the tracks refers to the consent, too.
@@ -191,16 +193,49 @@ providers.add(MeetingsServiceProvider::on(livekit).keeping_recordings(store));
 - **One mix to listen to.** Once every track of a recording is kept, ffmpeg mixes them, each at the time it started,
   into one Ogg Opus file (64 kbit/s, mono), sealed the same way. `mixing_with(path)` names the program; the mix runs in
   a folder only the application may read, which is deleted afterwards. A withdrawal mixes anew.
-- **Who hears it.** Hosts, and who may `ManageRecordings`, every recording of the meeting; a participant only those
-  they were in the room for while it ran, voices of the others who consented included. Who joined only before it
-  started, or never, hears nothing. `GET /{meeting}/recordings/{recording}/audio` answers single ranges of bytes
-  (RFC 9110: `206`, `416`), checks the right and the recording before every read, and is never cached; `?download=1`
-  is for hosts and managers. The event `RecordingAccessed` tells the log who listened or downloaded.
+- **Who hears it.** Hosts, and who may `ManageRecordings`, every recording of the meeting; a participant, while they
+  take part, only those they were in the room for while it ran, voices of the others who consented included. Who joined
+  only before it started, or never, hears nothing. `GET /{meeting}/recordings/{recording}/audio` answers single ranges
+  of bytes (RFC 9110: `206`, `416`), checks the right and the recording before every read, and is never cached;
+  `?download=1` is for hosts and managers. The event `RecordingAccessed` tells the log who listened or downloaded.
 - **Deleted in time.** `RecordingStore::kept_for` (`RetentionDays`, 1 to 365, by default 30) after it ended, the job
   `PruneRecordings` deletes a recording with every file and row (`RecordingDeleted`), daily. A host or a manager
   deletes it earlier; a running one first has to be stopped (`409`).
 - **The `APP_KEY`.** Keys sealed with a key in `APP_PREVIOUS_KEYS` still open: keep the old key there for as long as
   recordings are kept. Without it, the recordings can't be read.
+
+## Transcripts
+
+`MeetingsServiceProvider::transcribe_with(transcriber)` writes down what attendees say who consented to a transcript,
+with a speech-to-text service the application runs itself, such as a Whisper server of its own: a `Transcriber` gets
+the sound of one track and answers its segments as a stream. Nothing else leaves the application. Without a transcriber
+no recording asks for a transcript and the pages offer none.
+
+- **One track per attendee, as for the sound.** A track carries the consent to the transcript it started with; a track
+  that only a transcript asked for is never mixed and is deleted once it is written down. A change of someone's
+  consents stops their track, and the next one records what they consent to now.
+- **In the background.** Once a track is kept, the job `TranscribeTrack` on the queue `transcripts` writes it down,
+  one job for each track: run a worker for that queue, or no transcript is written. It sends the words that help to
+  hear right (the title and the names of who takes part), keeps what it wrote in blocks of 20 segments or 30 seconds,
+  and after a crash goes on where it was, without a line twice. A busy service (`TranscriberError::Busy`) puts the job
+  back, without counting as a failure; sound it can't read (`Unreadable`) leaves that part missing, and the transcript
+  says so, as does a track that failed five times: it uses up its own tries, and the others are written down all the
+  same. The sweep queues again what a run left waiting for six hours.
+- **One conversation.** The lines of every track of a recording read as one, each at its time from the start of the
+  recording, under the name of who said it (`Speaker`), in a transcript per recording (`Transcript`), which is ready
+  once every part is written down (`TranscriptReady`).
+- **Who reads it.** Hosts, who may `ManageRecordings`, and who was in the room while it ran and still takes part, as
+  for the sound: whoever is removed from the meeting finds nothing of it any more, not in a search either.
+  `transcripts_of`, `read_transcript` with a search in it, and `transcript_text`, the text to download, a line each as
+  `[hh:mm:ss] Name: words`. `search_transcripts` searches every transcript the account may read, full-text on
+  PostgreSQL (German), MySQL and MariaDB. Each read and download is told to the log (`TranscriptAccessed`).
+- **Withdrawing deletes the lines** of whoever withdrew in this meeting, at once and in a run that is under way
+  (`TranscriptLinesDeleted`); withdrawing the sound leaves the transcript alone. A deleted account takes its lines
+  along.
+- **Deleted in time.** `keeping_transcripts_for(RetentionDays)`, by default a year after the recording stopped, the
+  daily job `PruneTranscripts` deletes a transcript with its lines (`TranscriptDeleted`); a host or a manager deletes
+  it earlier, once its recording stopped (`delete_transcript`, `409` before). A sound still waiting to be written down
+  outlasts its own time until it is.
 
 ## The media server
 
@@ -280,6 +315,7 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `POST /huddles` | | starts a huddle in a conversation, or takes part in the one running there |
 | `POST /calls` | | calls a person or an agent |
 | `GET /recordings` | `ManageRecordings` | the recordings of every meeting, 50 a page, `?before=` the next |
+| `GET /transcripts` | | `?q=` the lines of every transcript the account may read that have the words, 50 a page, `?before=` the next; with the feature `ui`, the page of the transcripts |
 | `GET /{meeting}` | | the meeting with its participants, its consents and, to a host, its guests; with the feature `ui`, after the page, the recordings the reader may hear |
 | `GET /{meeting}/room` | | with the feature `ui`: the room, and right after it the meeting's chat |
 | `POST /{meeting}/token` | | the media server's address and a token |
@@ -288,7 +324,7 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `POST /{meeting}/messages` | `Chat` | writes in the meeting's chat; a call's first message opens it |
 | `DELETE /{meeting}/participants/{member}` | | takes out, as a host, or leaves |
 | `POST /{meeting}/end` | | ends the meeting, as a host |
-| `POST /{meeting}/recording` | `Record` | starts recording, as a host |
+| `POST /{meeting}/recording` | `Record` | starts recording, as a host; `records`: `sound`, `transcript` or `sound_and_transcript` |
 | `DELETE /{meeting}/recording` | `Use` | stops recording, as a host |
 | `POST /{meeting}/guest-link` | `InviteGuests` | a guest link, as a host |
 | `GET /{meeting}/guests` | | the guests, as a host |
@@ -298,6 +334,10 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `GET /{meeting}/recordings` | | the recordings the account may hear |
 | `GET /{meeting}/recordings/{recording}/audio` | | the recording's sound, from any point; `?download=1` as a host or with `ManageRecordings` |
 | `DELETE /{meeting}/recordings/{recording}` | | deletes a recording that is over, as a host or with `ManageRecordings` |
+| `GET /{meeting}/transcripts` | | the transcripts the account may read, without their lines |
+| `GET /{meeting}/transcripts/{transcript}` | | its lines; `?q=` those that have the words |
+| `GET /{meeting}/transcripts/{transcript}/text` | | the text to download |
+| `DELETE /{meeting}/transcripts/{transcript}` | | deletes a transcript whose recording stopped, as a host or with `ManageRecordings` |
 
 Without a session, and without CSRF tokens:
 
@@ -336,10 +376,14 @@ behind a token is `MeetingHolder::meeting_account`.
 | `meeting_consent_give`, `meeting_consent_withdraw` | | gives the holder's consent, or declines or withdraws it; with `attendee`, withdraws someone's on their request, as a host or with `ManageRecordings` |
 | `meeting_recordings_list` | | the recordings the holder may hear; without `meeting`, of every meeting, with `ManageRecordings` |
 | `meeting_recording_delete` | | deletes a recording, as a host or with `ManageRecordings` |
+| `meeting_transcripts_search` | | the lines of every transcript the holder may read that have the words |
+| `meeting_transcript_read` | | a transcript of a meeting, the newest without `transcript`, its lines or those with `query`, up to 500 from `from_line` |
+| `meeting_transcript_delete` | | deletes a transcript, as a host or with `ManageRecordings` |
 
 A tool that changes something locks the meeting it names first, then asks for the rights, then whether the holder takes
 part and hosts where it is for hosts, and only then reads its arguments. A token that only reads gets `meetings_list`,
-`meeting_get`, `meeting_guests_list` and `meeting_recordings_list`. The descriptions are in `MESSAGES` as
+`meeting_get`, `meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search` and
+`meeting_transcript_read`. The descriptions are in `MESSAGES` as
 `meetings_tool_<name>`, for the application to translate (`MeetingHolder::translate_tool`).
 
 ## Real time
@@ -366,10 +410,11 @@ once a host let them in.
 | Page | Shows |
 |---|---|
 | `vendor/meetings/Index` | the reader's meetings on a shelf: open, running now, past; scheduling, and calling someone |
-| `vendor/meetings/Show` | camera and microphone before the room, the participants with a host's controls, guests; whether the reader may be recorded, which they withdraw here after the meeting, too; the recordings they may hear, with a player, and for a host downloading, deleting and deleting someone's tracks on request |
+| `vendor/meetings/Show` | camera and microphone before the room, the participants with a host's controls, guests; whether the reader may be recorded and written down, which they withdraw here after the meeting, too; the recordings they may hear, with a player, and for a host downloading, deleting and deleting someone's tracks on request; the transcripts they may read, with a search in each and the text to download, and for a host deleting |
+| `vendor/meetings/Transcripts` | the transcripts of every meeting the reader may read, and a search through all of them |
 | `vendor/meetings/Recordings` | the recordings of every meeting, for who may `ManageRecordings` |
-| `vendor/meetings/Room` | everyone's camera and screen with sound, the reader's buttons, the chat and the people beside it; while it is recorded, that it is or that it is interrupted, who is, and the question whether the reader agrees |
-| `vendor/meetings/Guest` | a guest's name, their consent and, apart from it, whether they may be recorded, waiting until a host lets them in, then the room |
+| `vendor/meetings/Room` | everyone's camera and screen with sound, the reader's buttons, the chat and the people beside it; while it is recorded, that it is or that it is interrupted, who is recorded and whose words are written down, and the question whether the reader agrees to what is kept; a host's choice of what to keep |
+| `vendor/meetings/Guest` | a guest's name, their consent and, apart from it, whether they may be recorded and written down, waiting until a host lets them in, then the room |
 
 In the room, cameras come a page at a time, nine at a desk and four on a phone; a shared screen, or in the speaker
 view whoever speaks, is shown large with four cameras beside it. A tile that isn't shown has no element for its video,
@@ -406,15 +451,17 @@ translations it shares with its pages.
   `Refused` (`403`), and a change that comes too late `NotNow` (`409`), each with one of `MESSAGES`.
 - Reading takes the same statements however many meetings and participants there are: the list one, a meeting four, a
   fifth for a host's guests, and one more for the recording of a meeting that allows one. Its recordings take three
-  more, with their tracks and whose they are, and the list of every recording four, with the meetings' titles.
+  more, with their tracks and whose they are, and the list of every recording four, with the meetings' titles. Its
+  transcripts take three, with their speakers and what is still waiting.
 
 ## Limitations
 
 - One application database: the tables have no column for a tenant.
 - The media server's webhooks come through one address and one key for the whole application.
-- Only sound is recorded, and only onto local disks. A file is decrypted for the mix only, in a private folder that is
-  deleted afterwards.
-- Transcripts, and muting others in the room come in later versions; guests don't see the meeting's chat.
+- Only sound is recorded, and only onto local disks. A file is decrypted for the mix and for its transcript only, the
+  mix in a private folder that is deleted afterwards.
+- A transcript is text alone: no summary, and no notice to who took part when it is ready.
+- Muting others in the room comes in a later version; guests don't see the meeting's chat.
 - Someone taken out or turned away who connects again within the minute their token lasts is in the room until the
   media server's report of it arrives and the package takes them out again, a moment later.
 
@@ -424,7 +471,8 @@ translations it shares with its pages.
   (`-- --test-threads=1`), each test on a copy of its own.
 - The tests of changes at the same time empty their database: the suite leaves them out, and they run only when
   `MEETINGS_CONCURRENCY` names the same database as `DATABASE_URL`. `scripts/concurrency.sh` runs them on databases of
-  its own; CI runs them, too.
+  its own; CI runs them, too. On MySQL and MariaDB a full-text search finds only lines that are committed, which a
+  test of the suite never is: there, the search of transcripts is tested among them.
 - `npm ci`, then `npm test`, `npm run types:check` and `npm run check` for the pages. `MEETINGS_BLESS=1 cargo test
   --all-features pages::` writes the page types in `resources/js/wayfinder` anew.
 - `tests/meetings/live.rs` runs against a real LiveKit server and its client `lk`, as its documentation says; the suite

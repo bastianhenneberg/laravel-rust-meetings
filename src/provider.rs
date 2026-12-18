@@ -9,7 +9,9 @@ use crate::MeetingDirectory;
 use crate::application::Application;
 use crate::media::{Media, MediaServer, RoomOptions};
 use crate::recordings::SweepRecordings;
-use crate::storing::{PruneRecordings, RecordingStore};
+use crate::storing::{PruneRecordings, RecordingStore, RetentionDays};
+use crate::transcribing::{Transcriber, Transcription};
+use crate::transcripts::{PruneTranscripts, TranscriptRetention};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -36,6 +38,8 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 pub struct MeetingsServiceProvider {
     media: Media,
     application: Application,
+    transcription: Transcription,
+    transcript_retention: TranscriptRetention,
 }
 
 impl MeetingsServiceProvider {
@@ -44,6 +48,8 @@ impl MeetingsServiceProvider {
         Self {
             media: Media::new(media, RoomOptions::default()),
             application: Application::default(),
+            transcription: Transcription::default(),
+            transcript_retention: TranscriptRetention::default(),
         }
     }
 
@@ -56,6 +62,22 @@ impl MeetingsServiceProvider {
     /// Keeps what meetings record as `store` says: without, no meeting can be recorded, whatever the media server can.
     pub fn keeping_recordings(mut self, store: RecordingStore) -> Self {
         self.media = self.media.keeping_recordings(store);
+        self
+    }
+
+    /// Writes down what attendees say who consent to a transcript, with `transcriber`, such as a Whisper server of the
+    /// application's own: without one, no recording asks for a transcript.
+    ///
+    /// It runs in the job [`TranscribeTrack`](crate::TranscribeTrack), one for each track, on the queue
+    /// `transcripts`: without a worker for that queue, no transcript is written.
+    pub fn transcribe_with(mut self, transcriber: impl Transcriber) -> Self {
+        self.transcription = Transcription::by(transcriber);
+        self
+    }
+
+    /// Keeps transcripts for `days` after their recording stopped, rather than [`RetentionDays::YEAR`].
+    pub const fn keeping_transcripts_for(mut self, days: RetentionDays) -> Self {
+        self.transcript_retention = TranscriptRetention(days);
         self
     }
 
@@ -77,10 +99,13 @@ impl ServiceProvider for MeetingsServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.instance(self.media.clone());
         app.instance(self.application.clone());
+        app.instance(self.transcription.clone());
+        app.instance(self.transcript_retention);
         app.migrations().add(migrations());
         app.discover(env!("CARGO_CRATE_NAME"));
         app.schedule().job(SweepRecordings::default()).every_five_minutes();
         app.schedule().job(PruneRecordings::default()).daily();
+        app.schedule().job(PruneTranscripts::default()).daily();
     }
 
     /// Refuses to start while recordings are to be kept on a disk that isn't there or isn't local, or on two disks that

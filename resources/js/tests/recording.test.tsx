@@ -177,7 +177,7 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         await connected();
 
         await userEvent.click(button('meetings.recording.start'));
-        expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/recording`, data: undefined });
+        expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/recording`, data: { records: 'sound' } });
         rerender(<Room {...roomProps({ recording: running })} />);
         await userEvent.click(button('meetings.recording.stop'));
         expect(asked.at(-1)).toEqual({ method: 'delete', url: `${base}/5/recording`, data: undefined });
@@ -302,7 +302,7 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         });
         render(
             <Guest
-                meeting={{ title: 'Review', allows_recording: true }}
+                meeting={{ title: 'Review', allows_recording: true, can_transcribe: false }}
                 arrive_url="/link"
                 closed={null}
                 privacy_notice_url={privacy}
@@ -317,7 +317,7 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         expect(recording.checked).toBe(false);
         await userEvent.click(recording);
         await userEvent.click(button('meetings.lobby.ask'));
-        expect(asked[0].data).toEqual({ name: 'Charles', consent: true, recording: true });
+        expect(asked[0].data).toEqual({ name: 'Charles', consent: true, recording: true, transcript: false });
 
         await connected();
         act(() => FakeRoom.last.record(['g:7']));
@@ -342,7 +342,7 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         inLocale(locale);
         render(
             <Guest
-                meeting={{ title: 'Review', allows_recording: false }}
+                meeting={{ title: 'Review', allows_recording: false, can_transcribe: false }}
                 arrive_url="/link"
                 closed={null}
                 privacy_notice_url={null}

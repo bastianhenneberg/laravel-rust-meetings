@@ -84,6 +84,9 @@ impl Scene {
             ("meeting_recording_stop", json!({ "meeting": m })),
             ("meeting_consent_give", json!({ "meeting": m, "kind": "recording" })),
             ("meeting_consent_withdraw", json!({ "meeting": m, "kind": "recording" })),
+            ("meeting_transcripts_search", json!({ "query": "Morgen" })),
+            ("meeting_transcript_read", json!({ "meeting": m, "transcript": 1 })),
+            ("meeting_transcript_delete", json!({ "meeting": m, "transcript": 1 })),
             ("meeting_create", json!({ "conversation": self.conversation.get() })),
             ("meeting_end", json!({ "meeting": m })),
         ]
@@ -144,14 +147,16 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 20);
+    assert_eq!(names(&all).len(), 23);
     assert_eq!(
         names(&read),
         [
             "meetings_list",
             "meeting_get",
             "meeting_guests_list",
-            "meeting_recordings_list"
+            "meeting_recordings_list",
+            "meeting_transcripts_search",
+            "meeting_transcript_read"
         ]
     );
     for tool in all["result"]["tools"].as_array().unwrap() {
@@ -335,6 +340,7 @@ async fn a_participant_who_doesnt_host_is_refused_the_hosts_tools_before_their_a
         "meeting_end",
         "meeting_recording_start",
         "meeting_recording_stop",
+        "meeting_transcript_delete",
     ];
 
     for (tool, arguments) in scene.calls(&grace, &alan) {
@@ -437,6 +443,10 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
     let mut calls = 0;
 
     for (tool, arguments) in scene.calls(&grace, &alan) {
+        // A meeting that was never recorded has no transcript to read or delete: they have a test of their own.
+        if tool.starts_with("meeting_transcript_") {
+            continue;
+        }
         answers.push((tool, done(&app, &token, tool, arguments).await));
         pace(&app, &mut calls);
     }
@@ -703,5 +713,138 @@ async fn recordings_are_listed_and_deleted_and_a_consent_withdrawn_on_request_by
     done(&app, &host, "meeting_recording_delete", delete).await;
     assert_eq!(count("meeting_recordings").await?, 0);
     assert_eq!(kept.kept_files().await?, Vec::<String>::new());
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn transcripts_are_searched_read_and_deleted_by_tool(app: Application) -> laravel::Result<()> {
+    use crate::transcripts::{ADA_SAYS, GRACE_SAYS, Written};
+    use crate::web::Heard;
+
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(&app).await.assert_succeeded();
+    let (ada, grace) = (&written.scene.ada, &written.scene.grace);
+    let (m, t) = (written.scene.id.get(), written.transcript.get());
+    let stranger = User::recorder("Sam").await?;
+    let (host, member, outsider, invited) = (
+        token(ada).await?,
+        token(grace).await?,
+        token(&stranger).await?,
+        token(&written.lin).await?,
+    );
+    let key = json!({ "meeting": m, "transcript": t });
+
+    let found = done(
+        &app,
+        &member,
+        "meeting_transcripts_search",
+        json!({ "query": "Morgen" }),
+    )
+    .await;
+    if crate::common::searches_what_the_test_wrote() {
+        assert_eq!(found["hits"][0]["speaker"], "Grace");
+        assert_eq!(found["hits"][0]["text"], "Guten Morgen");
+    }
+    let nothing = done(
+        &app,
+        &invited,
+        "meeting_transcripts_search",
+        json!({ "query": "Morgen" }),
+    )
+    .await;
+    assert_eq!(nothing["hits"], json!([]));
+    assert_eq!(
+        invalid(
+            &app,
+            &member,
+            "meeting_transcripts_search",
+            json!({ "query": "a".repeat(201) })
+        )
+        .await["query"],
+        json!(["Search for at most 200 characters."])
+    );
+
+    let read = done(&app, &member, "meeting_transcript_read", key.clone()).await;
+    assert_eq!(read["total"], 3);
+    assert_eq!(
+        read["lines"][1],
+        json!({ "at": "00:00:12", "speaker": "Grace", "text": "Guten Morgen" })
+    );
+    let listed = done(&app, &member, "meeting_transcript_read", json!({ "meeting": m })).await;
+    assert_eq!(listed["transcripts"], json!([t]));
+    assert_eq!(listed["transcript"]["id"], t);
+    let searched = done(
+        &app,
+        &member,
+        "meeting_transcript_read",
+        json!({ "meeting": m, "transcript": t, "query": "fangen", "from_line": 0, "limit": 10 }),
+    )
+    .await;
+    if crate::common::searches_what_the_test_wrote() {
+        assert_eq!(searched["lines"].as_array().map(Vec::len), Some(1));
+    }
+    assert_eq!(
+        refused(&app, &invited, "meeting_transcript_read", key.clone()).await,
+        NOT_FOUND
+    );
+
+    // The right and the transcript come before the arguments: who has no part learns nothing, who doesn't host is
+    // refused, whatever they send.
+    let mut unreadable = key.clone();
+    unreadable["transcript"] = json!({ "not": "readable" });
+    for tool in ["meeting_transcript_read", "meeting_transcript_delete"] {
+        assert_eq!(
+            refused(&app, &outsider, tool, unreadable.clone()).await,
+            NOT_FOUND,
+            "{tool}"
+        );
+    }
+    assert_eq!(
+        refused(&app, &member, "meeting_transcript_delete", unreadable).await,
+        ONLY_HOSTS
+    );
+    assert!(
+        invalid(
+            &app,
+            &host,
+            "meeting_transcript_delete",
+            json!({ "meeting": m, "transcript": "first" })
+        )
+        .await["transcript"]
+            .is_array()
+    );
+    assert_eq!(count("meeting_transcripts").await?, 1);
+
+    done(&app, &host, "meeting_transcript_delete", key).await;
+    assert_eq!(count("meeting_transcripts").await?, 0);
+    assert_eq!(count("meeting_transcript_lines").await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn who_is_removed_from_the_meeting_finds_no_transcript_of_it_by_tool(app: Application) -> laravel::Result<()> {
+    use crate::transcripts::{ADA_SAYS, GRACE_SAYS, Written};
+    use crate::web::Heard;
+
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(&app).await.assert_succeeded();
+    let grace = token(&written.scene.grace).await?;
+    let key = json!({ "meeting": written.scene.id.get(), "transcript": written.transcript.get() });
+    let search = json!({ "query": "Morgen" });
+    done(&app, &grace, "meeting_transcript_read", key.clone()).await;
+    if crate::common::searches_what_the_test_wrote() {
+        let found = done(&app, &grace, "meeting_transcripts_search", search.clone()).await;
+        assert_eq!(found["hits"].as_array().map(Vec::len), Some(1));
+    }
+
+    laravel_rust_meetings::remove(written.scene.id, &written.scene.ada, written.scene.grace.member()).await?;
+
+    let found = done(&app, &grace, "meeting_transcripts_search", search).await;
+    assert_eq!(found["hits"], json!([]));
+    assert_eq!(refused(&app, &grace, "meeting_transcript_read", key).await, NOT_FOUND);
     Ok(())
 }

@@ -4,8 +4,8 @@ use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    Attendee, ConsentKind, MeetingAccount, MeetingId, Microphone, NewMeeting, SyncRecording, TrackId, give_consent,
-    join, schedule, start_recording, withdraw_consent,
+    Attendee, ConsentKind, MeetingAccount, MeetingId, Microphone, NewMeeting, Records, SyncRecording, TrackId,
+    give_consent, join, schedule, start_recording, withdraw_consent,
 };
 
 use crate::common::room_of;
@@ -52,7 +52,7 @@ impl Scene {
 
     /// Ada starts recording, and the media server follows.
     pub async fn starts(&self, app: &Application) -> laravel::Result<()> {
-        start_recording(self.id, &self.ada).await?;
+        start_recording(self.id, &self.ada, Records::Sound).await?;
         self.sync(app).await;
         Ok(())
     }

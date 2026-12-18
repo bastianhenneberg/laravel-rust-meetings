@@ -8,9 +8,9 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    Attendee, Capture, CaptureId, ConsentKind, GuestName, MeetingAccount, Microphone, NewMeeting, SyncRecording,
-    TrackId, admit, arrive, give_consent, join, remove, schedule, start_recording, stop_recording, turn_away,
-    withdraw_consent,
+    Attendee, Capture, CaptureId, ConsentKind, GuestName, MeetingAccount, Microphone, NewMeeting, Records,
+    SyncRecording, TrackId, admit, arrive, give_consent, join, remove, schedule, start_recording, stop_recording,
+    turn_away, withdraw_consent,
 };
 
 use crate::common::room_of;
@@ -71,7 +71,7 @@ async fn a_lost_answer_keeps_the_file_it_may_have_written(app: Application) -> l
     let grace = attending(&scene.grace);
     scene.microphone(grace, "grace");
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     in_room(&scene.room, |room| room.loses_answer = true);
     // No failed run: what the lost request started is found by its track and kept, one file and one row.
     scene.sync(&app).await;
@@ -175,7 +175,7 @@ async fn a_recording_started_anew_at_once_has_tracks_of_its_own(app: Application
 
     // Before any worker followed the stop.
     let first = stop_recording(scene.id, &scene.ada).await;
-    let second = start_recording(scene.id, &scene.ada).await?;
+    let second = start_recording(scene.id, &scene.ada, Records::Sound).await?;
     scene.sync(&app).await;
 
     first?;
@@ -323,7 +323,7 @@ async fn one_run_starts_ten_tracks_and_leaves_the_rest_to_the_next(app: Applicat
         scene.microphone(grace, &format!("microphone{n}"));
     }
     scene.consents(grace).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     let before = queue.pushed::<SyncRecording>().len();
 
     scene.sync(&app).await;
@@ -342,7 +342,7 @@ async fn taking_out_and_turning_away_are_followed_at_once(_app: Application) -> 
     let scene = Scene::new().await?;
     let guest = arrive(scene.id, GuestName::parse("Charles")?, &[]).await?.id;
     admit(scene.id, &scene.ada, guest).await?;
-    start_recording(scene.id, &scene.ada).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
     let synced = || queue.pushed::<SyncRecording>().len();
     let before = synced();
 

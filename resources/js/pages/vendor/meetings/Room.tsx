@@ -2,15 +2,23 @@ import { router } from '@inertiajs/react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { type PageProps } from '@/wayfinder/pages';
+import { type MeetingRecords, type PageProps } from '@/wayfinder/pages';
 
 import { type MeetingsApi, meetingsApi, memberKey, toast } from '../../../vendor/meetings/api';
-import { useTranslation } from '../../../vendor/meetings/i18n';
+import { type MessageKey, useTranslation } from '../../../vendor/meetings/i18n';
 import { RecordIcon } from '../../../vendor/meetings/icons';
 import { Guests, Participants } from '../../../vendor/meetings/people';
 import { meetingOf, useMeetingEvents } from '../../../vendor/meetings/realtime';
-import { answersRecording } from '../../../vendor/meetings/recording';
+import { answers } from '../../../vendor/meetings/recording';
 import { MeetingRoom } from '../../../vendor/meetings/room';
 import { byKey, meetingName, nameOf, useRefusalToast } from '../../../vendor/meetings/shown';
 import { useMeetingSlots } from '../../../vendor/meetings/slots';
@@ -87,23 +95,84 @@ function EndForEveryone({ onEnd }: { onEnd: () => void }) {
     );
 }
 
-/** A host's button that starts and stops the recording. */
-function RecordMeeting({ running, onRecord }: { running: boolean; onRecord: (on: boolean) => Promise<void> }) {
+const RECORDS: { records: MeetingRecords; label: MessageKey; explained: MessageKey }[] = [
+    {
+        records: 'sound',
+        label: 'meetings.recording.records.sound',
+        explained: 'meetings.recording.records.sound_explained',
+    },
+    {
+        records: 'transcript',
+        label: 'meetings.recording.records.transcript',
+        explained: 'meetings.recording.records.transcript_explained',
+    },
+    {
+        records: 'sound_and_transcript',
+        label: 'meetings.recording.records.sound_and_transcript',
+        explained: 'meetings.recording.records.sound_and_transcript_explained',
+    },
+];
+
+/**
+ * A host's button that starts and stops the recording. Where transcripts are possible, the host first chooses what it
+ * keeps: the sound, a transcript, or both; everyone is asked only about that.
+ */
+function RecordMeeting({
+    running,
+    canTranscribe,
+    onRecord,
+}: {
+    running: boolean;
+    canTranscribe: boolean;
+    onRecord: (records: MeetingRecords | null) => Promise<void>;
+}) {
     const { t } = useTranslation();
     const [sending, setSending] = useState(false);
+    const [choosing, setChoosing] = useState(false);
+    const send = (chosen: MeetingRecords | null) => {
+        setSending(true);
+        setChoosing(false);
+        void onRecord(chosen).finally(() => setSending(false));
+    };
     return (
-        <Button
-            type="button"
-            variant="outline"
-            disabled={sending}
-            onClick={() => {
-                setSending(true);
-                void onRecord(!running).finally(() => setSending(false));
-            }}
-        >
-            <RecordIcon />
-            {running ? t('meetings.recording.stop') : t('meetings.recording.start')}
-        </Button>
+        <>
+            <Button
+                type="button"
+                variant="outline"
+                disabled={sending}
+                onClick={() => (running ? send(null) : canTranscribe ? setChoosing(true) : send('sound'))}
+            >
+                <RecordIcon />
+                {running ? t('meetings.recording.stop') : t('meetings.recording.start')}
+            </Button>
+            <Dialog open={choosing} onOpenChange={setChoosing}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>{t('meetings.recording.records.title')}</DialogTitle>
+                        <DialogDescription>{t('meetings.recording.records.description')}</DialogDescription>
+                    </DialogHeader>
+                    <div className="grid gap-2">
+                        {RECORDS.map((each) => (
+                            <Button
+                                key={each.records}
+                                type="button"
+                                variant="outline"
+                                className="h-auto flex-col items-start gap-1 py-3 text-left whitespace-normal"
+                                onClick={() => send(each.records)}
+                            >
+                                <span className="font-medium">{t(each.label)}</span>
+                                <span className="font-normal text-muted-foreground">{t(each.explained)}</span>
+                            </Button>
+                        ))}
+                    </div>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setChoosing(false)}>
+                            {t('meetings.cancel')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        </>
     );
 }
 
@@ -116,6 +185,7 @@ export default function Room({
     base,
     privacy_notice_url,
     chat,
+    can_transcribe,
 }: PageProps<'vendor/meetings/Room'>) {
     const { t } = useTranslation();
     const refused = useRefusalToast();
@@ -172,10 +242,10 @@ export default function Room({
     });
 
     const running = present.recording?.state === 'running';
-    const record = async (on: boolean) => {
+    const record = async (records: MeetingRecords | null) => {
         try {
-            await (on ? api.startRecording(meeting.id) : api.stopRecording(meeting.id));
-            toast('success', on ? 'meetings.toasts.recording_started' : 'meetings.toasts.recording_stopped');
+            await (records ? api.startRecording(meeting.id, records) : api.stopRecording(meeting.id));
+            toast('success', records ? 'meetings.toasts.recording_started' : 'meetings.toasts.recording_stopped');
             reload();
         } catch (error) {
             refused(error);
@@ -201,11 +271,20 @@ export default function Room({
                 names={names}
                 onLeft={toMeeting}
                 waiting={waiting}
-                recording={{
-                    answer: present.recording_answer,
-                    onAnswer: answersRecording(api, present, reload),
-                    privacyNoticeUrl: privacy_notice_url,
-                }}
+                consents={[
+                    {
+                        kind: 'recording',
+                        answer: present.recording_answer,
+                        onAnswer: answers(api, present, 'recording', reload),
+                        privacyNoticeUrl: privacy_notice_url,
+                    },
+                    {
+                        kind: 'transcript',
+                        answer: present.transcript_answer,
+                        onAnswer: answers(api, present, 'transcript', reload),
+                        privacyNoticeUrl: privacy_notice_url,
+                    },
+                ]}
                 panels={{
                     chat: !abilities.includes('chat') ? undefined : chat === undefined ? (
                         <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>
@@ -218,7 +297,7 @@ export default function Room({
                             <p className="text-sm text-muted-foreground">{t('meetings.room.no_chat')}</p>
                         )
                     ),
-                    people: (recorded) => (
+                    people: (recorded, transcribed) => (
                         <div className="grid gap-4">
                             <Participants
                                 present={present}
@@ -227,6 +306,7 @@ export default function Room({
                                 hosts={hosts}
                                 api={api}
                                 recorded={recorded}
+                                transcribed={transcribed}
                                 onChanged={reload}
                             />
                             {hosts && meeting.allows_guests && guests && (
@@ -235,6 +315,7 @@ export default function Room({
                                     guests={guests}
                                     api={api}
                                     recorded={recorded}
+                                    transcribed={transcribed}
                                     onChanged={reload}
                                 />
                             )}
@@ -246,7 +327,7 @@ export default function Room({
                         <>
                             {/* Whoever hosts may stop a recording; starting one takes the right to record. */}
                             {(running || (meeting.allows_recording && abilities.includes('record'))) && (
-                                <RecordMeeting running={running} onRecord={record} />
+                                <RecordMeeting running={running} canTranscribe={can_transcribe} onRecord={record} />
                             )}
                             <EndForEveryone onEnd={() => void end()} />
                         </>

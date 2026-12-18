@@ -218,6 +218,15 @@ impl Sealed {
         Ok(block)
     }
 
+    /// All of the sound, read into memory and never written to a disk: for one track, which a transcriber takes whole.
+    pub(crate) fn read_all(mut self) -> laravel::Result<Vec<u8>> {
+        let mut plain = Vec::with_capacity(usize::try_from(self.len)?);
+        for index in 0..self.blocks {
+            plain.extend(self.block(index)?);
+        }
+        Ok(plain)
+    }
+
     /// Writes all of the sound into the file `target`.
     pub(crate) fn unseal_into(mut self, target: &Path) -> laravel::Result<()> {
         let mut output = File::create(target)?;

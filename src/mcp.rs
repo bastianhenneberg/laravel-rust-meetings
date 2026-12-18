@@ -26,17 +26,18 @@ use crate::consents::may_withdraw;
 use crate::http::guests::guest_link;
 use crate::http::meetings::{self as routes, GuestLinkInput, ListQuery, hosts, taking_part};
 use crate::http::{consent_kind_argument, parsed};
-use crate::kept::manages_recordings;
+use crate::kept::{manages_recordings, reach};
 use crate::locking::lock_on_sqlite;
 use crate::messages::{
     ATTENDEE_INVALID, TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE, TOOL_MEETING_CONSENT_WITHDRAW,
     TOOL_MEETING_CREATE, TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT, TOOL_MEETING_GUEST_LINK,
     TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE, TOOL_MEETING_JOIN_TOKEN,
     TOOL_MEETING_MESSAGE, TOOL_MEETING_RECORDING_DELETE, TOOL_MEETING_RECORDING_START, TOOL_MEETING_RECORDING_STOP,
-    TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE, TOOL_MEETINGS_LIST,
+    TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE, TOOL_MEETING_TRANSCRIPT_DELETE, TOOL_MEETING_TRANSCRIPT_READ,
+    TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
 };
 use crate::refused::invalid;
-use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, RecordingId};
+use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, RecordingId, TranscriptId};
 
 /// A holder of MCP tokens who may be someone meetings ask: the application's account behind a token, a person or an
 /// AI agent.
@@ -83,12 +84,15 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_guests_list` | | lists the guests, as a host |
 /// | `meeting_guest_admit` | | lets a waiting guest in, as a host |
 /// | `meeting_guest_turn_away` | | turns a guest away, as a host |
-/// | `meeting_recording_start` | `Record` | starts recording, as a host |
+/// | `meeting_recording_start` | `Record` | starts recording, as a host, for the sound, a transcript or both |
 /// | `meeting_recording_stop` | `Use` | stops recording, as a host |
 /// | `meeting_consent_give` | | gives the holder's consent to a recording or a transcript |
 /// | `meeting_consent_withdraw` | | declines it, or withdraws it; as a host, an attendee's on their request |
 /// | `meeting_recordings_list` | | lists the kept recordings of a meeting the holder may listen to; without a meeting, of every meeting, with `ManageRecordings` |
 /// | `meeting_recording_delete` | | deletes a recording with all its files, as a host |
+/// | `meeting_transcripts_search` | | searches every transcript the holder may read for words |
+/// | `meeting_transcript_read` | | reads the transcripts of a meeting the holder may read |
+/// | `meeting_transcript_delete` | | deletes a transcript with all its lines, as a host |
 ///
 /// ```ignore
 /// let tools = laravel_rust_meetings::mcp::tools::<User>(Area::Meetings);
@@ -129,10 +133,13 @@ enum Action {
     MeetingConsentWithdraw,
     MeetingRecordingsList,
     MeetingRecordingDelete,
+    MeetingTranscriptsSearch,
+    MeetingTranscriptRead,
+    MeetingTranscriptDelete,
 }
 
 impl Action {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 23] = [
         Self::MeetingsList,
         Self::MeetingGet,
         Self::MeetingCreate,
@@ -153,6 +160,9 @@ impl Action {
         Self::MeetingConsentWithdraw,
         Self::MeetingRecordingsList,
         Self::MeetingRecordingDelete,
+        Self::MeetingTranscriptsSearch,
+        Self::MeetingTranscriptRead,
+        Self::MeetingTranscriptDelete,
     ];
 
     const fn name(self) -> &'static str {
@@ -177,6 +187,9 @@ impl Action {
             Self::MeetingConsentWithdraw => "meeting_consent_withdraw",
             Self::MeetingRecordingsList => "meeting_recordings_list",
             Self::MeetingRecordingDelete => "meeting_recording_delete",
+            Self::MeetingTranscriptsSearch => "meeting_transcripts_search",
+            Self::MeetingTranscriptRead => "meeting_transcript_read",
+            Self::MeetingTranscriptDelete => "meeting_transcript_delete",
         }
     }
 
@@ -202,6 +215,9 @@ impl Action {
             Self::MeetingConsentWithdraw => TOOL_MEETING_CONSENT_WITHDRAW,
             Self::MeetingRecordingsList => TOOL_MEETING_RECORDINGS_LIST,
             Self::MeetingRecordingDelete => TOOL_MEETING_RECORDING_DELETE,
+            Self::MeetingTranscriptsSearch => TOOL_MEETING_TRANSCRIPTS_SEARCH,
+            Self::MeetingTranscriptRead => TOOL_MEETING_TRANSCRIPT_READ,
+            Self::MeetingTranscriptDelete => TOOL_MEETING_TRANSCRIPT_DELETE,
         }
     }
 
@@ -219,9 +235,12 @@ impl Action {
     /// neither.
     const fn effect(self) -> Effect {
         match self {
-            Self::MeetingsList | Self::MeetingGet | Self::MeetingGuestsList | Self::MeetingRecordingsList => {
-                Effect::Reads
-            }
+            Self::MeetingsList
+            | Self::MeetingGet
+            | Self::MeetingGuestsList
+            | Self::MeetingRecordingsList
+            | Self::MeetingTranscriptsSearch
+            | Self::MeetingTranscriptRead => Effect::Reads,
             Self::MeetingCreate | Self::MeetingCall | Self::MeetingMessage | Self::MeetingGuestLink => Effect::Creates,
             Self::MeetingAnswer
             | Self::MeetingInvite
@@ -231,16 +250,22 @@ impl Action {
             | Self::MeetingRecordingStart
             | Self::MeetingRecordingStop
             | Self::MeetingConsentGive => Effect::Updates,
-            Self::MeetingRemove | Self::MeetingEnd | Self::MeetingConsentWithdraw | Self::MeetingRecordingDelete => {
-                Effect::Deletes
-            }
+            Self::MeetingRemove
+            | Self::MeetingEnd
+            | Self::MeetingConsentWithdraw
+            | Self::MeetingRecordingDelete
+            | Self::MeetingTranscriptDelete => Effect::Deletes,
         }
     }
 
     const fn names_a_meeting(self) -> bool {
         !matches!(
             self,
-            Self::MeetingsList | Self::MeetingCreate | Self::MeetingCall | Self::MeetingRecordingsList
+            Self::MeetingsList
+                | Self::MeetingCreate
+                | Self::MeetingCall
+                | Self::MeetingRecordingsList
+                | Self::MeetingTranscriptsSearch
         )
     }
 
@@ -253,8 +278,8 @@ impl Action {
             | Self::MeetingJoinToken
             | Self::MeetingEnd
             | Self::MeetingGuestsList
-            | Self::MeetingRecordingStart
             | Self::MeetingRecordingStop => (MEETING, MEETING),
+            Self::MeetingRecordingStart => (&["meeting", "records"], MEETING),
             Self::MeetingCreate => (
                 &[
                     "title",
@@ -280,6 +305,9 @@ impl Action {
             Self::MeetingConsentWithdraw => (&["meeting", "kind", "attendee"], &["meeting", "kind"]),
             Self::MeetingRecordingsList => (&["meeting", "before"], &[]),
             Self::MeetingRecordingDelete => (&["meeting", "recording"], &["meeting", "recording"]),
+            Self::MeetingTranscriptsSearch => (&["query", "before_line"], &["query"]),
+            Self::MeetingTranscriptRead => (&["meeting", "transcript", "query", "from_line", "limit"], MEETING),
+            Self::MeetingTranscriptDelete => (&["meeting", "transcript"], &["meeting", "transcript"]),
         }
     }
 
@@ -345,6 +373,24 @@ impl Action {
                     recordings: crate::all_recordings(user, before).await?,
                 })
             }
+            Self::MeetingTranscriptsSearch => {
+                let Search { query, before_line } = arguments(input).await?;
+                let hits = crate::search_transcripts(user, &query, before_line).await?;
+                answer(&Hits {
+                    hits: hits
+                        .into_iter()
+                        .map(|hit| Hit {
+                            meeting: hit.meeting_id,
+                            title: hit.title,
+                            transcript: hit.transcript_id,
+                            line: hit.line.id,
+                            at: crate::clock(hit.line.start_ms),
+                            speaker: hit.speaker,
+                            text: hit.line.text,
+                        })
+                        .collect(),
+                })
+            }
             _ => unreachable!("{} names a meeting", self.name()),
         }
     }
@@ -359,7 +405,12 @@ impl Action {
             Self::MeetingGuestsList => answer(&Guests {
                 guests: crate::guests_of(id, user).await?,
             }),
-            Self::MeetingRecordingStart => answer(&crate::start_recording(id, user).await?),
+            Self::MeetingRecordingStart => {
+                hosts(id, user).await?;
+                let RecordsInput { records } = arguments(input).await?;
+                let records = routes::records_of(records.as_deref())?;
+                answer(&crate::start_recording(id, user, records).await?)
+            }
             Self::MeetingRecordingStop => crate::stop_recording(id, user).await.map(nothing),
             Self::MeetingAnswer => {
                 taking_part(id, member).await?;
@@ -398,6 +449,21 @@ impl Action {
                 let RecordingKey { recording } = arguments(input).await?;
                 crate::delete_recording(id, recording, user).await.map(nothing)
             }
+            Self::MeetingTranscriptRead => {
+                reach(id, user).await?;
+                let Reading {
+                    transcript,
+                    query,
+                    from_line,
+                    limit,
+                } = arguments(input).await?;
+                read(id, user, transcript, query.as_deref(), from_line, limit).await
+            }
+            Self::MeetingTranscriptDelete => {
+                manages_recordings(id, user).await?;
+                let TranscriptKey { transcript } = arguments(input).await?;
+                crate::delete_transcript(id, transcript, user).await.map(nothing)
+            }
             Self::MeetingConsentWithdraw if input.get("attendee").is_some() => {
                 manages_recordings(id, user).await?;
                 let OnRequest { kind, attendee } = arguments(input).await?;
@@ -425,6 +491,49 @@ impl Action {
             _ => unreachable!("{} names no meeting", self.name()),
         }
     }
+}
+
+/// How many lines `meeting_transcript_read` answers at most.
+const MAX_LINES_READ: u64 = 500;
+
+/// The lines of the transcript `transcript` of the meeting `id`, or of its newest, from the line `from_line` on, at
+/// most `limit` of them.
+async fn read(
+    id: MeetingId,
+    user: &impl MeetingAccount,
+    transcript: Option<TranscriptId>,
+    query: Option<&str>,
+    from_line: Option<u64>,
+    limit: Option<u64>,
+) -> laravel::Result<Value> {
+    let transcripts = crate::transcripts_of(id, user).await?;
+    let chosen = match transcript {
+        Some(transcript) => transcripts.iter().find(|kept| kept.id == transcript).or_abort(404)?,
+        None => transcripts.first().or_abort(404)?,
+    };
+    let lines = crate::read_transcript(id, chosen.id, user, query).await?;
+    let total = lines.len();
+    let skip = usize::try_from(from_line.unwrap_or(0)).unwrap_or(usize::MAX);
+    let take = usize::try_from(limit.unwrap_or(MAX_LINES_READ).clamp(1, MAX_LINES_READ)).unwrap_or(usize::MAX);
+    answer(&Read {
+        transcripts: transcripts.iter().map(|kept| kept.id).collect(),
+        transcript: chosen,
+        total,
+        lines: lines
+            .into_iter()
+            .skip(skip)
+            .take(take)
+            .map(|line| Said {
+                at: crate::clock(line.start_ms),
+                speaker: chosen
+                    .speakers
+                    .iter()
+                    .find(|speaker| speaker.id == line.speaker_id)
+                    .map_or_else(String::new, |speaker| speaker.name.clone()),
+                text: line.text,
+            })
+            .collect(),
+    })
 }
 
 /// The JSON Schema of the argument `field`.
@@ -482,6 +591,35 @@ fn property(field: &str) -> Value {
             "default": 24,
         }),
         "kind" => json!({ "type": "string", "enum": ["recording", "transcript"] }),
+        "records" => json!({
+            "type": "string",
+            "enum": ["sound", "transcript", "sound_and_transcript"],
+            "default": "sound",
+            "description": "what everyone is asked to consent to: their sound, a transcript of what they say, or both",
+        }),
+        "transcript" => json!({
+            "type": "integer",
+            "minimum": 1,
+            "description": "the transcript's key; the newest of the meeting without",
+        }),
+        "query" => json!({
+            "type": "string",
+            "maxLength": crate::MAX_QUERY_CHARS,
+            "description": "words a line has",
+        }),
+        "before_line" => json!({ "type": "integer", "description": "the page before this line" }),
+        "from_line" => json!({
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "how many lines to skip",
+        }),
+        "limit" => json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": MAX_LINES_READ,
+            "default": MAX_LINES_READ,
+        }),
         _ => json!({}),
     }
 }
@@ -604,6 +742,36 @@ struct RecordingKey {
     recording: RecordingId,
 }
 
+/// What a recording asks everyone for.
+#[laravel::input]
+struct RecordsInput {
+    records: Option<String>,
+}
+
+/// Words to search every transcript for, and the page.
+#[laravel::input]
+struct Search {
+    #[validate(required)]
+    query: String,
+    before_line: Option<i64>,
+}
+
+/// Which transcript of a meeting to read, and which of its lines.
+#[laravel::input]
+struct Reading {
+    transcript: Option<TranscriptId>,
+    query: Option<String>,
+    from_line: Option<u64>,
+    limit: Option<u64>,
+}
+
+/// The transcript to delete.
+#[laravel::input]
+struct TranscriptKey {
+    #[validate(required)]
+    transcript: TranscriptId,
+}
+
 /// A page of the recordings of every meeting.
 #[laravel::input]
 struct RecordingsPage {
@@ -617,6 +785,37 @@ struct OnRequest {
     kind: String,
     #[validate(required)]
     attendee: String,
+}
+
+#[derive(Serialize)]
+struct Hits {
+    hits: Vec<Hit>,
+}
+
+#[derive(Serialize)]
+struct Hit {
+    meeting: MeetingId,
+    title: Option<String>,
+    transcript: TranscriptId,
+    line: i64,
+    at: String,
+    speaker: String,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct Read<'a> {
+    transcripts: Vec<TranscriptId>,
+    transcript: &'a crate::Transcript,
+    total: usize,
+    lines: Vec<Said>,
+}
+
+#[derive(Serialize)]
+struct Said {
+    at: String,
+    speaker: String,
+    text: String,
 }
 
 #[derive(Serialize)]

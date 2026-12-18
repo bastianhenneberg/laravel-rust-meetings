@@ -97,9 +97,14 @@ export class FakeRoom {
         this.emit('participantConnected', participant);
     }
 
-    /** The server says who is recorded, or that nobody is any more, as it writes it into the room. */
-    record(attendees: string[] | null, interrupted = false) {
-        this.metadata = JSON.stringify({ recording: attendees && { attendees, interrupted } });
+    /**
+     * The server says who is recorded, or that nobody is any more, as it writes it into the room; with `records`, what
+     * the recording keeps, and whose words it writes down.
+     */
+    record(attendees: string[] | null, interrupted = false, records?: string, transcribed: string[] = []) {
+        this.metadata = JSON.stringify({
+            recording: attendees && { attendees, interrupted, ...(records && { records, transcribed }) },
+        });
         this.emit('roomMetadataChanged', this.metadata);
     }
 

@@ -1,12 +1,21 @@
 //! What the tests share: the people, the rows a meeting leaves, and the errors a change is refused with.
 
-use laravel::db::{self, col};
+use laravel::db::{self, Driver, col};
 use laravel::testing::prelude::*;
 use laravel::validation::InvalidInput;
 use laravel_rust_chat::{ConversationId, Member, NewGroup, create_group};
 use laravel_rust_meetings::MeetingId;
 
 use crate::web::User;
+
+/// Whether a full-text search finds what the test wrote: MySQL and MariaDB index a line only once it is committed, and
+/// a test never commits. `concurrency.rs` searches them on a database of its own.
+pub fn searches_what_the_test_wrote() -> bool {
+    !matches!(
+        db::default_connection().map(|connection| connection.driver()),
+        Ok(Driver::MySql | Driver::MariaDb)
+    )
+}
 
 /// A group conversation of `owner` with `members`, where huddles run.
 pub async fn group_of(owner: &User, members: &[&User]) -> laravel::Result<ConversationId> {

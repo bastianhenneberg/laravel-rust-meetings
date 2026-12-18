@@ -21,8 +21,10 @@ import {
     SpeakerViewIcon,
 } from './icons';
 import {
+    asks,
     interruptedIn,
     recordedIn,
+    recordsIn,
     RecordingAnswer,
     type RecordingConsent,
     RecordingNotice,
@@ -57,7 +59,11 @@ const SAYS: Record<Exclude<Connection, 'connected'>, MessageKey> = {
 const RoomDevices = lazy(async () => ({ default: (await import('./room-devices')).RoomDevices }));
 
 /** What the room shows beside the videos: the meeting's chat, and its people, of whom some are recorded, with a host's controls. */
-export type RoomPanels = { chat?: ReactNode; people: (recorded: string[]) => ReactNode };
+export type RoomPanels = {
+    chat?: ReactNode;
+    /** Who is recorded, and whose words are written down, each by identity. */
+    people: (recorded: string[], transcribed: string[]) => ReactNode;
+};
 
 /** The media server's room for one reader, connected while the component is shown. */
 function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => void) {
@@ -198,8 +204,8 @@ function useSpeaker(room: Room): Participant {
  * The room: the videos of everyone in it, a shared screen large, the reader's own buttons below, and beside it the
  * meeting's chat, its people or the reader's devices. `names` names members by their key; a guest is named as they gave it. `waiting` names
  * the guests a host could let in, who are shown above the videos until the people beside them are. Who may not share
- * a screen, as a guest, gets no button for it: `sharesScreens` is false. `recording` asks the reader whether they may
- * be recorded while the room is.
+ * a screen, as a guest, gets no button for it: `sharesScreens` is false. `consents` ask the reader whether they may
+ * be recorded, and whether their words may be written down, while the room's recording keeps either.
  */
 export function MeetingRoom({
     title,
@@ -210,7 +216,7 @@ export function MeetingRoom({
     hostActions,
     waiting = [],
     sharesScreens = true,
-    recording,
+    consents = [],
 }: {
     title: string;
     join: () => Promise<MeetingJoined>;
@@ -220,7 +226,7 @@ export function MeetingRoom({
     hostActions?: ReactNode;
     waiting?: string[];
     sharesScreens?: boolean;
-    recording?: RecordingConsent;
+    consents?: RecordingConsent[];
 }) {
     const { t } = useTranslation();
     const { room, connection, retry, refresh, leave } = useLiveRoom(join, onLeft);
@@ -236,7 +242,10 @@ export function MeetingRoom({
         participant === local
             ? t('meetings.you')
             : (names[participant.identity] ?? (participant.name || t('meetings.someone')));
+    const records = recordsIn(room.metadata);
     const recorded = recordedIn(room.metadata);
+    const transcribed = recordedIn(room.metadata, 'transcribed');
+    const asked = consents.filter((consent) => asks(records, consent.kind));
     const raised = signals.hands.flatMap((identity) => {
         const participant = everyone.find((someone) => someone.identity === identity);
         return participant ? [nameOf(participant)] : [];
@@ -266,12 +275,14 @@ export function MeetingRoom({
 
     return (
         <section aria-label={t('meetings.room.label')} className="@container flex h-full min-h-0 flex-col gap-3">
-            <RecordingNotice recorded={recorded !== null} interrupted={interruptedIn(room.metadata)} />
+            <RecordingNotice records={records} interrupted={interruptedIn(room.metadata)} />
             <div className="flex min-h-0 flex-1 gap-3">
                 <div className="relative min-h-0 flex-1 overflow-y-auto">
-                    {recorded && recording && (
-                        <div className="mb-3 rounded-lg border p-3">
-                            <RecordingAnswer consent={recording} />
+                    {asked.length > 0 && (
+                        <div className="mb-3 grid gap-3 rounded-lg border p-3">
+                            {asked.map((consent) => (
+                                <RecordingAnswer key={consent.kind} consent={consent} />
+                            ))}
                         </div>
                     )}
                     {waiting.length > 0 && shownPanel !== 'people' && (
@@ -337,7 +348,7 @@ export function MeetingRoom({
                         aria-label={shownPanel ? panelTitle[shownPanel] : undefined}
                         className="fixed inset-0 z-40 flex min-h-0 flex-col gap-2 bg-background p-3 md:static md:z-auto md:w-96 md:rounded-lg md:border md:p-3"
                     >
-                        {recorded && <RecordingNoticeOnPanel />}
+                        {records && <RecordingNoticeOnPanel records={records} />}
                         <div className="flex items-center justify-between gap-2">
                             <h2 className="font-medium">{shownPanel && panelTitle[shownPanel]}</h2>
                             <Button
@@ -357,7 +368,7 @@ export function MeetingRoom({
                                     {panels.chat}
                                 </div>
                             )}
-                            {shownPanel === 'people' && panels.people(recorded ?? [])}
+                            {shownPanel === 'people' && panels.people(recorded ?? [], transcribed ?? [])}
                             {shownPanel === 'devices' && (
                                 <Suspense fallback={null}>
                                     <RoomDevices room={room} />

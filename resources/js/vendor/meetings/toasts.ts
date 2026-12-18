@@ -23,6 +23,11 @@ const en = {
     'meetings.toasts.recording_resumed': 'The recording goes on: the media server is back.',
     'meetings.toasts.recording_deleted': 'Recording deleted.',
     'meetings.toasts.withdrawn_on_request': 'Consent withdrawn on request. What was recorded of them is deleted.',
+    'meetings.toasts.transcript_given': 'You agreed that what you say is written down.',
+    'meetings.toasts.transcript_declined': 'Nothing you say is written down.',
+    'meetings.toasts.transcript_withdrawn':
+        'Consent withdrawn. Nothing you say is written down any more, and your lines in this meeting are deleted.',
+    'meetings.toasts.transcript_deleted': 'Transcript deleted.',
     'meetings.toasts.refused': ':reason',
 };
 
@@ -53,6 +58,11 @@ const de: Record<ToastKey, string> = {
     'meetings.toasts.recording_deleted': 'Aufnahme gelöscht.',
     'meetings.toasts.withdrawn_on_request':
         'Einwilligung auf Wunsch widerrufen. Was von der Person aufgenommen wurde, wird gelöscht.',
+    'meetings.toasts.transcript_given': 'Du hast zugestimmt, dass aufgeschrieben wird, was du sagst.',
+    'meetings.toasts.transcript_declined': 'Nichts von dir wird aufgeschrieben.',
+    'meetings.toasts.transcript_withdrawn':
+        'Einwilligung widerrufen. Nichts von dir wird mehr aufgeschrieben, und deine Zeilen in diesem Meeting werden gelöscht.',
+    'meetings.toasts.transcript_deleted': 'Mitschrift gelöscht.',
     'meetings.toasts.refused': ':reason',
 };
 

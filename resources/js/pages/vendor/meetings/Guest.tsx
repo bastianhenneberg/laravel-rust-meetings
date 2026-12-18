@@ -6,12 +6,19 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field
 import { Input } from '@/components/ui/input';
 import { type MeetingConsentAnswer, type PageProps } from '@/wayfinder/pages';
 
-import { guestApi, MeetingRefusal } from '../../../vendor/meetings/api';
+import { type ConsentKind, guestApi, MeetingRefusal } from '../../../vendor/meetings/api';
 import { type MeetingArrived } from '../../../vendor/meetings/answers';
 import { DeviceCheck } from '../../../vendor/meetings/devices';
 import { PageHeader } from '../../../vendor/meetings/frame';
 import { errorText, type MessageKey, useTranslation } from '../../../vendor/meetings/i18n';
-import { answerAfter, PrivacyNoticeLink, RecordedBadge, RecordingAnswer } from '../../../vendor/meetings/recording';
+import {
+    answerAfter,
+    PrivacyNoticeLink,
+    RecordedBadge,
+    RecordingAnswer,
+    type RecordingConsent,
+    TranscribedBadge,
+} from '../../../vendor/meetings/recording';
 
 // The room comes with its media client only once a host let the guest in: the lobby stays small.
 const MeetingRoom = lazy(() => import('../../../vendor/meetings/room').then((room) => ({ default: room.MeetingRoom })));
@@ -50,7 +57,11 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
     const [name, setName] = useState('');
     const [consent, setConsent] = useState(false);
     const [mayRecord, setMayRecord] = useState(false);
-    const [answer, setAnswer] = useState<MeetingConsentAnswer | null>(null);
+    const [mayTranscribe, setMayTranscribe] = useState(false);
+    const [answers, setAnswers] = useState<Record<ConsentKind, MeetingConsentAnswer | null>>({
+        recording: null,
+        transcript: null,
+    });
     const [errors, setErrors] = useState<Record<string, string>>({});
     const asking = stage === 'arriving' || stage === 'waiting';
     const title = meeting?.title
@@ -84,9 +95,9 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
     const ask = async (event: FormEvent) => {
         event.preventDefault();
         try {
-            const welcome = await guestApi.arrive(arrive_url, name, consent, mayRecord);
+            const welcome = await guestApi.arrive(arrive_url, name, consent, mayRecord, mayTranscribe);
             setArrived(welcome);
-            setAnswer(mayRecord ? 'given' : null);
+            setAnswers({ recording: mayRecord ? 'given' : null, transcript: mayTranscribe ? 'given' : null });
             setStage(welcome.guest.state);
         } catch (error) {
             const over = closedBy(error);
@@ -111,16 +122,21 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
         );
     };
 
-    const recording = arrived && {
-        answer,
-        onAnswer: async (given: boolean) => {
-            await guestApi.consentToRecording(arrived.consents_url, given);
-            setAnswer((before) => answerAfter(before, given));
-        },
-        privacyNoticeUrl: privacy_notice_url,
-    };
+    const consents: RecordingConsent[] = arrived
+        ? (['recording', 'transcript'] as const).map((kind) => ({
+              kind,
+              answer: answers[kind],
+              onAnswer: async (given: boolean) => {
+                  await guestApi.consentTo(arrived.consents_url, kind, given);
+                  setAnswers((before) => ({ ...before, [kind]: answerAfter(before[kind], given) }));
+              },
+              privacyNoticeUrl: privacy_notice_url,
+          }))
+        : [];
+    // Withdrawing stays as easy as agreeing was, also for who isn't in the room any more.
+    const withdrawable = consents.filter((each) => each.answer === 'given' || each.answer === 'withdrawn');
 
-    if (stage === 'admitted' && arrived && recording) {
+    if (stage === 'admitted' && arrived) {
         return (
             <GuestFrame fill>
                 <h1 className="sr-only">{meeting?.title ?? t('meetings.lobby.untitled')}</h1>
@@ -131,14 +147,15 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
                             join={() => guestApi.token(arrived.token_url)}
                             names={{}}
                             panels={{
-                                people: (recorded) => (
+                                people: (recorded, transcribed) => (
                                     <p className="flex items-center gap-2 text-sm">
                                         {arrived.guest.name}
                                         {recorded.includes(`g:${arrived.guest.id}`) && <RecordedBadge />}
+                                        {transcribed.includes(`g:${arrived.guest.id}`) && <TranscribedBadge />}
                                     </p>
                                 ),
                             }}
-                            recording={recording}
+                            consents={consents}
                             onLeft={() => leftRoom(arrived.state_url)}
                             sharesScreens={false}
                         />
@@ -160,10 +177,9 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
                     {message ? (
                         <div className="grid content-center gap-4">
                             <p role="status">{message}</p>
-                            {/* Withdrawing stays as easy as agreeing was, also for who isn't in the room any more. */}
-                            {recording && (answer === 'given' || answer === 'withdrawn') && (
-                                <RecordingAnswer consent={recording} over />
-                            )}
+                            {withdrawable.map((each) => (
+                                <RecordingAnswer key={each.kind} consent={each} over />
+                            ))}
                         </div>
                     ) : (
                         <form onSubmit={(event) => void ask(event)} className="grid content-start gap-4">
@@ -208,6 +224,18 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
                                         />
                                         <FieldLabel htmlFor="guest-recording">
                                             {t('meetings.lobby.recording')}
+                                        </FieldLabel>
+                                    </Field>
+                                )}
+                                {meeting?.can_transcribe && (
+                                    <Field orientation="horizontal">
+                                        <Checkbox
+                                            id="guest-transcript"
+                                            checked={mayTranscribe}
+                                            onCheckedChange={(checked) => setMayTranscribe(checked === true)}
+                                        />
+                                        <FieldLabel htmlFor="guest-transcript">
+                                            {t('meetings.lobby.transcript')}
                                         </FieldLabel>
                                     </Field>
                                 )}

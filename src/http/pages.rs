@@ -9,10 +9,12 @@ use laravel_rust_wayfinder::Deferred;
 use serde::Serialize;
 
 use super::meetings::{ListQuery, application, listed};
+use super::transcripts::SearchQuery;
 use crate::kept::RecordedMeeting;
 use crate::media::Media;
 use crate::{
     KeptRecording, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingRoutesUser, Present, RecordingId, Shelf,
+    Transcript, TranscriptHit,
 };
 
 /// `GET /`: the page of the user's meetings on the shelf the query names; as JSON, the meetings alone.
@@ -64,6 +66,14 @@ pub(crate) async fn show<U: MeetingRoutesUser>(
                 Ok(Vec::new())
             }
         }),
+        transcripts: Deferred::new(async move || {
+            if allows_recording {
+                crate::transcripts::transcripts_in(id, reach).await
+            } else {
+                Ok(Vec::new())
+            }
+        }),
+        can_transcribe: crate::transcribing::is_set_up().await?,
         people: people_of(&present).await?,
         present,
         abilities: abilities_of(&*user).await?,
@@ -92,6 +102,7 @@ pub(crate) async fn room<U: MeetingRoutesUser>(
     let me = MeetingAccount::member(&*user);
     Ok(RoomPage {
         me,
+        can_transcribe: crate::transcribing::is_set_up().await?,
         people: people_of(&present).await?,
         present,
         abilities,
@@ -140,6 +151,8 @@ struct ForGuests {
     title: Option<String>,
     /// Whether it may be recorded, with the guest's own consent.
     allows_recording: bool,
+    /// Whether a recording may write down what is said, with the guest's own consent.
+    can_transcribe: bool,
 }
 
 /// The lobby of `meeting`, where a guest gives their name and waits until a host lets them in, then the room; or, when
@@ -154,11 +167,13 @@ pub(crate) async fn guest(
         Some(LobbyClosed::Ended) => StatusCode::CONFLICT,
         Some(LobbyClosed::Expired) => StatusCode::GONE,
     };
+    let can_transcribe = crate::transcribing::is_set_up().await?;
     let mut response = GuestPage {
         arrive_url: request.full_url(),
         meeting: meeting.map(|meeting| ForGuests {
             title: meeting.title,
             allows_recording: meeting.allows_recording,
+            can_transcribe: meeting.allows_recording && can_transcribe,
         }),
         closed,
         privacy_notice_url: application().await?.privacy_notice(),
@@ -206,6 +221,44 @@ pub(crate) async fn recordings<U: MeetingRoutesUser>(
         meetings: crate::kept::titles_of(ids).await?,
         more: recordings.len() as u64 == crate::RECORDINGS_PER_PAGE,
         recordings,
+        base: route!(index::<U>)?,
+    }
+    .render()
+    .into_response())
+}
+
+/// `GET /transcripts`: the transcripts of every meeting the user may read, the newest first; with `?q=`, the lines of
+/// them that have the words. As JSON, the lines it found alone.
+pub(crate) async fn transcripts<U: MeetingRoutesUser>(
+    user: Authenticated<U>,
+    Query(SearchQuery { q, before }): Query<SearchQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let query = q.unwrap_or_default();
+    let hits = crate::search_transcripts(&*user, &query, before).await?;
+    if request.wants_json() {
+        return Ok(Json(hits).into_response());
+    }
+    // Without words, `before` is the last transcript of the page before; with them, the last line.
+    let transcripts = if query.trim().is_empty() {
+        crate::all_transcripts(&*user, before.map(crate::TranscriptId::new)).await?
+    } else {
+        Vec::new()
+    };
+    let mut ids: Vec<MeetingId> = transcripts
+        .iter()
+        .map(|transcript| transcript.meeting_id)
+        .chain(hits.iter().map(|hit| hit.meeting_id))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(TranscriptsPage {
+        meetings: crate::kept::titles_of(ids).await?,
+        more: hits.len() as u64 == crate::TRANSCRIPT_HITS_PER_PAGE
+            || transcripts.len() as u64 == crate::TRANSCRIPTS_PER_PAGE,
+        query,
+        hits,
+        transcripts,
         base: route!(index::<U>)?,
     }
     .render()
@@ -277,6 +330,10 @@ struct ShowPage {
     privacy_notice_url: Option<String>,
     /// The recordings the reader may listen to, the newest first; after the page.
     recordings: Deferred<Vec<KeptRecording>>,
+    /// The transcripts the reader may read, the newest first, without their lines; after the page.
+    transcripts: Deferred<Vec<Transcript>>,
+    /// Whether a recording may ask for a transcript: the application has a transcriber.
+    can_transcribe: bool,
 }
 
 /// A meeting's room.
@@ -285,6 +342,8 @@ struct ShowPage {
 struct RoomPage {
     /// Who joins.
     me: Member,
+    /// Whether a host may ask for a transcript when they start recording: the application has a transcriber.
+    can_transcribe: bool,
     /// The meeting, its participants, and its guests for a host.
     present: Present,
     /// The participants, as the application shows them.
@@ -311,6 +370,24 @@ struct RecordingsPage {
     people: Vec<Profiled>,
     /// Whether there are older ones.
     more: bool,
+    /// Where the meetings' routes are.
+    base: String,
+}
+
+/// The transcripts of every meeting the reader may read, and a search through them.
+#[derive(laravel_rust_wayfinder::Page)]
+#[page("vendor/meetings/Transcripts")]
+struct TranscriptsPage {
+    /// The words searched for; empty for none.
+    query: String,
+    /// The lines that have them, the newest first.
+    hits: Vec<TranscriptHit>,
+    /// Whether there are more: lines that have the words, or without words, older transcripts.
+    more: bool,
+    /// Without words, the newest transcripts, without their lines.
+    transcripts: Vec<Transcript>,
+    /// The meetings of both, by what the page shows of them.
+    meetings: Vec<RecordedMeeting>,
     /// Where the meetings' routes are.
     base: String,
 }

@@ -281,7 +281,10 @@ async fn a_guest_link_opens_the_lobby(app: Application) -> laravel::Result<()> {
         .await
         .assert_inertia()
         .component("vendor/meetings/Guest")
-        .equals("meeting", json!({ "title": "Office hour", "allows_recording": false }))
+        .equals(
+            "meeting",
+            json!({ "title": "Office hour", "allows_recording": false, "can_transcribe": false }),
+        )
         .equals("arrive_url", format!("http://localhost{link}"))
         .equals("closed", Value::Null)
         .equals("privacy_notice_url", "https://example.com/privacy")
@@ -419,8 +422,10 @@ async fn the_meeting_page_lists_what_the_reader_may_hear_after_the_page(app: App
 
     let page = app.get(&path).acting_as(&kept.scene.ada).await.assert_inertia();
     page.component("vendor/meetings/Show")
-        .deferred("default", &["recordings"])
+        .deferred("default", &["recordings", "transcripts"])
         .missing("recordings")
+        .missing("transcripts")
+        .equals("can_transcribe", true)
         .etc();
     let statements = recording();
     page.load_deferred_props()
@@ -432,6 +437,7 @@ async fn the_meeting_page_lists_what_the_reader_may_hear_after_the_page(app: App
             "recordings.0.recorded",
             json!([format!("p:{}", kept.scene.ada.id), format!("p:{}", kept.scene.grace.id)]),
         )
+        .equals("transcripts", json!([]))
         .etc();
     let listing = taken(&statements);
 
@@ -445,8 +451,8 @@ async fn the_meeting_page_lists_what_the_reader_may_hear_after_the_page(app: App
         .etc();
     assert_eq!(
         listing,
-        6 + 3,
-        "the page's own, and the recordings with their tracks and consents"
+        6 + 3 + 1,
+        "the page's own, the recordings with their tracks and consents, and the transcripts"
     );
     Ok(())
 }

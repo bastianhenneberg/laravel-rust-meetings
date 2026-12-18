@@ -28,6 +28,7 @@ use crate::events::{RecordingDeleted, TrackLost};
 use crate::locking::{ATTEMPTS, locked, now};
 use crate::recordings::{RecordingId, TrackState};
 use crate::sealing::{FileKey, Sealed, seal};
+use crate::transcribing::{self, TranscriptState};
 
 /// How many days a recording is kept after it ended: from 1 to 365.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,9 @@ pub struct RetentionDays(u16);
 impl RetentionDays {
     /// What the plan of a meeting app says unless asked otherwise: thirty days.
     pub const DEFAULT: Self = Self(30);
+
+    /// A year, as long as anything is kept: what transcripts are kept for unless asked otherwise.
+    pub const YEAR: Self = Self(365);
 
     /// `days`, when it is from 1 to 365.
     ///
@@ -56,14 +60,14 @@ impl RetentionDays {
     }
 }
 
-/// A number of days to keep recordings that isn't from 1 to 365.
+/// A number of days to keep recordings or transcripts that isn't from 1 to 365.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RetentionInvalid;
 
 impl fmt::Display for RetentionInvalid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("recordings are kept for 1 to 365 days")
+        f.write_str("recordings and transcripts are kept for 1 to 365 days")
     }
 }
 
@@ -202,6 +206,22 @@ struct KeptTrack {
     sealed_file: Option<String>,
     ended_at: Option<Timestamp>,
     withdrawn_at: Option<Timestamp>,
+    keeps_sound: bool,
+    transcript_state: Option<TranscriptState>,
+}
+
+impl KeptTrack {
+    /// Whether its files are to be deleted: it was withdrawn, or it was recorded for a transcript alone and isn't
+    /// waiting to be written down any more.
+    fn is_to_forget(&self) -> bool {
+        self.withdrawn_at.is_some() || (!self.keeps_sound && self.transcript_state != Some(TranscriptState::Pending))
+    }
+}
+
+/// The condition that a track's files are to be deleted, as [`KeptTrack::is_to_forget`] says.
+pub(crate) fn to_forget() -> db::Condition {
+    col("withdrawn_at").is_not_null()
+        | (col("keeps_sound").eq(false) & col("transcript_state").ne(TranscriptState::Pending))
 }
 
 /// Takes what the media server recorded of a meeting into the store, deletes what was withdrawn, and mixes each
@@ -236,7 +256,7 @@ impl StoreRecordings {
         };
         let id = self.meeting_id;
         for track in tracks_to_keep(id).await? {
-            if track.withdrawn_at.is_some() {
+            if track.is_to_forget() {
                 forget_track(id, &track, store).await?;
             } else {
                 take(id, &track, store).await?;
@@ -252,8 +272,8 @@ impl StoreRecordings {
 /// The states of a track whose file is still to be taken: ended, or taken for lost and arriving late after all.
 const TAKEN_FROM: [TrackState; 2] = [TrackState::Ended, TrackState::Lost];
 
-/// The tracks of the meeting `id` with work to do: ones whose file waits to be taken, and withdrawn ones whose files
-/// are to be deleted.
+/// The tracks of the meeting `id` with work to do: ones whose file waits to be taken, and ones whose files are to be
+/// deleted.
 async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
     let recordings = db::table("meeting_recordings")
         .select(["id"])
@@ -262,8 +282,7 @@ async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
         .filter(col("recording_id").is_in(recordings))
         .filter(
             col("state").is_in(TAKEN_FROM)
-                | (col("withdrawn_at").is_not_null()
-                    & col("state").is_in([TrackState::Stored, TrackState::Failed, TrackState::Lost])),
+                | (to_forget() & col("state").is_in([TrackState::Stored, TrackState::Failed, TrackState::Lost])),
         )
         .order_by(col("id").asc())
         .get()
@@ -302,6 +321,7 @@ async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> larav
     }
     let encrypted_key = laravel::crypt::encrypt_string(&key.to_text())?;
     let (track_id, recording_id, kept_as) = (track.id, track.recording_id, name.clone());
+    let to_transcribe = track.transcript_state == Some(TranscriptState::Pending);
     let kept = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked(id).await?;
         let changed = db::table("meeting_recording_tracks")
@@ -317,6 +337,9 @@ async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> larav
             .await?;
         if changed > 0 {
             needs_mix(recording_id).await?;
+            if to_transcribe {
+                transcribing::queue(track_id).await?;
+            }
         }
         Ok(changed > 0)
     })
@@ -382,6 +405,7 @@ async fn lost(id: MeetingId, track: &KeptTrack) -> laravel::Result<()> {
         if changed == 0 {
             return Ok(());
         }
+        transcribing::not_transcribed(id, track_id, recording_id, true).await?;
         let Some(attendee) = crate::consents::attendee_of(consent_id).await? else {
             return Ok(());
         };
@@ -396,8 +420,8 @@ async fn lost(id: MeetingId, track: &KeptTrack) -> laravel::Result<()> {
     .await
 }
 
-/// Deletes the files of the withdrawn `track`, the one it was recorded into as well, and its row; the recording is
-/// mixed anew.
+/// Deletes the files of `track`, withdrawn or written down, the one it was recorded into as well, and its row; the
+/// recording is mixed anew.
 async fn forget_track(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
     remove(&store.inbox_path(&track.file)?).await?;
     if let Some(sealed) = &track.sealed_file {
@@ -408,7 +432,7 @@ async fn forget_track(id: MeetingId, track: &KeptTrack, store: &RecordingStore) 
         locked(id).await?;
         let deleted = db::table("meeting_recording_tracks")
             .filter(col("id").eq(track_id))
-            .filter(col("withdrawn_at").is_not_null())
+            .filter(to_forget())
             .delete()
             .await?;
         if deleted > 0 {
@@ -470,6 +494,7 @@ async fn mix(id: MeetingId, recording: RecordingId, store: &RecordingStore) -> l
         .select(["id", "sealed_file", "key", "started_at", "ended_at"])
         .filter(col("recording_id").eq(recording))
         .filter(col("state").eq(TrackState::Stored))
+        .filter(col("keeps_sound").eq(true))
         .order_by(col("id").asc())
         .get()
         .await?;
@@ -528,6 +553,7 @@ async fn stored_tracks(recording: RecordingId) -> laravel::Result<Vec<i64>> {
     db::table("meeting_recording_tracks")
         .filter(col("recording_id").eq(recording))
         .filter(col("state").eq(TrackState::Stored))
+        .filter(col("keeps_sound").eq(true))
         .order_by(col("id").asc())
         .pluck("id")
         .await
@@ -722,9 +748,11 @@ impl PruneRecordings {
         };
         // In hours: a timestamp has no calendar days.
         let due = now()? - (i64::from(store.retention().get()) * 24).hours();
-        let open = db::table("meeting_recording_tracks")
-            .select(["recording_id"])
-            .filter(col("state").is_in([TrackState::Starting, TrackState::Waiting, TrackState::Recording]));
+        // Nor one whose sound still waits to be written down: it goes once it is.
+        let open = db::table("meeting_recording_tracks").select(["recording_id"]).filter(
+            col("state").is_in([TrackState::Starting, TrackState::Waiting, TrackState::Recording])
+                | col("transcript_state").eq(TranscriptState::Pending),
+        );
         loop {
             let recordings: Vec<DueRecording> = db::table("meeting_recordings")
                 .select(["id", "meeting_id"])

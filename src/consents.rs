@@ -14,9 +14,10 @@ use serde::{Deserialize, Serialize};
 use crate::attending::{hosting, members_of, participant};
 use crate::events::ConsentChanged;
 use crate::locking::{ATTEMPTS, locked, now, still_running};
-use crate::recordings::{self, SyncRecording};
+use crate::recordings::{self, Records, SyncRecording};
 use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
 use crate::storing::StoreRecordings;
+use crate::transcripts;
 use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId};
 
 /// What an attendee consents to.
@@ -111,14 +112,17 @@ impl ConsentRow {
     }
 }
 
-/// The proof that an attendee consented to be recorded, which recording their track takes.
+/// The proof that an attendee consented to be recorded, which recording their track takes: to keep their sound, to
+/// write down what they say, or both, as far as the host asked for it.
 ///
-/// Only the package makes one, from a consent it read as given and not withdrawn: a track nobody consented to doesn't
+/// Only the package makes one, from consents it read as given and not withdrawn: a track nobody consented to doesn't
 /// compile.
 #[derive(Debug)]
 pub struct Consented {
     consent_id: i64,
     attendee: Attendee,
+    keeps_sound: bool,
+    transcript_consent_id: Option<i64>,
 }
 
 impl Consented {
@@ -128,8 +132,26 @@ impl Consented {
         self.attendee
     }
 
+    /// Whether their sound is kept, to be listened to: they consented to the recording. Without, their track is
+    /// recorded for the transcript alone and deleted once it is written down.
+    #[must_use]
+    pub const fn keeps_sound(&self) -> bool {
+        self.keeps_sound
+    }
+
+    /// Whether what they say is written down: they consented to a transcript.
+    #[must_use]
+    pub const fn is_transcribed(&self) -> bool {
+        self.transcript_consent_id.is_some()
+    }
+
+    /// The consent their track starts with: the one to the recording, or else the one to the transcript.
     pub(crate) const fn consent_id(&self) -> i64 {
         self.consent_id
+    }
+
+    pub(crate) const fn transcript_consent_id(&self) -> Option<i64> {
+        self.transcript_consent_id
     }
 }
 
@@ -205,7 +227,8 @@ pub(crate) async fn give_on_arrival(
 /// they were never asked for or haven't answered is declined. Saying no again changes nothing.
 ///
 /// Withdrawing the consent to a recording stops their track, and marks everything recorded of them in this meeting
-/// as withdrawn.
+/// as withdrawn. Withdrawing the one to a transcript deletes every line of theirs in the meeting's transcripts, and
+/// the sound recorded for them only to be written down.
 ///
 /// # Errors
 ///
@@ -292,11 +315,15 @@ async fn withdraw(meeting: &MeetingRow, kept: &ConsentRow, by: Option<Member>) -
         by,
     )
     .await?;
-    if kept.kind == ConsentKind::Recording {
-        recordings::withdraw_tracks(kept.id, now).await?;
-        SyncRecording::of(meeting.id).dispatch().await?;
-        StoreRecordings::of(meeting.id).dispatch().await?;
+    match kept.kind {
+        ConsentKind::Recording => recordings::withdraw_sound(kept.id, now).await?,
+        ConsentKind::Transcript => {
+            recordings::withdraw_transcript(kept.id, now).await?;
+            transcripts::forget_lines_of(meeting.id, kept.attendee(), by).await?;
+        }
     }
+    SyncRecording::of(meeting.id).dispatch().await?;
+    StoreRecordings::of(meeting.id).dispatch().await?;
     Ok(())
 }
 
@@ -360,29 +387,56 @@ pub(crate) fn answer_of(answers: &[ConsentRow], attendee: Attendee, kind: Consen
         .map(ConsentRow::answer)
 }
 
-/// The proofs of everyone who consents to be recorded and is still in the meeting `id`.
-pub(crate) async fn consenting(id: MeetingId) -> laravel::Result<Vec<Consented>> {
+/// The proofs of everyone who is still in the meeting `id` and consents to what `records` asks of them, one each.
+pub(crate) async fn consenting(id: MeetingId, records: Records) -> laravel::Result<Vec<Consented>> {
     let members = members_of(id).await?;
     let guests: Vec<GuestId> = admitted_guests(id).pluck("id").await?;
-    Ok(answers_in(id)
-        .await?
-        .iter()
-        .filter(|row| row.kind == ConsentKind::Recording && row.answer() == ConsentAnswer::Given)
-        .filter(|row| match row.attendee() {
+    let answers = answers_in(id).await?;
+    let given_by = |attendee: Attendee, kind: ConsentKind| {
+        answers
+            .iter()
+            .find(|row| row.kind == kind && row.attendee() == attendee && row.answer() == ConsentAnswer::Given)
+            .filter(|_| records.asks(kind))
+            .map(|row| row.id)
+    };
+    let mut consenting: Vec<Consented> = Vec::new();
+    for row in &answers {
+        let attendee = row.attendee();
+        let present = match attendee {
             Attendee::Member(member) => members.contains(&member),
             Attendee::Guest(guest) => guests.contains(&guest),
-        })
-        .map(|row| Consented {
-            consent_id: row.id,
-            attendee: row.attendee(),
-        })
-        .collect())
+        };
+        if !present || consenting.iter().any(|consent| consent.attendee == attendee) {
+            continue;
+        }
+        let sound = given_by(attendee, ConsentKind::Recording);
+        let transcript = given_by(attendee, ConsentKind::Transcript);
+        if let Some(consent_id) = sound.or(transcript) {
+            consenting.push(Consented {
+                consent_id,
+                attendee,
+                keeps_sound: sound.is_some(),
+                transcript_consent_id: transcript,
+            });
+        }
+    }
+    Ok(consenting)
 }
 
 /// Who gave each of the consents `ids`: one query.
 pub(crate) async fn attendees_of(ids: Vec<i64>) -> laravel::Result<Vec<(i64, Attendee)>> {
     let rows: Vec<ConsentRow> = db::table("meeting_consents").filter(col("id").is_in(ids)).get().await?;
     Ok(rows.iter().map(|row| (row.id, row.attendee())).collect())
+}
+
+/// Whether the consent `consent_id` is given and not withdrawn.
+pub(crate) async fn is_given(consent_id: i64) -> laravel::Result<bool> {
+    db::table("meeting_consents")
+        .filter(col("id").eq(consent_id))
+        .filter(col("given_at").is_not_null())
+        .filter(col("withdrawn_at").is_null())
+        .exists()
+        .await
 }
 
 /// Who gave the consent `consent_id`.

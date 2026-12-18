@@ -13,7 +13,7 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    ApiSecret, Attendee, ConsentKind, LiveKit, MeetingAccount, MeetingId, MeetingsServiceProvider, NewMeeting,
+    ApiSecret, Attendee, ConsentKind, LiveKit, MeetingAccount, MeetingId, MeetingsServiceProvider, NewMeeting, Records,
     RoomName, StoreRecordings, SyncRecording, TellMediaServer, give_consent, join, schedule, start_recording,
 };
 use serde_json::{Value, json};
@@ -322,7 +322,7 @@ async fn recorded_by(ada: &User) -> laravel::Result<MeetingId> {
     let id = schedule(ada.member(), review).await?.id;
     join(id, ada).await?;
     give_consent(id, Attendee::Member(ada.member()), ConsentKind::Recording).await?;
-    start_recording(id, ada).await?;
+    start_recording(id, ada, Records::Sound).await?;
     Ok(id)
 }
 
@@ -386,7 +386,14 @@ async fn a_recording_is_shown_by_the_room_and_records_microphones_alone(app: App
             && request.data()
                 == json!({
                     "room": room,
-                    "metadata": json!({ "recording": { "attendees": [format!("p:{}", ada.id)], "interrupted": false } })
+                    "metadata": json!({
+                        "recording": {
+                            "records": "sound",
+                            "attendees": [format!("p:{}", ada.id)],
+                            "transcribed": [],
+                            "interrupted": false,
+                        }
+                    })
                         .to_string(),
                 })
     });
