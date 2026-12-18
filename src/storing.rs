@@ -212,16 +212,21 @@ struct KeptTrack {
 
 impl KeptTrack {
     /// Whether its files are to be deleted: it was withdrawn, or it was recorded for a transcript alone and isn't
-    /// waiting to be written down any more.
+    /// waiting to be written down any more. A lost one stays, in case its file comes after all.
     fn is_to_forget(&self) -> bool {
-        self.withdrawn_at.is_some() || (!self.keeps_sound && self.transcript_state != Some(TranscriptState::Pending))
+        self.withdrawn_at.is_some()
+            || (!self.keeps_sound
+                && self.transcript_state != Some(TranscriptState::Pending)
+                && self.state != TrackState::Lost)
     }
 }
 
 /// The condition that a track's files are to be deleted, as [`KeptTrack::is_to_forget`] says.
 pub(crate) fn to_forget() -> db::Condition {
     col("withdrawn_at").is_not_null()
-        | (col("keeps_sound").eq(false) & col("transcript_state").ne(TranscriptState::Pending))
+        | (col("keeps_sound").eq(false)
+            & col("transcript_state").ne(TranscriptState::Pending)
+            & col("state").ne(TrackState::Lost))
 }
 
 /// Takes what the media server recorded of a meeting into the store, deletes what was withdrawn, and mixes each
@@ -290,8 +295,8 @@ async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
 }
 
 /// Takes the file of `track` into the store. A file that hasn't arrived yet is left to the next run, which
-/// [`SweepRecordings`](crate::SweepRecordings) starts; one that hasn't in time, the track is lost for, until it comes.
-/// An empty file is no more than none: the media server leaves one for a track
+/// [`SweepRecordings`](crate::SweepRecordings) starts; one that hasn't in time, the track is lost for, until it comes,
+/// and then it is written down after all. An empty file is no more than none: the media server leaves one for a track
 /// it got no sound for, and it goes once the track is lost.
 async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
     let plain = store.inbox_path(&track.file)?;
@@ -327,7 +332,9 @@ async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> larav
     }
     let encrypted_key = laravel::crypt::encrypt_string(&key.to_text())?;
     let (track_id, recording_id, kept_as) = (track.id, track.recording_id, name.clone());
-    let to_transcribe = track.transcript_state == Some(TranscriptState::Pending);
+    let transcribed = track.transcript_state.is_some();
+    // Lost, it was given up as missing from the transcript: now that it came, it waits to be written down again.
+    let given_up = track.state == TrackState::Lost && track.transcript_state == Some(TranscriptState::Failed);
     let kept = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked(id).await?;
         let changed = db::table("meeting_recording_tracks")
@@ -343,7 +350,10 @@ async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> larav
             .await?;
         if changed > 0 {
             needs_mix(recording_id).await?;
-            if to_transcribe {
+            if given_up {
+                transcribing::wait_again(track_id, recording_id, true).await?;
+            }
+            if transcribed {
                 transcribing::queue(track_id).await?;
             }
         }
@@ -897,7 +907,7 @@ impl PruneRecordings {
 }
 
 /// Deletes the recording `recording` of the meeting `id` with all its files, keys and rows; `by` is the host who did,
-/// nobody when its time was up.
+/// nobody when its time was up. A track still waiting to be written down is missing from the transcript, which stays.
 ///
 /// The files go once the rows are gone: a mix that finishes meanwhile finds its recording gone and deletes its own file.
 pub(crate) async fn delete(
@@ -913,6 +923,14 @@ pub(crate) async fn delete(
     }
     let (tracks, mix) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked(id).await?;
+        let waiting: Vec<i64> = db::table("meeting_recording_tracks")
+            .filter(col("recording_id").eq(recording))
+            .filter(col("transcript_state").eq(TranscriptState::Pending))
+            .pluck("id")
+            .await?;
+        for track in waiting {
+            transcribing::not_transcribed(id, track, recording, true).await?;
+        }
         let tracks: Vec<FileRow> = db::table("meeting_recording_tracks")
             .select(["file", "sealed_file"])
             .filter(col("recording_id").eq(recording))

@@ -438,10 +438,16 @@ pub(crate) async fn withdraw_sound(consent_id: i64, now: Timestamp) -> laravel::
         .map(drop)
 }
 
-/// Marks what was recorded with the consent `consent_id` to a transcript as withdrawn at `now`: none of it is written
-/// down any more, and what was recorded for the transcript alone is to be deleted.
-pub(crate) async fn withdraw_transcript(consent_id: i64, now: Timestamp) -> laravel::Result<()> {
+/// Marks what was recorded in the meeting `id`, whose row the caller locked, with the consent `consent_id` to a
+/// transcript as withdrawn at `now`: none of it is written down any more, and what was recorded for the transcript
+/// alone is to be deleted. A transcript that waited for nothing else is ready.
+pub(crate) async fn withdraw_transcript(id: MeetingId, consent_id: i64, now: Timestamp) -> laravel::Result<()> {
     let tracks = db::table("meeting_recording_tracks").filter(col("transcript_consent_id").eq(consent_id));
+    let waited_for: Vec<RecordingId> = tracks
+        .clone()
+        .filter(col("transcript_state").eq(TranscriptState::Pending))
+        .pluck("recording_id")
+        .await?;
     tracks
         .clone()
         .filter(col("keeps_sound").eq(false))
@@ -451,8 +457,11 @@ pub(crate) async fn withdraw_transcript(consent_id: i64, now: Timestamp) -> lara
     tracks
         .filter(col("transcript_state").ne(TranscriptState::Withdrawn))
         .update(values! { transcript_state: TranscriptState::Withdrawn, transcribing_since: None::<Timestamp> })
-        .await
-        .map(drop)
+        .await?;
+    for recording in waited_for {
+        transcripts::settle(id, recording).await?;
+    }
+    Ok(())
 }
 
 /// The latest recording of the meeting `id`, running or over.
@@ -988,7 +997,7 @@ async fn closed_as(id: MeetingId, track: &TrackRow, state: TrackState, capture: 
         }
         // Given up for its lost answer, and recorded after all: once its file is kept, it is written down.
         (TrackState::Ended, Some(TranscriptState::Failed)) => {
-            transcribing::wait_again(track.id, track.recording_id).await
+            transcribing::wait_again(track.id, track.recording_id, false).await
         }
         _ => Ok(()),
     }

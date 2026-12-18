@@ -318,7 +318,7 @@ async fn withdraw(meeting: &MeetingRow, kept: &ConsentRow, by: Option<Member>) -
     match kept.kind {
         ConsentKind::Recording => recordings::withdraw_sound(kept.id, now).await?,
         ConsentKind::Transcript => {
-            recordings::withdraw_transcript(kept.id, now).await?;
+            recordings::withdraw_transcript(meeting.id, kept.id, now).await?;
             transcripts::forget_lines_of(meeting.id, kept.attendee(), by).await?;
         }
     }

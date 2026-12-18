@@ -35,8 +35,10 @@ All notable changes to this crate are documented here. The format follows
 - `RecordingStarted` says what the recording keeps (`records`).
 - `start_recording` takes the `Records` to keep, and `POST /{meeting}/recording` and `meeting_recording_start` read
   `records` (by default `sound`) after asking whether the account hosts.
-- Withdrawing the consent to a transcript deletes the attendee's lines in the meeting; withdrawing the sound keeps their
-  track until it is written down, out of every mix.
+- Withdrawing the consent to a transcript deletes the attendee's lines in the meeting, and a transcript that waited for
+  their part alone is ready; withdrawing the sound keeps their track until it is written down, out of every mix.
+- Deleting a recording whose transcript is still written down leaves the parts not written down yet missing; the
+  transcript stays.
 - `PruneRecordings` leaves a recording whose sound still waits to be written down.
 - A meeting is deleted with its last participant only when it has no transcript either.
 

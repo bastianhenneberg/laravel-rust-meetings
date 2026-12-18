@@ -584,22 +584,28 @@ pub(crate) async fn forget_waiting(id: MeetingId, recording: RecordingId) -> lar
     Ok(())
 }
 
-/// Lets the track `track_id` of `recording`, given up before anything of it was recorded, wait to be written down
-/// again, now that it was recorded after all, while its transcript is still there: that transcript isn't ready until
-/// it is written down.
-pub(crate) async fn wait_again(track_id: i64, recording: RecordingId) -> laravel::Result<()> {
-    if transcripts::of_recording(recording).await?.is_none() {
+/// Lets the track `track_id` of `recording`, given up before its sound was there, wait to be written down again, now
+/// that it was recorded after all, while its transcript is still there: that transcript isn't ready until it is
+/// written down. `missing` when it was given up as a part the transcript misses, which it doesn't any more.
+pub(crate) async fn wait_again(track_id: i64, recording: RecordingId, missing: bool) -> laravel::Result<()> {
+    let Some(transcript) = transcripts::of_recording(recording).await? else {
         return Ok(());
-    }
+    };
     let changed = db::table("meeting_recording_tracks")
         .filter(col("id").eq(track_id))
         .filter(col("transcript_state").eq(TranscriptState::Failed))
         .update(values! { transcript_state: TranscriptState::Pending })
         .await?;
-    if changed > 0 {
-        transcripts::unsettle(recording).await?;
+    if changed == 0 {
+        return Ok(());
     }
-    Ok(())
+    if missing {
+        db::table("meeting_transcripts")
+            .filter(col("id").eq(transcript.id))
+            .update(values! { missing_parts: transcript.missing_parts.saturating_sub(1).max(0) })
+            .await?;
+    }
+    transcripts::unsettle(recording).await
 }
 
 /// Gives up writing down the track `track_id` of the meeting `id`.
