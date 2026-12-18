@@ -147,6 +147,10 @@ impl Sealed {
         let mut prefix = [0; PREFIX];
         prefix.copy_from_slice(&header[MAGIC.len()..]);
         let sealed = file.metadata()?.len() - HEADER as u64;
+        // A last block holds at least its tag: less after the full blocks is one cut short.
+        if (1..TAG as u64).contains(&(sealed % SEALED_BLOCK as u64)) {
+            return Err(laravel::Error::msg("a sealed file is cut short"));
+        }
         let blocks = sealed.div_ceil(SEALED_BLOCK as u64).max(1);
         let len = sealed
             .checked_sub(blocks * TAG as u64)
@@ -338,6 +342,23 @@ mod tests {
             .unseal_into(&folder.join("back"))
             .unwrap();
         assert_eq!(std::fs::read(folder.join("back")).unwrap(), plain);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_cut_inside_its_last_tag_is_cut_short() {
+        let plain = sound(3 * BLOCK);
+        let (folder, key) = sealed("cut-in-tag", &plain);
+        let path = folder.join("sealed");
+        let original = std::fs::read(&path).unwrap();
+        for rest in [1, TAG - 1] {
+            std::fs::write(&path, &original[..HEADER + 2 * SEALED_BLOCK + rest]).unwrap();
+            let opened = Sealed::open(&path, &key).map(|sealed| sealed.len());
+            assert!(
+                opened.is_err_and(|error| error.to_string().contains("cut short")),
+                "{rest} bytes of the last block"
+            );
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 }
