@@ -329,9 +329,14 @@ pub(crate) enum Asked {
 }
 
 /// The part of a file of `len` bytes that the `Range` header `range` asks for, as RFC 9110 reads it: one range of
-/// bytes, `a-b`, `a-` or `-n`.
+/// bytes, `a-b`, `a-` or `-n`, its unit in any case; one whose last byte comes before its first is ignored.
 pub(crate) fn asked(range: Option<&str>, len: u64) -> Asked {
-    let Some(spec) = range.and_then(|range| range.trim().strip_prefix("bytes=")) else {
+    let Some(spec) = range.map(str::trim).and_then(|range| {
+        range
+            .get(..6)
+            .filter(|unit| unit.eq_ignore_ascii_case("bytes="))
+            .map(|_| &range[6..])
+    }) else {
         return Asked::All;
     };
     if spec.contains(',') {
@@ -342,6 +347,7 @@ pub(crate) fn asked(range: Option<&str>, len: u64) -> Asked {
     };
     let (first, last) = (first.trim(), last.trim());
     match (first.parse::<u64>(), last.parse::<u64>()) {
+        (Ok(first), Ok(last)) if last < first => Asked::All,
         (Ok(first), _) if first >= len => Asked::Beyond,
         (Ok(first), Ok(last)) if last >= first => Asked::Part(first, last.min(len - 1)),
         (Ok(first), Err(_)) if last.is_empty() => Asked::Part(first, len - 1),
@@ -452,6 +458,8 @@ mod tests {
         assert_eq!(asked(Some("bytes=-0"), 100), Asked::Beyond);
         assert_eq!(asked(Some("bytes=0-1,5-6"), 100), Asked::All);
         assert_eq!(asked(Some("bytes=20-10"), 100), Asked::All);
+        assert_eq!(asked(Some("bytes=100-50"), 100), Asked::All);
+        assert_eq!(asked(Some("Bytes=10-19"), 100), Asked::Part(10, 19));
         assert_eq!(asked(Some("items=0-1"), 100), Asked::All);
         assert_eq!(asked(Some("bytes=x-"), 100), Asked::All);
     }
