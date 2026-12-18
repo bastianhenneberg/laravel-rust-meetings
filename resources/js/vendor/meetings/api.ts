@@ -100,6 +100,17 @@ export function meetingsApi(base: string) {
             request<MeetingGuestLink>('post', `${of(id)}/guest-link`, { valid_for_hours: hours }),
         admit: (id: number, guest: number) => request<null>('put', `${of(id)}/guests/${guest}/admission`),
         turnAway: (id: number, guest: number) => request<null>('delete', `${of(id)}/guests/${guest}/admission`),
+        recordingsUrl: `${base}/recordings`,
+        audioUrl: (id: number, recording: number) => `${of(id)}/recordings/${recording}/audio`,
+        deleteRecording: (id: number, recording: number) =>
+            request<null>('delete', `${of(id)}/recordings/${recording}`),
+        withdrawOnRequest: (id: number, attendee: string) =>
+            request<null>(
+                'delete',
+                attendee.startsWith('g:')
+                    ? `${of(id)}/guests/${attendee.slice(2)}/consents/recording`
+                    : `${of(id)}/participants/${attendee}/consents/recording`,
+            ),
     };
 }
 

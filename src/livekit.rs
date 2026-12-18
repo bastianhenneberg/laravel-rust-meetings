@@ -184,6 +184,21 @@ impl LiveKit {
 
     /// What `method` answers, as [`call`](Self::call) asks it. An answer that can't be read is an error: taken for an
     /// empty one, it would say that nobody is there or that nothing is recorded.
+    /// Who is in `room` now, hidden participants such as a recording egress included.
+    async fn identities(&self, room: &RoomName) -> laravel::Result<Vec<String>> {
+        let answer = self
+            .ask(
+                "RoomService",
+                "ListParticipants",
+                json!({ "roomAdmin": true, "room": room.as_str() }),
+                json!({ "room": room.as_str() }),
+            )
+            .await?;
+        Ok(listed(answer.as_ref(), "participants")
+            .filter_map(|participant| participant["identity"].as_str().map(str::to_owned))
+            .collect())
+    }
+
     async fn ask(&self, service: &str, method: &str, video: Value, body: Value) -> laravel::Result<Option<Value>> {
         let Some(text) = self.call(service, method, video, body).await? else {
             return Ok(None);
@@ -387,7 +402,24 @@ impl MediaServer for LiveKit {
             .await?;
         // A `404` isn't an empty list but a server without the service: what it records isn't known.
         let answer = answer.ok_or_else(|| laravel::Error::msg("LiveKit's Egress service isn't there"))?;
-        Ok(listed(Some(&answer), "items").filter_map(capture_of).collect())
+        let settled = laravel::now().timestamp().as_nanosecond() - i128::from(EGRESS_JOINS_SECONDS) * 1_000_000_000;
+        let items: Vec<&Value> = listed(Some(&answer), "items").collect();
+        // LiveKit keeps an egress whose worker died as active for ever: one that should long be in the room as a
+        // participant of its own and isn't records nothing.
+        let long_ago = |egress: &Value| last_heard_of(egress).is_some_and(|heard| heard < settled);
+        let present = if items.iter().any(|egress| long_ago(egress)) {
+            self.identities(room).await?
+        } else {
+            Vec::new()
+        };
+        Ok(items
+            .into_iter()
+            .filter(|egress| {
+                !long_ago(egress)
+                    || text_of(egress, "egress_id", "egressId").is_some_and(|id| present.iter().any(|who| who == id))
+            })
+            .filter_map(capture_of)
+            .collect())
     }
 
     async fn stop_recording(&self, capture: &CaptureId) -> laravel::Result<()> {
@@ -439,6 +471,26 @@ fn capture_of(egress: &Value) -> Option<Capture> {
         id: CaptureId::new(text_of(egress, "egress_id", "egressId")?),
         track: TrackId::new(text_of(&egress["track"], "track_id", "trackId")?),
     })
+}
+
+/// How long an egress may take to join its room once LiveKit heard of it.
+const EGRESS_JOINS_SECONDS: i64 = 60;
+
+/// When LiveKit last heard of `egress`, in nanoseconds: when it started or last changed, whichever is later; nothing
+/// when it doesn't say.
+fn last_heard_of(egress: &Value) -> Option<i128> {
+    [("started_at", "startedAt"), ("updated_at", "updatedAt")]
+        .into_iter()
+        .filter_map(|(protocol, camel)| {
+            let value = &egress[protocol];
+            let value = if value.is_null() { &egress[camel] } else { value };
+            value
+                .as_str()
+                .and_then(|text| text.parse().ok())
+                .or_else(|| value.as_i64().map(i128::from))
+        })
+        .filter(|nanoseconds| *nanoseconds > 0)
+        .max()
 }
 
 /// What a webhook says of an egress; nothing while it only prepares or winds down.

@@ -26,6 +26,7 @@ export type MeetingEvents = {
     RecordingStarted: { meeting_id: number; recording_id: number; by: ChatMember };
     RecordingEnded: { meeting_id: number; recording_id: number; by: ChatMember | null };
     RecordingUnavailable: { meeting_id: number };
+    RecordingResumed: { meeting_id: number };
 };
 
 export type MeetingEvent = {
@@ -62,6 +63,7 @@ export function useMeetingEvents(me: ChatMember, on: (event: MeetingEvent) => vo
     useEvent(channel, 'RecordingStarted', heard);
     useEvent(channel, 'RecordingEnded', heard);
     useEvent(channel, 'RecordingUnavailable', heard);
+    useEvent(channel, 'RecordingResumed', heard);
 }
 
 /** The id of the meeting an event is about. */

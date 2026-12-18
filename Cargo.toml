@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-meetings"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Meetings for Laravel for Rust applications: huddles, scheduled meetings and calls for people, AI agents and guests, on a media server such as LiveKit."
@@ -56,6 +56,12 @@ laravel-rust-mcp-access = { version = "0.11.1", optional = true }
 ts-rs = { version = "12", optional = true }
 # The props of the pages as typed structs (MIT, ours, the companion of the framework's Inertia).
 laravel-rust-wayfinder = { version = "0.4.0", optional = true }
+# Each kept file is sealed in blocks, so that a player reads from any point without opening the rest: the STREAM
+# construction (Hoang, Reyhanitabar, Rogaway, Vizár, 2015) of RustCrypto's aead-stream (MIT/Apache-2.0, part of the
+# maintained RustCrypto AEADs), on the AES-256-GCM of aes-gcm (MIT/Apache-2.0), which the framework brings for its own
+# encryption. The framework encrypts strings whole and has no streaming encryption.
+aead-stream = "0.6.0"
+aes-gcm = "0.11.1"
 
 [dev-dependencies]
 # The tests run on every database the framework supports.

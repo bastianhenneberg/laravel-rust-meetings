@@ -19,6 +19,7 @@ import { DeviceCheck } from '../../../vendor/meetings/devices';
 import { PageHeader, Section } from '../../../vendor/meetings/frame';
 import { useTranslation } from '../../../vendor/meetings/i18n';
 import { LinkIcon } from '../../../vendor/meetings/icons';
+import { KeptRecordings } from '../../../vendor/meetings/kept';
 import { Guests, Participants } from '../../../vendor/meetings/people';
 import { meetingOf, useMeetingEvents } from '../../../vendor/meetings/realtime';
 import { answersRecording, RecordingAnswer } from '../../../vendor/meetings/recording';
@@ -49,6 +50,7 @@ export default function Show({
     people_url,
     base,
     privacy_notice_url,
+    recordings,
 }: PageProps<'vendor/meetings/Show'>) {
     const { t, tc, locale } = useTranslation();
     const refused = useRefusalToast();
@@ -61,6 +63,11 @@ export default function Show({
     const hosts = guests !== null;
     const ended = meeting.ended_at !== null;
     const reload = () => router.reload({ only: ['present', 'people'] });
+    const reloadRecordings = () => router.reload({ only: ['recordings', 'present'] });
+    const attendeeName = (attendee: string) =>
+        attendee.startsWith('g:')
+            ? (guests?.find((guest) => `g:${guest.id}` === attendee)?.name ?? t('meetings.guest'))
+            : (names[attendee]?.name ?? t('meetings.someone'));
 
     useMeetingEvents(me, (event) => {
         if (meetingOf(event) !== meeting.id) {
@@ -150,6 +157,21 @@ export default function Show({
                             privacyNoticeUrl: privacy_notice_url,
                         }}
                     />
+                </Section>
+            )}
+            {meeting.allows_recording && (
+                <Section title={t('meetings.kept.title')} description={t('meetings.kept.description')}>
+                    {recordings === undefined ? (
+                        <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>
+                    ) : (
+                        <KeptRecordings
+                            recordings={recordings}
+                            api={api}
+                            meetingId={meeting.id}
+                            nameOf={attendeeName}
+                            onChanged={reloadRecordings}
+                        />
+                    )}
                 </Section>
             )}
             {hosts && meeting.allows_guests && (

@@ -96,6 +96,22 @@ fn every_route(m: MeetingId) -> Vec<Route> {
         route("DELETE", format!("/meetings/{m}/guests/1/admission"), true, None),
         route("PUT", format!("/meetings/{m}/consents/recording"), true, None),
         route("DELETE", format!("/meetings/{m}/consents/recording"), true, None),
+        route(
+            "DELETE",
+            format!("/meetings/{m}/participants/p:1/consents/recording"),
+            true,
+            None,
+        ),
+        route(
+            "DELETE",
+            format!("/meetings/{m}/guests/1/consents/recording"),
+            true,
+            None,
+        ),
+        route("GET", format!("/meetings/{m}/recordings"), true, None),
+        route("GET", format!("/meetings/{m}/recordings/1/audio"), true, None),
+        route("DELETE", format!("/meetings/{m}/recordings/1"), true, None),
+        route("GET", "/meetings/recordings".into(), false, None),
     ];
     #[cfg(feature = "ui")]
     routes.push(route("GET", format!("/meetings/{m}/room"), true, None));

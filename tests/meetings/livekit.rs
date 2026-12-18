@@ -14,7 +14,7 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     ApiSecret, Attendee, ConsentKind, LiveKit, MeetingAccount, MeetingId, MeetingsServiceProvider, NewMeeting,
-    RoomName, SyncRecording, TellMediaServer, give_consent, join, schedule, start_recording,
+    RoomName, StoreRecordings, SyncRecording, TellMediaServer, give_consent, join, schedule, start_recording,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -31,7 +31,9 @@ fn livekit() -> LiveKit {
 
 fn create_app_that_records() -> Application {
     web::configure_meetings(
-        MeetingsServiceProvider::on(livekit().recording_into("/out/recordings/")).directory(Directory),
+        MeetingsServiceProvider::on(livekit().recording_into("/out/recordings/"))
+            .directory(Directory)
+            .keeping_recordings(web::store()),
     )
     .refresh_database()
     .create()
@@ -384,7 +386,8 @@ async fn a_recording_is_shown_by_the_room_and_records_microphones_alone(app: App
             && request.data()
                 == json!({
                     "room": room,
-                    "metadata": json!({ "recording": { "attendees": [format!("p:{}", ada.id)] } }).to_string(),
+                    "metadata": json!({ "recording": { "attendees": [format!("p:{}", ada.id)], "interrupted": false } })
+                        .to_string(),
                 })
     });
     http.assert_sent(|request| {
@@ -506,6 +509,101 @@ async fn an_aborted_egress_failed(app: Application) -> laravel::Result<()> {
 }
 
 /// LiveKit's answer that `user` is in the room with a microphone on.
+#[laravel::test(app = create_app_that_records)]
+async fn an_egress_whose_worker_died_ends_its_track_and_the_microphone_is_asked_for_anew(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let listed = |seconds_ago: i128| {
+        let started = laravel::now().timestamp().as_nanosecond() - seconds_ago * 1_000_000_000;
+        json!({ "items": [{
+            "egressId": "EG_1",
+            "status": "EGRESS_ACTIVE",
+            "startedAt": started.to_string(),
+            "track": { "trackId": "TR_1" },
+        }] })
+    };
+    let in_room = |egress: bool| {
+        let mut participants = microphone_of(&ada);
+        if egress {
+            participants["participants"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({ "identity": "EG_1", "tracks": [] }));
+        }
+        participants
+    };
+    let _http = client::fake()
+        .with("*/ListParticipants", in_room(false))
+        .with("*/ListEgress", listed(0))
+        .with("*/StartTrackEgress", json!({ "egressId": "EG_1" }))
+        .with("*", json!({}));
+    let id = recorded_by(&ada).await?;
+    app.job(SyncRecording::of(id)).await.assert_succeeded();
+    assert_eq!(track("state").await?.as_deref(), Some("recording"));
+    // In the room as a participant of its own, an egress records however long ago LiveKit heard of it.
+    let _http = client::fake()
+        .with("*/ListParticipants", in_room(true))
+        .with("*/ListEgress", listed(300))
+        .with("*", json!({}));
+    app.job(SyncRecording::of(id)).await.assert_succeeded();
+    assert_eq!(track("state").await?.as_deref(), Some("recording"));
+
+    // Its worker died: LiveKit still lists it as active, and it isn't in the room any more. What it starts next it
+    // lists from then on.
+    let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (on_start, on_list) = (std::sync::Arc::clone(&started), std::sync::Arc::clone(&started));
+    let both = {
+        let mut both = listed(300);
+        let mut new = listed(0)["items"][0].clone();
+        new["egressId"] = json!("EG_2");
+        both["items"].as_array_mut().unwrap().push(new);
+        both
+    };
+    let dead = listed(300);
+    let http = client::fake()
+        .with("*/ListParticipants", in_room(false))
+        .with("*/ListEgress", move |_: &client::Request| {
+            if on_list.load(std::sync::atomic::Ordering::SeqCst) {
+                both.clone()
+            } else {
+                dead.clone()
+            }
+        })
+        .with("*/StartTrackEgress", move |_: &client::Request| {
+            on_start.store(true, std::sync::atomic::Ordering::SeqCst);
+            json!({ "egressId": "EG_2" })
+        })
+        .with("*", json!({}));
+    let states = async || -> laravel::Result<Vec<String>> {
+        laravel::db::table("meeting_recording_tracks")
+            .order_by("id")
+            .pluck("state")
+            .await
+    };
+    app.job(SyncRecording::of(id)).await.assert_succeeded();
+    assert_eq!(states().await?, ["ended", "recording"]);
+    queue.assert_pushed::<StoreRecordings>();
+
+    // However often it runs after, the dead one is neither asked again nor told to stop: LiveKit would hold the run
+    // up until it gave up.
+    for _ in 0..5 {
+        app.job(SyncRecording::of(id)).await.assert_succeeded();
+    }
+    assert_eq!(states().await?, ["ended", "recording"]);
+    assert!(!http.sent().iter().any(|request| request.url().ends_with("/StopEgress")));
+    let starts = http
+        .sent()
+        .iter()
+        .filter(|request| request.url().ends_with("/StartTrackEgress"))
+        .count();
+    assert_eq!(starts, 1);
+    assert!(started.load(std::sync::atomic::Ordering::SeqCst));
+    Ok(())
+}
+
 fn microphone_of(user: &User) -> Value {
     json!({ "participants": [
         { "identity": format!("p:{}", user.id), "tracks": [{ "sid": "TR_1", "source": "MICROPHONE" }] },

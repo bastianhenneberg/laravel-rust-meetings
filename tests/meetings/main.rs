@@ -9,6 +9,7 @@ mod consents;
 mod forgetting;
 mod guests;
 mod huddles;
+mod kept;
 mod live;
 mod livekit;
 #[cfg(feature = "mcp")]

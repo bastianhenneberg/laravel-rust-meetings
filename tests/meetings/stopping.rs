@@ -73,25 +73,24 @@ async fn a_lost_answer_keeps_the_file_it_may_have_written(app: Application) -> l
     scene.consents(grace).await?;
     start_recording(scene.id, &scene.ada).await?;
     in_room(&scene.room, |room| room.loses_answer = true);
-    app.job(SyncRecording::of(scene.id)).await.assert_failed();
-
-    // The next run finds the one nobody heard of, stops it and starts anew.
+    // No failed run: what the lost request started is found by its track and kept, one file and one row.
+    scene.sync(&app).await;
     scene.sync(&app).await;
 
     assert_eq!(scene.recorded(), ["grace"]);
     let tracks = || db::table("meeting_recording_tracks").order_by("id");
     let files: Vec<String> = tracks().pluck("file").await?;
     assert_eq!(files, in_room(&scene.room, |room| room.files.clone()));
-    assert_eq!(states().await?, ["ended", "recording"]);
-    // Each file's row names the capture that wrote it, so a report that comes late is of the right one.
+    assert_eq!(states().await?, ["recording"]);
+    // The row names the capture that wrote its file, so a report that comes late is of the right one.
     let captures: Vec<String> = tracks().pluck("capture_id").await?;
-    assert_eq!(captures, [1, 2].map(|n| format!("EG_{}_{n}", scene.room)));
+    assert_eq!(captures, [format!("EG_{}_1", scene.room)]);
     let late = format!("broken {} {} grace-{}", scene.room, captures[0], scene.room);
     report(&app, &late).await.assert_no_content();
-    assert_eq!(states().await?, ["failed", "recording"]);
+    assert_eq!(states().await?, ["failed"]);
 
     scene.withdraws(grace).await?;
-    assert_eq!(withdrawn_tracks().await?, 2);
+    assert_eq!(withdrawn_tracks().await?, 1);
     Ok(())
 }
 
@@ -478,7 +477,13 @@ async fn what_runs_is_stopped_though_recording_isnt_set_up_any_more(app: Applica
     sync().await;
     assert_eq!(running(), (1, true));
 
+    // A stop that fails fails the run, which is tried again, until the media server lets go of it.
+    in_room(&room, |room| room.keeps = Some(room.captures[0].id.clone()));
     withdraw_consent(id, attending(&ada), ConsentKind::Recording).await?;
+    app.job(SyncRecording::of(id)).await.assert_failed();
+    assert_eq!(running(), (1, true));
+    assert_eq!(states().await?, ["recording"]);
+    in_room(&room, |room| room.keeps = None);
     sync().await;
     assert_eq!(running(), (0, true));
     assert_eq!(states().await?, ["ended"]);
@@ -487,5 +492,49 @@ async fn what_runs_is_stopped_though_recording_isnt_set_up_any_more(app: Applica
     stop_recording(id, &ada).await?;
     sync().await;
     assert_eq!(running(), (0, false));
+    Ok(())
+}
+
+// Before the recording service restarts, every track is stopped and its file finished, and no new one starts for two
+// minutes: the room says that the recording is interrupted, and afterwards it goes on in a new track.
+#[laravel::test(app = web::create_app)]
+async fn draining_stops_every_track_and_holds_off_new_ones_for_a_restart(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let (scene, _) = grace_recorded(&app).await?;
+
+    app.command("meetings:recordings-drain")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Every track stopped in 1 meetings");
+    assert_eq!(scene.recorded(), Vec::<String>::new());
+    scene.sync(&app).await;
+    assert_eq!(states().await?, ["ended", "waiting"]);
+    assert!(scene.interrupted());
+
+    app.travel(3.minutes());
+    scene.sync(&app).await;
+    assert_eq!(states().await?, ["ended", "recording"]);
+    assert_eq!(scene.recorded(), ["grace"]);
+    assert!(!scene.interrupted());
+    Ok(())
+}
+
+// A track the media server doesn't let go of within the wait fails the command, which names it.
+#[laravel::test(app = web::create_app)]
+async fn draining_fails_while_the_media_server_records_on(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let (scene, _) = grace_recorded(&app).await?;
+    let capture = in_room(&scene.room, |room| {
+        room.keeps = Some(room.captures[0].id.clone());
+        room.captures[0].id.clone()
+    });
+
+    app.command("meetings:recordings-drain --wait 0")
+        .await
+        .assert_failed()
+        .assert_error_output_contains(capture.as_str());
+    assert_eq!(scene.recorded(), ["grace"]);
     Ok(())
 }

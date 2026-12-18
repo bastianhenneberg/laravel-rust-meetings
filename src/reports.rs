@@ -96,6 +96,9 @@ async fn presence(room: &RoomName, identity: &str, presence: Presence) -> larave
         }
         match presence {
             Presence::Came => {
+                if let Attendee::Member(member) = attendee {
+                    recordings::came_while_recorded(id, member).await?;
+                }
                 AttendeeJoined {
                     meeting_id: id,
                     attendee,

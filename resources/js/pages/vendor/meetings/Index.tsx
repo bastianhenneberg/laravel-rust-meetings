@@ -57,6 +57,11 @@ export default function Index({
                 description={t('meetings.description')}
                 actions={
                     <div className="flex flex-wrap gap-2">
+                        {abilities.includes('manage_recordings') && (
+                            <Button asChild variant="ghost">
+                                <Link href={api.recordingsUrl}>{t('meetings.kept.all')}</Link>
+                            </Button>
+                        )}
                         <Button type="button" variant="outline" onClick={() => setCalling(true)}>
                             {t('meetings.call.open')}
                         </Button>

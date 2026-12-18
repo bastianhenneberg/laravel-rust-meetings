@@ -9,8 +9,11 @@ use laravel_rust_wayfinder::Deferred;
 use serde::Serialize;
 
 use super::meetings::{ListQuery, application, listed};
+use crate::kept::RecordedMeeting;
 use crate::media::Media;
-use crate::{Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingRoutesUser, Present, Shelf};
+use crate::{
+    KeptRecording, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingRoutesUser, Present, RecordingId, Shelf,
+};
 
 /// `GET /`: the page of the user's meetings on the shelf the query names; as JSON, the meetings alone.
 pub(crate) async fn index<U: MeetingRoutesUser>(
@@ -50,8 +53,17 @@ pub(crate) async fn show<U: MeetingRoutesUser>(
     if request.wants_json() {
         return Ok(Json(present).into_response());
     }
+    let reach = crate::kept::reach_as(present.role, &*user).await?;
+    let allows_recording = present.meeting.allows_recording;
     Ok(ShowPage {
         me: MeetingAccount::member(&*user),
+        recordings: Deferred::new(async move || {
+            if allows_recording {
+                crate::kept::recordings_in(id, reach).await
+            } else {
+                Ok(Vec::new())
+            }
+        }),
         people: people_of(&present).await?,
         present,
         abilities: abilities_of(&*user).await?,
@@ -167,14 +179,54 @@ async fn people_of(present: &Present) -> laravel::Result<Vec<Profiled>> {
     laravel_rust_chat::profiled(&members).await
 }
 
+/// `GET /recordings`: a page of the recordings of every meeting, the newest first, for whoever
+/// [may manage recordings](MeetingAbility::ManageRecordings); as JSON, the recordings alone.
+pub(crate) async fn recordings<U: MeetingRoutesUser>(
+    user: Authenticated<U>,
+    Query(RecordingsQuery { before }): Query<RecordingsQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let recordings = crate::all_recordings(&*user, before).await?;
+    if request.wants_json() {
+        return Ok(Json(recordings).into_response());
+    }
+    let ids: Vec<MeetingId> = recordings.iter().map(|recording| recording.meeting_id).collect();
+    let mut recorded: Vec<Member> = recordings
+        .iter()
+        .flat_map(|recording| &recording.recorded)
+        .filter_map(|attendee| match attendee {
+            crate::Attendee::Member(member) => Some(*member),
+            crate::Attendee::Guest(_) => None,
+        })
+        .collect();
+    recorded.sort_unstable();
+    recorded.dedup();
+    Ok(RecordingsPage {
+        people: laravel_rust_chat::profiled(&recorded).await?,
+        meetings: crate::kept::titles_of(ids).await?,
+        more: recordings.len() as u64 == crate::RECORDINGS_PER_PAGE,
+        recordings,
+        base: route!(index::<U>)?,
+    }
+    .render()
+    .into_response())
+}
+
+/// Which page of the recordings of every meeting.
+#[laravel::query]
+pub(crate) struct RecordingsQuery {
+    /// The last recording of the page before.
+    before: Option<RecordingId>,
+}
+
 /// What `user` may do besides using meetings, as the pages offer it.
 ///
 /// Recording is offered only on a media server that is set up for it.
 async fn abilities_of(user: &impl MeetingAccount) -> laravel::Result<Vec<MeetingAbility>> {
-    use MeetingAbility::{Chat, InviteGuests, Moderate, Record, Schedule};
+    use MeetingAbility::{Chat, InviteGuests, ManageRecordings, Moderate, Record, Schedule};
 
     let mut abilities = Vec::new();
-    for ability in [Schedule, InviteGuests, Moderate, Record, Chat] {
+    for ability in [Schedule, InviteGuests, Moderate, Record, Chat, ManageRecordings] {
         if ability == Record && !laravel::resolve::<Media>().await?.can_record() {
             continue;
         }
@@ -223,6 +275,8 @@ struct ShowPage {
     base: String,
     /// The application's privacy notice, when it has one.
     privacy_notice_url: Option<String>,
+    /// The recordings the reader may listen to, the newest first; after the page.
+    recordings: Deferred<Vec<KeptRecording>>,
 }
 
 /// A meeting's room.
@@ -243,6 +297,22 @@ struct RoomPage {
     privacy_notice_url: Option<String>,
     /// The meeting's chat, when it has one the reader is in.
     chat: Deferred<Option<Embedded>>,
+}
+
+/// The recordings of every meeting, for whoever manages them.
+#[derive(laravel_rust_wayfinder::Page)]
+#[page("vendor/meetings/Recordings")]
+struct RecordingsPage {
+    /// A page of them, the newest first.
+    recordings: Vec<KeptRecording>,
+    /// Their meetings, by what the page shows of them.
+    meetings: Vec<RecordedMeeting>,
+    /// Who is recorded in them, as the application shows them.
+    people: Vec<Profiled>,
+    /// Whether there are older ones.
+    more: bool,
+    /// Where the meetings' routes are.
+    base: String,
 }
 
 /// A guest's lobby.

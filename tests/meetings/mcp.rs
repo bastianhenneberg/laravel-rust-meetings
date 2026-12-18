@@ -144,8 +144,16 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 18);
-    assert_eq!(names(&read), ["meetings_list", "meeting_get", "meeting_guests_list"]);
+    assert_eq!(names(&all).len(), 20);
+    assert_eq!(
+        names(&read),
+        [
+            "meetings_list",
+            "meeting_get",
+            "meeting_guests_list",
+            "meeting_recordings_list"
+        ]
+    );
     for tool in all["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], json!("object"), "{}", tool["name"]);
         let name = tool["name"].as_str().unwrap();
@@ -617,5 +625,83 @@ async fn scheduling_a_meeting_to_record_takes_the_right_and_an_agent_consents_fo
     assert_eq!(asked["recording_answer"], Value::Null);
     assert_eq!(declined["recording_answer"], "declined");
     assert_eq!(given["recording_answer"], "given");
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn recordings_are_listed_and_deleted_and_a_consent_withdrawn_on_request_by_tool(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = crate::kept::Kept::new(&app).await?;
+    let (ada, grace, alan) = (&kept.scene.ada, &kept.scene.grace, &kept.scene.alan);
+    let (m, r) = (kept.scene.id.get(), kept.recording.get());
+    let manager = User::may_do("Mia", &[MeetingAbility::Use, MeetingAbility::ManageRecordings]).await?;
+    let stranger = User::recorder("Sam").await?;
+    let (host, member, outsider) = (token(ada).await?, token(grace).await?, token(&stranger).await?);
+    let delete = json!({ "meeting": m, "recording": r });
+    let on_request = json!({ "meeting": m, "kind": "recording", "attendee": grace.member().to_string() });
+
+    let heard = done(&app, &member, "meeting_recordings_list", json!({ "meeting": m })).await;
+    assert_eq!(heard["recordings"][0]["can_manage"], false);
+    let none = done(
+        &app,
+        &token(alan).await?,
+        "meeting_recordings_list",
+        json!({ "meeting": m }),
+    )
+    .await;
+    assert_eq!(none["recordings"], json!([]));
+    assert_eq!(
+        refused(&app, &host, "meeting_recordings_list", json!({})).await,
+        FORBIDDEN
+    );
+    let all = done(&app, &token(&manager).await?, "meeting_recordings_list", json!({})).await;
+    assert_eq!(all["recordings"][0]["id"], r);
+
+    // The right and the recording come before the arguments: who has no part learns nothing, who doesn't host is
+    // refused, whatever they send.
+    for (tool, arguments) in [
+        ("meeting_recording_delete", &delete),
+        ("meeting_consent_withdraw", &on_request),
+    ] {
+        let mut unreadable = arguments.clone();
+        unreadable["recording"] = json!({ "not": "readable" });
+        unreadable["attendee"] = json!({ "not": "readable" });
+        unreadable["kind"] = json!({ "not": "readable" });
+        assert_eq!(
+            refused(&app, &outsider, tool, unreadable.clone()).await,
+            NOT_FOUND,
+            "{tool}"
+        );
+        assert_eq!(refused(&app, &member, tool, unreadable).await, ONLY_HOSTS, "{tool}");
+    }
+    assert!(
+        invalid(
+            &app,
+            &host,
+            "meeting_recording_delete",
+            json!({ "meeting": m, "recording": "first" })
+        )
+        .await["recording"]
+            .is_array()
+    );
+    let wrong = json!({ "meeting": m, "kind": "recording", "attendee": "x:1" });
+    assert_eq!(
+        invalid(&app, &host, "meeting_consent_withdraw", wrong).await["attendee"],
+        json!(["Choose a person, an agent or a guest."])
+    );
+    assert_eq!(count("meeting_recordings").await?, 1);
+
+    done(&app, &host, "meeting_consent_withdraw", on_request).await;
+    let withdrawn: Option<Timestamp> = laravel::db::table("meeting_consents")
+        .filter(laravel::db::col("attendee_id").eq(grace.id))
+        .value("withdrawn_at")
+        .await?;
+    assert!(withdrawn.is_some());
+    done(&app, &host, "meeting_recording_delete", delete).await;
+    assert_eq!(count("meeting_recordings").await?, 0);
+    assert_eq!(kept.kept_files().await?, Vec::<String>::new());
     Ok(())
 }

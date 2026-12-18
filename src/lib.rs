@@ -47,6 +47,7 @@ mod forgetting;
 mod guests;
 mod http;
 mod jobs;
+mod kept;
 mod listing;
 mod livekit;
 mod locking;
@@ -60,20 +61,25 @@ mod recordings;
 mod refused;
 mod reports;
 mod rows;
+mod sealing;
+mod storing;
 #[cfg(feature = "ui")]
 mod ui;
 
 pub use application::{MeetingAbility, MeetingAccount, MeetingDirectory, MeetingUser};
 pub use attending::{CallAnswer, JOIN_TOKEN_SECONDS, Joined, answer_call, end, invite, join, remove};
-pub use consents::{Consent, ConsentAnswer, ConsentKind, Consented, give_consent, withdraw_consent};
+pub use consents::{
+    Consent, ConsentAnswer, ConsentKind, Consented, give_consent, withdraw_consent, withdraw_consent_for,
+};
 pub use conversation::send_message;
 pub use creating::{
     HUDDLE_ANNOUNCED_TO_AT_MOST, MAX_INVITED_AT_ONCE, NewMeeting, RING_SECONDS, Started, call, schedule, start_huddle,
 };
 pub use events::{
     AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered, GuestWaiting, HostReplaced,
-    Invited, MeetingCreated, MeetingDeleted, MeetingEnded, ParticipantRemoved, RecordingEnded, RecordingStarted,
-    RecordingUnavailable, TrackRecordingEnded, TrackRecordingStarted,
+    Invited, MeetingCreated, MeetingDeleted, MeetingEnded, ParticipantRemoved, RecordingAccessed, RecordingDeleted,
+    RecordingEnded, RecordingResumed, RecordingStarted, RecordingUnavailable, TrackLost, TrackRecordingEnded,
+    TrackRecordingStarted,
 };
 pub use forgetting::ForgetMember;
 pub use guests::{
@@ -82,6 +88,7 @@ pub use guests::{
 };
 pub use http::guests::MAX_GUEST_LINK_HOURS;
 pub use jobs::{EndScheduled, KEPT_OPEN_MINUTES, MarkMissed, TellMediaServer};
+pub use kept::{KeptRecording, KeptState, RECORDINGS_PER_PAGE, all_recordings, delete_recording, recordings_of};
 pub use listing::{PER_PAGE, Present, Shelf, meeting, meetings_of, ringing_for};
 pub use livekit::{ApiSecret, LiveKit};
 pub use media::{
@@ -98,6 +105,7 @@ pub use recordings::{
     Recording, RecordingId, RecordingState, SweepRecordings, SyncRecording, start_recording, stop_recording,
 };
 pub use refused::{NotNow, Refused};
+pub use storing::{PruneRecordings, RecordingStore, RetentionDays, RetentionInvalid, StoreRecordings};
 #[cfg(feature = "ui")]
 pub use ui::{LIVEKIT_CLIENT, assert_ui_current};
 
@@ -142,7 +150,7 @@ const ARRIVALS_PER_MINUTE: u32 = 10;
 /// - `POST /webhooks/media` takes the media server's reports, and only with its signature: `401` without.
 pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
     use MeetingAbility::{Chat, InviteGuests, Record, Schedule, Use};
-    use http::{Allows, guests, meetings, webhook};
+    use http::{Allows, guests, meetings, recordings, webhook};
 
     route
         .middleware(Authenticate)
@@ -158,6 +166,10 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
                 .middleware(Allows::<U>::to(Schedule));
             route.post("/huddles", meetings::store_huddle::<U>);
             route.post("/calls", meetings::store_call::<U>);
+            #[cfg(feature = "ui")]
+            route.get("/recordings", http::pages::recordings::<U>);
+            #[cfg(not(feature = "ui"))]
+            route.get("/recordings", recordings::all::<U>);
             #[cfg(feature = "ui")]
             route.get("/{meeting}", http::pages::show::<U>);
             #[cfg(feature = "ui")]
@@ -185,6 +197,17 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             route.delete("/{meeting}/guests/{guest}/admission", meetings::destroy_admission::<U>);
             route.put("/{meeting}/consents/{kind}", meetings::update_consent::<U>);
             route.delete("/{meeting}/consents/{kind}", meetings::destroy_consent::<U>);
+            route.delete(
+                "/{meeting}/participants/{member}/consents/{kind}",
+                recordings::destroy_member_consent::<U>,
+            );
+            route.delete(
+                "/{meeting}/guests/{guest}/consents/{kind}",
+                recordings::destroy_guest_consent::<U>,
+            );
+            route.get("/{meeting}/recordings", recordings::index::<U>);
+            route.get("/{meeting}/recordings/{recording}/audio", recordings::show_audio::<U>);
+            route.delete("/{meeting}/recordings/{recording}", recordings::destroy::<U>);
         });
     route
         .without_middleware::<PreventRequestForgery>()

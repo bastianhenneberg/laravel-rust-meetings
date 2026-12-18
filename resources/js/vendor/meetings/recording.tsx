@@ -50,6 +50,16 @@ export function answersRecording(api: MeetingsApi, present: MeetingPresent, onCh
     };
 }
 
+/** Whether the server wrote into the room that its recording is interrupted, such as while the media server is down. */
+export function interruptedIn(metadata: string | undefined): boolean {
+    try {
+        const { recording } = JSON.parse(metadata ?? '') as { recording?: { interrupted?: unknown } | null };
+        return recording?.interrupted === true;
+    } catch {
+        return false;
+    }
+}
+
 /** Who is recorded, by identity, from what the server wrote into the room; nothing while the room isn't recorded. */
 export function recordedIn(metadata: string | undefined): string[] | null {
     try {
@@ -179,7 +189,7 @@ const NOTICE = 'flex items-center gap-2 rounded-lg border border-destructive p-3
  * That the room is recorded, and for a moment, that it ended: for a place that never scrolls away. It is always there,
  * so a screen reader hears the recording begin and end.
  */
-export function RecordingNotice({ recorded }: { recorded: boolean }) {
+export function RecordingNotice({ recorded, interrupted = false }: { recorded: boolean; interrupted?: boolean }) {
     const { t } = useTranslation();
     const over = useJustOver(recorded);
 
@@ -188,7 +198,7 @@ export function RecordingNotice({ recorded }: { recorded: boolean }) {
             {recorded && (
                 <>
                     <RecordIcon />
-                    {t('meetings.recording.running')}
+                    {t(interrupted ? 'meetings.recording.interrupted' : 'meetings.recording.running')}
                 </>
             )}
             {over && t('meetings.recording.over')}

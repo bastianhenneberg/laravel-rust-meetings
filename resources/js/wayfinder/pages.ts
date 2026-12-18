@@ -632,7 +632,7 @@ created_at: string, };
 /**
  * What someone may do with meetings; the application answers it in [`MeetingAccount::may`].
  */
-export type MeetingAbility = "use" | "schedule" | "invite_guests" | "moderate" | "record" | "chat";
+export type MeetingAbility = "use" | "schedule" | "invite_guests" | "moderate" | "record" | "manage_recordings" | "chat";
 
 /**
  * Where a call stands for whom it rings.
@@ -718,6 +718,56 @@ is_present: boolean, };
 export type MeetingGuestState = "waiting" | "admitted" | "turned_away" | "ended";
 
 /**
+ * A recording of a meeting as it is kept, for someone who may listen to it.
+ */
+export type MeetingKeptRecording = { 
+/**
+ * The recording's key.
+ */
+id: number, 
+/**
+ * Its meeting.
+ */
+meeting_id: number, 
+/**
+ * When it started.
+ */
+started_at: string, 
+/**
+ * When it stopped.
+ */
+ended_at: string | null, 
+/**
+ * How long its sound lasts, once it is mixed.
+ */
+duration_ms: number | null, 
+/**
+ * Where its sound stands.
+ */
+state: MeetingKeptState, 
+/**
+ * Whether the media server lost a part of it, such as while it was down.
+ */
+missing_parts: boolean, 
+/**
+ * Whose sound is kept in it.
+ */
+recorded: Array<string>, 
+/**
+ * When it is deleted, once it is over.
+ */
+deleted_at: string | null, 
+/**
+ * Whether the viewer may download and delete it.
+ */
+can_manage: boolean, };
+
+/**
+ * Where the sound of a kept recording stands.
+ */
+export type MeetingKeptState = "recording" | "processing" | "ready" | "empty";
+
+/**
  * What kind of meeting it is.
  */
 export type MeetingKind = "instant" | "scheduled" | "call";
@@ -792,6 +842,23 @@ recording_answer: MeetingConsentAnswer | null,
  * The meeting's latest recording, running or over, when it allows recording.
  */
 recording: MeetingRecording | null, };
+
+/**
+ * What the list of every recording shows of a meeting.
+ */
+export type MeetingRecorded = { 
+/**
+ * The meeting's key.
+ */
+id: number, 
+/**
+ * Its title, when it has one.
+ */
+title: string | null, 
+/**
+ * A huddle, a scheduled meeting or a call.
+ */
+kind: MeetingKind, };
 
 /**
  * A recording of a meeting, from when a host started it until it stopped.
@@ -884,6 +951,20 @@ export type VendorMeetingsIndex = {
     base: string;
 };
 
+/** The recordings of every meeting, for whoever manages them. */
+export type VendorMeetingsRecordings = {
+    /** A page of them, the newest first. */
+    recordings: Array<MeetingKeptRecording>;
+    /** Their meetings, by what the page shows of them. */
+    meetings: Array<MeetingRecorded>;
+    /** Who is recorded in them, as the application shows them. */
+    people: Array<ChatProfiled>;
+    /** Whether there are older ones. */
+    more: boolean;
+    /** Where the meetings' routes are. */
+    base: string;
+};
+
 /** A meeting's room. */
 export type VendorMeetingsRoom = {
     /** Who joins. */
@@ -918,6 +999,8 @@ export type VendorMeetingsShow = {
     base: string;
     /** The application's privacy notice, when it has one. */
     privacy_notice_url: string | null;
+    /** The recordings the reader may listen to, the newest first; after the page. */
+    recordings?: Array<MeetingKeptRecording>;
 };
 
 /** Each page's props, by the page's component. */
@@ -925,6 +1008,7 @@ export type PagePropsByComponent = {
     'vendor/chat/Index': VendorChatIndex;
     'vendor/meetings/Guest': VendorMeetingsGuest;
     'vendor/meetings/Index': VendorMeetingsIndex;
+    'vendor/meetings/Recordings': VendorMeetingsRecordings;
     'vendor/meetings/Room': VendorMeetingsRoom;
     'vendor/meetings/Show': VendorMeetingsShow;
 };

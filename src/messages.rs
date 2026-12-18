@@ -5,6 +5,8 @@ laravel_rust_support::messages! {
 
     /// The error for text that isn't a person or an agent, `p:12` or `a:3`.
     MEMBER_INVALID = "Choose a person or an agent.";
+    /// The error for text that isn't a person, an agent or a guest, `p:12`, `a:3` or `g:7`.
+    ATTENDEE_INVALID = "Choose a person, an agent or a guest.";
     /// The error under `members` or `member` for someone the person may not invite, as the application's
     /// [`MeetingDirectory::reachable`](crate::MeetingDirectory::reachable) answers.
     MEMBER_UNREACHABLE = "Choose people and agents you may invite.";
@@ -55,6 +57,8 @@ laravel_rust_support::messages! {
     RECORDING_NOT_SET_UP = "Recording isn't possible right now.";
     /// The answer to a recording before anyone joined the meeting.
     MEETING_NOT_STARTED = "Nobody has joined this meeting yet.";
+    /// The refusal to delete a recording that still runs.
+    RECORDING_RUNNING = "Stop the recording before you delete it.";
 
     /// The description of the MCP tool `meetings_list`.
     TOOL_MEETINGS_LIST = "Lists the meetings of the token's holder, the open ones, those that have ended, or those that run now, newest first.";
@@ -86,10 +90,14 @@ laravel_rust_support::messages! {
     TOOL_MEETING_GUEST_TURN_AWAY = "Turns a waiting guest away, as a host.";
     /// The description of the MCP tool `meeting_recording_start`.
     TOOL_MEETING_RECORDING_START = "Starts recording a meeting, as a host: everyone in it is told, and only those who consent are recorded.";
+    /// The description of the MCP tool `meeting_recordings_list`.
+    TOOL_MEETING_RECORDINGS_LIST = "Lists the kept recordings of a meeting the holder may listen to, or with the right to manage recordings those of every meeting, newest first; when each is deleted, and whose sound is in it.";
+    /// The description of the MCP tool `meeting_recording_delete`.
+    TOOL_MEETING_RECORDING_DELETE = "Deletes a recording with all its files, as a host or with the right to manage recordings.";
     /// The description of the MCP tool `meeting_recording_stop`.
     TOOL_MEETING_RECORDING_STOP = "Stops recording a meeting, as a host; the meeting goes on.";
     /// The description of the MCP tool `meeting_consent_give`.
     TOOL_MEETING_CONSENT_GIVE = "Gives the holder's consent to a recording or a transcript of a meeting.";
     /// The description of the MCP tool `meeting_consent_withdraw`.
-    TOOL_MEETING_CONSENT_WITHDRAW = "Declines a recording or a transcript of a meeting for the holder, or withdraws the consent they gave.";
+    TOOL_MEETING_CONSENT_WITHDRAW = "Declines a recording or a transcript of a meeting for the holder, or withdraws the consent they gave; with an attendee, as a host, withdraws theirs on their request, which deletes what was recorded of them.";
 }

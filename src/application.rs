@@ -28,6 +28,9 @@ pub enum MeetingAbility {
     /// Schedule meetings that may be recorded, and start recording those they host; whoever hosts may stop it. Nobody
     /// is recorded without their own consent, whoever may record.
     Record,
+    /// Listen to, download and delete the recordings of every meeting, also of those they don't take part in, and
+    /// withdraw a consent on an attendee's request.
+    ManageRecordings,
     /// Write in the chat of the meetings they take part in, and see it beside the room: an application with a chat
     /// answers it as it answers whether someone may use that.
     Chat,

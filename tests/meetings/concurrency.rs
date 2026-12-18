@@ -354,6 +354,21 @@ async fn the_migrations_of_recordings_keep_the_meetings_and_consents_that_were_t
         assert_eq!(kept().value::<Timestamp>("declined_at").await?, None);
     }
     assert_eq!(meeting_column::<bool>(id, "allows_recording").await?, Some(false));
+    let answers: Vec<(String, Timestamp)> = db::table("meeting_consent_answers")
+        .select(["answer", "answered_at"])
+        .order_by(col("answered_at").asc())
+        .order_by(col("answer").asc())
+        .get()
+        .await?;
+    assert_eq!(
+        answers,
+        [
+            ("given".to_owned(), given),
+            ("given".to_owned(), given),
+            ("withdrawn".to_owned(), withdrawn)
+        ],
+        "each answer kept so far, as its attendee gave it"
+    );
     let answered = |attendee: i64, given_at: Option<Timestamp>, declined_at: Option<Timestamp>| {
         db::table("meeting_consents").insert(values! {
             meeting_id: id,
@@ -378,9 +393,11 @@ async fn the_migrations_of_recordings_keep_the_meetings_and_consents_that_were_t
     Ok(())
 }
 
-/// Takes the four migrations of recordings back, as an application has its tables before it updates the package.
+/// Takes the migrations of recordings back, as an application has its tables before it updates the package.
 async fn back_to_before_recordings() -> laravel::Result<()> {
     db::transaction(async |tx| {
+        tx.schema().drop("meeting_consent_answers").await?;
+        tx.schema().drop("meeting_recording_listeners").await?;
         tx.schema().drop("meeting_recording_tracks").await?;
         tx.schema().drop("meeting_recordings").await?;
         tx.schema()
@@ -402,9 +419,9 @@ async fn back_to_before_recordings() -> laravel::Result<()> {
     })
     .await?;
     let forgotten = db::table("migrations")
-        .filter(col("migration").like("2026_12_28_10000%"))
+        .filter(col("migration").like("2026_12_28_10000%") | col("migration").like("2026_12_30_10000%"))
         .delete()
         .await?;
-    assert_eq!(forgotten, 4);
+    assert_eq!(forgotten, 8);
     Ok(())
 }

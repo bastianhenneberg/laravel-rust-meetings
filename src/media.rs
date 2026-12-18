@@ -8,6 +8,7 @@ use laravel::errors::Status;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::storing::RecordingStore;
 use crate::{Attendee, Consented};
 
 /// The media server meetings run on, such as [`LiveKit`](crate::LiveKit).
@@ -203,8 +204,10 @@ pub struct RoomNotice {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Recorded {
-    /// The attendees whose sound is recorded now.
+    /// The attendees whose sound is recorded now, or is about to be.
     pub attendees: Vec<Attendee>,
+    /// Whether the media server can't record them now, such as while it is down: nobody is recorded until it is back.
+    pub interrupted: bool,
 }
 
 /// The name of a meeting's room on the media server: random, so that knowing one room tells nothing of another.
@@ -499,12 +502,14 @@ impl<T: MediaServer> AnyMediaServer for T {
 pub(crate) struct Media {
     server: Arc<dyn AnyMediaServer>,
     options: RoomOptions,
+    store: Option<RecordingStore>,
 }
 
 impl fmt::Debug for Media {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Media")
             .field("options", &self.options)
+            .field("store", &self.store)
             .finish_non_exhaustive()
     }
 }
@@ -514,12 +519,23 @@ impl Media {
         Self {
             server: Arc::new(server),
             options,
+            store: None,
         }
     }
 
     pub(crate) fn with_options(mut self, options: RoomOptions) -> Self {
         self.options = options;
         self
+    }
+
+    pub(crate) fn keeping_recordings(mut self, store: RecordingStore) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// Where recordings are kept; nothing when the application keeps none.
+    pub(crate) const fn store(&self) -> Option<&RecordingStore> {
+        self.store.as_ref()
     }
 
     pub(crate) async fn join_token(
@@ -548,8 +564,9 @@ impl Media {
         self.server.read_webhook(authorization, body)
     }
 
+    /// Whether a meeting can be recorded: the media server records, and the application keeps what it records.
     pub(crate) fn can_record(&self) -> bool {
-        self.server.can_record()
+        self.server.can_record() && self.store.is_some()
     }
 
     pub(crate) async fn announce(&self, room: &RoomName, notice: &RoomNotice) -> laravel::Result<()> {

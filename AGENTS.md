@@ -57,8 +57,11 @@ When skills disagree, the Laravel for Rust skills win for anything the framework
 - Every error the package reports as text is in `MESSAGES` (`laravel_rust_support::messages!`), under its name.
 - The package knows nothing of an application's people, agents, roles or records: a member is a key of the chat, a
   context a kind and a key, and who may do what the application answers (`MeetingAccount`, `MeetingDirectory`).
-- Sound and pictures never pass the application. The media server is behind the trait `MediaServer`; nothing of
-  LiveKit leaves `src/livekit.rs`, and its API secret is never printed, logged or serialized.
+- Live sound and pictures never pass the application; only a recording does, once the media server wrote it: sealed
+  on a local disk as soon as it arrives (`src/sealing.rs`), in plain text after that only for the mix, in a private
+  folder that is deleted afterwards, and played only after the right and the recording are checked. The media server
+  is behind the trait `MediaServer`; nothing of LiveKit leaves `src/livekit.rs`, and its API secret is never printed,
+  logged or serialized.
 - Every new dependency is justified (license, maintenance, why the framework doesn't cover it) in a comment next to
   it; `cargo deny check` stays green, and an ignored advisory says why and when it goes.
 - Every change of a meeting keeps one order: transaction, lock the meeting's row, read, check, write. The ignored tests

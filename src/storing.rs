@@ -1,0 +1,744 @@
+//! Keeping what was recorded: each track is taken from where the media server wrote it, encrypted with a key of its
+//! own, and its plain file deleted; the tracks of a recording are mixed into one file to listen to; and all of it is
+//! deleted when its time is up, when a host deletes it, or as soon as someone withdraws their consent.
+//!
+//! One job, [`StoreRecordings`], brings the files of a meeting in line with its rows, after every change and when the
+//! sweep finds work left: it may run twice at once, late, or again after a failure, and ends with the same result.
+
+use std::fmt::{self, Write as _};
+use std::path::{Path, PathBuf};
+
+use laravel::config::filesystems::{DiskConfig, Filesystems};
+use laravel::db::{self, FromRow, col, values};
+use laravel::prelude::*;
+use laravel::process::Process;
+use laravel::queue::{Queueable, job};
+use laravel::storage;
+use laravel::task;
+use laravel::time::Timestamp;
+use laravel_rust_chat::Member;
+
+use crate::MeetingId;
+use crate::events::{RecordingDeleted, TrackLost};
+use crate::locking::{ATTEMPTS, locked, now};
+use crate::recordings::{RecordingId, TrackState};
+use crate::sealing::{FileKey, Sealed, seal};
+
+/// How many days a recording is kept after it ended: from 1 to 365.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetentionDays(u16);
+
+impl RetentionDays {
+    /// What the plan of a meeting app says unless asked otherwise: thirty days.
+    pub const DEFAULT: Self = Self(30);
+
+    /// `days`, when it is from 1 to 365.
+    ///
+    /// # Errors
+    ///
+    /// [`RetentionInvalid`] for 0 or more than 365.
+    pub const fn new(days: u16) -> Result<Self, RetentionInvalid> {
+        match days {
+            1..=365 => Ok(Self(days)),
+            _ => Err(RetentionInvalid),
+        }
+    }
+
+    /// The days.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+/// A number of days to keep recordings that isn't from 1 to 365.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RetentionInvalid;
+
+impl fmt::Display for RetentionInvalid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("recordings are kept for 1 to 365 days")
+    }
+}
+
+impl std::error::Error for RetentionInvalid {}
+
+/// Where an application keeps what its meetings record, and for how long.
+///
+/// Both disks are local: the media server writes into the first, and a recording is played from any point of the
+/// second. Files on the second are encrypted, each with a key of its own that only the database keeps, itself encrypted
+/// with the application's key.
+///
+/// ```
+/// use laravel_rust_meetings::{RecordingStore, RetentionDays};
+///
+/// # fn example() -> Result<(), laravel_rust_meetings::RetentionInvalid> {
+/// let store = RecordingStore::new("meeting-inbox", "meeting-recordings").kept_for(RetentionDays::new(30)?);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct RecordingStore {
+    inbox: String,
+    store: String,
+    retention: RetentionDays,
+    ffmpeg: String,
+}
+
+impl RecordingStore {
+    /// Recordings the media server writes to the disk `inbox`, kept encrypted on the disk `store` for
+    /// [`RetentionDays::DEFAULT`], and mixed with the program `ffmpeg`.
+    pub fn new(inbox: impl Into<String>, store: impl Into<String>) -> Self {
+        Self {
+            inbox: inbox.into(),
+            store: store.into(),
+            retention: RetentionDays::DEFAULT,
+            ffmpeg: "ffmpeg".to_owned(),
+        }
+    }
+
+    /// The same, with recordings kept for `days` after they ended.
+    pub const fn kept_for(mut self, days: RetentionDays) -> Self {
+        self.retention = days;
+        self
+    }
+
+    /// The same, mixing with the program at `path`.
+    pub fn mixing_with(mut self, path: impl Into<String>) -> Self {
+        self.ffmpeg = path.into();
+        self
+    }
+
+    /// How long recordings are kept.
+    #[must_use]
+    pub const fn retention(&self) -> RetentionDays {
+        self.retention
+    }
+
+    /// Both disks, configured and local, as `filesystems` names them: the media server writes into a folder, and a
+    /// player reads from any point.
+    pub(crate) fn check(&self, filesystems: &Filesystems) -> laravel::Result<()> {
+        for disk in [&self.inbox, &self.store] {
+            match filesystems.disks.get(disk) {
+                Some(DiskConfig::Local(_)) => {}
+                Some(_) => return Err(not_local(disk)),
+                None => {
+                    return Err(laravel::Error::msg(format!(
+                        "Recordings are kept on the disk `{disk}`, which isn't configured."
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn inbox_path(&self, file: &str) -> laravel::Result<PathBuf> {
+        local_path(&self.inbox, file)
+    }
+
+    pub(crate) fn store_path(&self, file: &str) -> laravel::Result<PathBuf> {
+        local_path(&self.store, file)
+    }
+}
+
+fn local_path(disk: &str, file: &str) -> laravel::Result<PathBuf> {
+    storage::disk(disk)?.path(file)?.ok_or_else(|| not_local(disk))
+}
+
+fn not_local(disk: &str) -> laravel::Error {
+    laravel::Error::msg(format!(
+        "Recordings are kept on local disks only, and the disk `{disk}` isn't one."
+    ))
+}
+
+/// How long after a track ended its file may still be on its way from the media server.
+const ARRIVING_SECONDS: i64 = 120;
+
+/// The file a track is kept in, encrypted.
+fn sealed_name(recording: RecordingId, file: &str) -> String {
+    let stem = file.strip_suffix(".ogg").unwrap_or(file);
+    format!("{}/{stem}.sealed", recording.get())
+}
+
+#[derive(FromRow)]
+struct KeptTrack {
+    id: i64,
+    recording_id: RecordingId,
+    consent_id: i64,
+    state: TrackState,
+    file: String,
+    ended_at: Option<Timestamp>,
+    withdrawn_at: Option<Timestamp>,
+}
+
+/// Takes what the media server recorded of a meeting into the store, deletes what was withdrawn, and mixes each
+/// recording that is complete.
+///
+/// The package dispatches it when a track ends, when a consent is withdrawn, and when the sweep finds work left; an
+/// application runs it on its queue worker.
+#[derive(Clone, Debug, Queueable)]
+pub struct StoreRecordings {
+    meeting_id: MeetingId,
+}
+
+impl StoreRecordings {
+    /// The job for the meeting `meeting_id`.
+    #[must_use]
+    pub const fn of(meeting_id: MeetingId) -> Self {
+        Self { meeting_id }
+    }
+
+    /// The meeting it is about.
+    #[must_use]
+    pub const fn meeting_id(&self) -> MeetingId {
+        self.meeting_id
+    }
+}
+
+#[job(name = "meetings.store_recordings", tries = 5, backoff = [10.seconds(), 1.minutes(), 5.minutes()])]
+impl StoreRecordings {
+    async fn handle(self, media: Inject<crate::media::Media>) -> laravel::Result<()> {
+        let Some(store) = media.store() else {
+            return Ok(());
+        };
+        let id = self.meeting_id;
+        for track in tracks_to_keep(id).await? {
+            match track.state {
+                TrackState::Ended => take(id, &track, store).await?,
+                _ => forget_track(id, &track, store).await?,
+            }
+        }
+        for recording in recordings_to_mix(id).await? {
+            mix(id, recording, store).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The tracks of the meeting `id` with work to do: ended ones whose file waits to be taken, and withdrawn ones whose
+/// file is kept or was lost.
+async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
+    let recordings = db::table("meeting_recordings")
+        .select(["id"])
+        .filter(col("meeting_id").eq(id));
+    db::table("meeting_recording_tracks")
+        .filter(col("recording_id").is_in(recordings))
+        .filter(
+            col("state").eq(TrackState::Ended)
+                | (col("withdrawn_at").is_not_null()
+                    & col("state").is_in([TrackState::Stored, TrackState::Failed, TrackState::Lost])),
+        )
+        .order_by(col("id").asc())
+        .get()
+        .await
+}
+
+/// Takes the file of the ended `track` into the store, or deletes it when it was withdrawn. A file that hasn't arrived
+/// yet is left to the next run, which [`SweepRecordings`](crate::SweepRecordings) starts.
+async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
+    let plain = store.inbox_path(&track.file)?;
+    if track.withdrawn_at.is_some() {
+        remove(&plain).await?;
+        forget_track(id, track, store).await?;
+        return Ok(());
+    }
+    if !exists(&plain).await? {
+        let arriving = now()? - ARRIVING_SECONDS.seconds();
+        if track.ended_at.is_some_and(|ended| ended > arriving) {
+            return Ok(());
+        }
+        lost(id, track).await?;
+        return Ok(());
+    }
+    let key = FileKey::generate()?;
+    let name = sealed_name(track.recording_id, &track.file);
+    let sealed = store.store_path(&name)?;
+    let (from, to, key_text) = (plain.clone(), sealed.clone(), key.to_text());
+    task::spawn_blocking(move || {
+        if let Some(folder) = to.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        seal(&from, &to, &FileKey::from_text(&key_text)?)
+    })
+    .await??;
+    let encrypted_key = laravel::crypt::encrypt_string(&key.to_text())?;
+    let track_id = track.id;
+    let kept = db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        locked(id).await?;
+        let still: Option<KeptTrack> = db::table("meeting_recording_tracks")
+            .filter(col("id").eq(track_id))
+            .first()
+            .await?;
+        let Some(still) = still.filter(|still| still.state == TrackState::Ended && still.withdrawn_at.is_none()) else {
+            return Ok(false);
+        };
+        db::table("meeting_recording_tracks")
+            .filter(col("id").eq(still.id))
+            .update(values! { state: TrackState::Stored, key: encrypted_key.as_str(), stored_at: now()? })
+            .await?;
+        needs_mix(still.recording_id).await?;
+        Ok(true)
+    })
+    .await?;
+    if !kept {
+        // Withdrawn while it was encrypted: the next run deletes the rest.
+        remove(&sealed).await?;
+    }
+    remove(&plain).await?;
+    Ok(())
+}
+
+/// Keeps that the file of `track` never arrived.
+async fn lost(id: MeetingId, track: &KeptTrack) -> laravel::Result<()> {
+    let (track_id, recording_id, consent_id) = (track.id, track.recording_id, track.consent_id);
+    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        locked(id).await?;
+        let changed = db::table("meeting_recording_tracks")
+            .filter(col("id").eq(track_id))
+            .filter(col("state").eq(TrackState::Ended))
+            .update(values! { state: TrackState::Lost })
+            .await?;
+        if changed == 0 {
+            return Ok(());
+        }
+        let Some(attendee) = crate::consents::attendee_of(consent_id).await? else {
+            return Ok(());
+        };
+        TrackLost {
+            meeting_id: id,
+            recording_id,
+            attendee,
+        }
+        .dispatch()
+        .await
+    })
+    .await
+}
+
+/// Deletes the file of the withdrawn `track` and its row; the recording is mixed anew.
+async fn forget_track(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
+    if track.state == TrackState::Stored {
+        remove(&store.store_path(&sealed_name(track.recording_id, &track.file))?).await?;
+    }
+    let (track_id, recording_id) = (track.id, track.recording_id);
+    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        locked(id).await?;
+        let deleted = db::table("meeting_recording_tracks")
+            .filter(col("id").eq(track_id))
+            .filter(col("withdrawn_at").is_not_null())
+            .delete()
+            .await?;
+        if deleted > 0 {
+            needs_mix(recording_id).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn needs_mix(recording: RecordingId) -> laravel::Result<()> {
+    db::table("meeting_recordings")
+        .filter(col("id").eq(recording))
+        .update(values! { needs_mix: true })
+        .await
+        .map(drop)
+}
+
+/// The recordings of the meeting `id` that are over, whose tracks are all kept or closed, and whose mix is out of date.
+async fn recordings_to_mix(id: MeetingId) -> laravel::Result<Vec<RecordingId>> {
+    let unsettled = db::table("meeting_recording_tracks")
+        .select(["recording_id"])
+        .filter(col("state").is_in([
+            TrackState::Starting,
+            TrackState::Waiting,
+            TrackState::Recording,
+            TrackState::Ended,
+        ]));
+    db::table("meeting_recordings")
+        .filter(col("meeting_id").eq(id))
+        .filter(col("ended_at").is_not_null())
+        .filter(col("needs_mix").eq(true))
+        .filter(col("id").is_not_in(unsettled))
+        .order_by(col("id").asc())
+        .pluck("id")
+        .await
+}
+
+#[derive(FromRow)]
+struct StoredTrack {
+    id: i64,
+    file: String,
+    key: laravel::crypt::Encrypted<String>,
+    started_at: Option<Timestamp>,
+    ended_at: Option<Timestamp>,
+}
+
+#[derive(FromRow)]
+struct MixRow {
+    mix_file: Option<String>,
+}
+
+/// How long ffmpeg may take for one recording: far more than the few seconds four hours of sound take.
+const MIXING_MINUTES: i64 = 10;
+
+/// Mixes the stored tracks of `recording` into one file, each at the time it started, and replaces the mix before it.
+async fn mix(id: MeetingId, recording: RecordingId, store: &RecordingStore) -> laravel::Result<()> {
+    let tracks: Vec<StoredTrack> = db::table("meeting_recording_tracks")
+        .select(["id", "file", "key", "started_at", "ended_at"])
+        .filter(col("recording_id").eq(recording))
+        .filter(col("state").eq(TrackState::Stored))
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    let mixed = match mixed_from(&tracks) {
+        Some(timing) => Some(mix_files(recording, &tracks, &timing, store).await?),
+        None => None,
+    };
+    let ids: Vec<i64> = tracks.iter().map(|track| track.id).collect();
+    let (new_file, new_key, duration_ms) = match &mixed {
+        Some((file, key, duration_ms)) => (Some(file.clone()), Some(key.clone()), Some(*duration_ms)),
+        None => (None, None, None),
+    };
+    let replaced = db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        locked(id).await?;
+        let now_stored: Vec<i64> = db::table("meeting_recording_tracks")
+            .filter(col("recording_id").eq(recording))
+            .filter(col("state").eq(TrackState::Stored))
+            .order_by(col("id").asc())
+            .pluck("id")
+            .await?;
+        if now_stored != ids {
+            // A track was deleted or stored meanwhile: this mix is out of date already, and the next run mixes again.
+            return Ok(None);
+        }
+        let before: Option<MixRow> = db::table("meeting_recordings")
+            .select(["mix_file"])
+            .filter(col("id").eq(recording))
+            .first()
+            .await?;
+        db::table("meeting_recordings")
+            .filter(col("id").eq(recording))
+            .update(values! {
+                mix_file: new_file.as_deref(),
+                mix_key: new_key.as_deref(),
+                mixed_at: new_file.as_ref().map(|_| now()).transpose()?,
+                duration_ms: duration_ms,
+                needs_mix: false,
+            })
+            .await?;
+        Ok(Some(before.and_then(|before| before.mix_file)))
+    })
+    .await?;
+    if let Some(old) = replaced {
+        if let Some(old) = old {
+            remove(&store.store_path(&old)?).await?;
+        }
+        Ok(())
+    } else {
+        if let Some((file, _, _)) = mixed {
+            remove(&store.store_path(&file)?).await?;
+        }
+        StoreRecordings::of(id).dispatch().await.map(drop)
+    }
+}
+
+/// When each track starts in the mix, in milliseconds, and how long the mix lasts; nothing without tracks.
+struct Timing {
+    offsets: Vec<i64>,
+    duration_ms: i64,
+}
+
+fn mixed_from(tracks: &[StoredTrack]) -> Option<Timing> {
+    let start = tracks.iter().filter_map(|track| track.started_at).min()?;
+    let end = tracks.iter().filter_map(|track| track.ended_at).max()?;
+    let offsets = tracks
+        .iter()
+        .map(|track| {
+            track
+                .started_at
+                .map_or(0, |at| at.as_millisecond() - start.as_millisecond())
+        })
+        .collect();
+    Some(Timing {
+        offsets,
+        duration_ms: (end.as_millisecond() - start.as_millisecond()).max(0),
+    })
+}
+
+/// The filter that mixes `offsets.len()` inputs, each delayed by its offset in milliseconds.
+pub(crate) fn mix_filter(offsets: &[i64]) -> String {
+    let delayed: Vec<String> = offsets
+        .iter()
+        .enumerate()
+        .map(|(index, offset)| format!("[{index}:a]adelay={}:all=1[a{index}]", offset.max(&0)))
+        .collect();
+    let inputs = (0..offsets.len()).fold(String::new(), |mut inputs, index| {
+        let _ = write!(inputs, "[a{index}]");
+        inputs
+    });
+    format!(
+        "{};{inputs}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.95[mix]",
+        delayed.join(";"),
+        offsets.len()
+    )
+}
+
+/// Decrypts the tracks into a folder of its own, mixes them, and encrypts the mix; answers its file, its key as the
+/// database keeps it, and its length.
+async fn mix_files(
+    recording: RecordingId,
+    tracks: &[StoredTrack],
+    timing: &Timing,
+    store: &RecordingStore,
+) -> laravel::Result<(String, String, i64)> {
+    let work = WorkFolder::new()?;
+    let mut command = vec![
+        store.ffmpeg.clone(),
+        "-nostdin".to_owned(),
+        "-hide_banner".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+    ];
+    for (index, track) in tracks.iter().enumerate() {
+        let sealed = store.store_path(&sealed_name(recording, &track.file))?;
+        let plain = work.path.join(format!("{index}.ogg"));
+        let key_text = track.key.as_str().to_owned();
+        let target = plain.clone();
+        task::spawn_blocking(move || Sealed::open(&sealed, &FileKey::from_text(&key_text)?)?.unseal_into(&target))
+            .await??;
+        command.extend(["-i".to_owned(), path_text(&plain)?]);
+    }
+    let mixed = work.path.join("mix.ogg");
+    command.extend([
+        "-filter_complex".to_owned(),
+        mix_filter(&timing.offsets),
+        "-map".to_owned(),
+        "[mix]".to_owned(),
+        "-c:a".to_owned(),
+        "libopus".to_owned(),
+        "-b:a".to_owned(),
+        "64k".to_owned(),
+        "-ac".to_owned(),
+        "1".to_owned(),
+        path_text(&mixed)?,
+    ]);
+    Process::new(command)
+        .timeout(MIXING_MINUTES.minutes())
+        .run()
+        .await?
+        .ensure_successful()?;
+    let file = format!(
+        "{}/mix-{}.sealed",
+        recording.get(),
+        laravel_rust_support::random_token(32)?
+    );
+    let key = FileKey::generate()?;
+    let target = store.store_path(&file)?;
+    let key_text = key.to_text();
+    task::spawn_blocking(move || seal(&mixed, &target, &FileKey::from_text(&key_text)?)).await??;
+    Ok((
+        file,
+        laravel::crypt::encrypt_string(&key.to_text())?,
+        timing.duration_ms,
+    ))
+}
+
+fn path_text(path: &Path) -> laravel::Result<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| laravel::Error::msg("a path for mixing isn't text"))
+}
+
+/// The prefix of the folders sound is decrypted into for mixing.
+const WORK_PREFIX: &str = "meetings-mix-";
+
+/// A folder only this process reads, for decrypted sound while it is mixed; deleted when dropped, whatever happened.
+struct WorkFolder {
+    path: PathBuf,
+}
+
+impl WorkFolder {
+    fn new() -> laravel::Result<Self> {
+        let path = std::env::temp_dir().join(format!("{WORK_PREFIX}{}", laravel_rust_support::random_token(24)?));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path)?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for WorkFolder {
+    fn drop(&mut self) {
+        // Best effort: what a crash left behind, the daily prune deletes.
+        drop(std::fs::remove_dir_all(&self.path));
+    }
+}
+
+/// How old a folder of decrypted sound is when the daily prune takes it for left behind by a crash.
+const WORK_LEFT_AFTER_HOURS: u64 = 1;
+
+/// Deletes the folders of decrypted sound a crashed worker left behind.
+fn remove_left_work() -> laravel::Result<()> {
+    let limit = std::time::Duration::from_secs(WORK_LEFT_AFTER_HOURS * 3600);
+    for entry in std::fs::read_dir(std::env::temp_dir())? {
+        let entry = entry?;
+        let is_work = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(WORK_PREFIX));
+        let old = entry.metadata()?.modified()?.elapsed().is_ok_and(|age| age > limit);
+        if is_work && old {
+            std::fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(FromRow)]
+struct DueRecording {
+    id: RecordingId,
+    meeting_id: MeetingId,
+}
+
+/// How many recordings the daily prune deletes per query.
+const PRUNED_AT_ONCE: u64 = 100;
+
+/// Deletes every recording whose time is up, once a day: its files, their keys and its rows. The consents and their
+/// history stay, as the proof of what was recorded and why.
+#[derive(Clone, Debug, Default, Queueable)]
+#[non_exhaustive]
+pub struct PruneRecordings;
+
+#[job(name = "meetings.prune_recordings", tries = 3, backoff = [1.minutes(), 10.minutes()])]
+impl PruneRecordings {
+    async fn handle(self, media: Inject<crate::media::Media>) -> laravel::Result<()> {
+        task::spawn_blocking(remove_left_work).await??;
+        let Some(store) = media.store() else {
+            return Ok(());
+        };
+        // In hours: a timestamp has no calendar days.
+        let due = now()? - (i64::from(store.retention().get()) * 24).hours();
+        let open = db::table("meeting_recording_tracks")
+            .select(["recording_id"])
+            .filter(col("state").is_in([TrackState::Starting, TrackState::Waiting, TrackState::Recording]));
+        loop {
+            let recordings: Vec<DueRecording> = db::table("meeting_recordings")
+                .select(["id", "meeting_id"])
+                .filter(col("ended_at").lt(due))
+                .filter(col("id").is_not_in(open.clone()))
+                .order_by(col("id").asc())
+                .limit(PRUNED_AT_ONCE)
+                .get()
+                .await?;
+            if recordings.is_empty() {
+                return Ok(());
+            }
+            for recording in recordings {
+                delete(recording.meeting_id, recording.id, None, store).await?;
+            }
+        }
+    }
+}
+
+/// Deletes the recording `recording` of the meeting `id` with all its files, keys and rows; `by` is the host who did,
+/// nobody when its time was up.
+pub(crate) async fn delete(
+    id: MeetingId,
+    recording: RecordingId,
+    by: Option<Member>,
+    store: &RecordingStore,
+) -> laravel::Result<()> {
+    #[derive(FromRow)]
+    struct FileRow {
+        state: TrackState,
+        file: String,
+    }
+    let tracks: Vec<FileRow> = db::table("meeting_recording_tracks")
+        .select(["state", "file"])
+        .filter(col("recording_id").eq(recording))
+        .get()
+        .await?;
+    for track in &tracks {
+        match track.state {
+            TrackState::Stored => remove(&store.store_path(&sealed_name(recording, &track.file))?).await?,
+            _ => remove(&store.inbox_path(&track.file)?).await?,
+        }
+    }
+    let mix: Option<MixRow> = db::table("meeting_recordings")
+        .select(["mix_file"])
+        .filter(col("id").eq(recording))
+        .first()
+        .await?;
+    if let Some(file) = mix.and_then(|mix| mix.mix_file) {
+        remove(&store.store_path(&file)?).await?;
+    }
+    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        locked(id).await?;
+        db::table("meeting_recording_tracks")
+            .filter(col("recording_id").eq(recording))
+            .delete()
+            .await?;
+        let deleted = db::table("meeting_recordings")
+            .filter(col("id").eq(recording))
+            .delete()
+            .await?;
+        if deleted > 0 {
+            RecordingDeleted {
+                meeting_id: id,
+                recording_id: recording,
+                by,
+            }
+            .dispatch()
+            .await?;
+        }
+        Ok(())
+    })
+    .await?;
+    let folder = store.store_path(&recording.get().to_string())?;
+    task::spawn_blocking(move || match std::fs::remove_dir(&folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    })
+    .await??;
+    Ok(())
+}
+
+async fn exists(path: &Path) -> laravel::Result<bool> {
+    let path = path.to_owned();
+    Ok(task::spawn_blocking(move || path.try_exists()).await??)
+}
+
+/// Deletes the file at `path`; one that isn't there is fine.
+async fn remove(path: &Path) -> laravel::Result<()> {
+    let path = path.to_owned();
+    task::spawn_blocking(move || match std::fs::remove_file(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    })
+    .await?
+    .map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_track_is_delayed_to_when_it_started() {
+        assert_eq!(
+            mix_filter(&[0, 1250]),
+            "[0:a]adelay=0:all=1[a0];[1:a]adelay=1250:all=1[a1];[a0][a1]amix=inputs=2:normalize=0:duration=longest,\
+             alimiter=limit=0.95[mix]"
+        );
+    }
+
+    #[test]
+    fn a_retention_is_from_one_to_365_days() {
+        assert_eq!(RetentionDays::new(0), Err(RetentionInvalid));
+        assert_eq!(RetentionDays::new(366), Err(RetentionInvalid));
+        assert_eq!(RetentionDays::new(30).map(RetentionDays::get), Ok(30));
+    }
+}

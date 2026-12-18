@@ -11,9 +11,9 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
-    Attendee, CallState, ConsentChanged, ConsentKind, ForgetMember, GuestName, HostReplaced, MeetingAccount,
-    MeetingDeleted, MeetingEnded, MeetingId, NewMeeting, ParticipantRemoved, SyncRecording, TellMediaServer, arrive,
-    call, end, remove, schedule, stop_recording,
+    Attendee, CallState, ConsentAnswer, ConsentChanged, ConsentKind, ForgetMember, GuestName, HostReplaced,
+    MeetingAccount, MeetingDeleted, MeetingEnded, MeetingId, NewMeeting, ParticipantRemoved, SyncRecording,
+    TellMediaServer, arrive, call, end, give_consent, remove, schedule, stop_recording,
 };
 
 use crate::common::{count, meeting_column, participant_column, room_of};
@@ -28,6 +28,24 @@ pub async fn fails_where_told(event: Event<ParticipantRemoved>) -> laravel::Resu
     let room = room_of(event.meeting_id).await?;
     if FAILING.lock().unwrap().contains(&room) {
         return Err(laravel::Error::msg("the application's listener fails"));
+    }
+    Ok(())
+}
+
+/// The rooms where a request under way gives the consent again, right after it was withdrawn.
+static AGAIN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[listener]
+pub async fn consents_again(event: Event<ConsentChanged>) -> laravel::Result<()> {
+    let room = room_of(event.meeting_id).await?;
+    let again = {
+        let mut again = AGAIN.lock().unwrap();
+        let mine = again.contains(&room) && event.answer == ConsentAnswer::Withdrawn;
+        again.retain(|other| *other != room || !mine);
+        mine
+    };
+    if again {
+        give_consent(event.meeting_id, event.attendee, ConsentKind::Recording).await?;
     }
     Ok(())
 }
@@ -329,5 +347,32 @@ async fn an_agent_is_forgotten_and_a_person_with_the_same_key_stays(app: Applica
         .await?;
     assert_eq!(kept, ["person"]);
     assert!(asked_about(&scene.room).iter().all(|line| !line.starts_with("remove")));
+    Ok(())
+}
+
+// A consent given between the withdrawal and the leaving, by a request that was under way when the account went, is
+// withdrawn as well: the files of an account that is gone are never kept as consented.
+#[laravel::test(app = create_app_with_a_listener)]
+async fn a_consent_given_while_the_account_goes_is_withdrawn_too(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    scene.starts(&app).await?;
+    AGAIN.lock().unwrap().push(scene.room.clone());
+
+    forget(&app, &scene.grace).await;
+    scene.sync(&app).await;
+
+    assert!(AGAIN.lock().unwrap().is_empty(), "the consent was given again");
+    assert_eq!(scene.recorded(), Vec::<String>::new());
+    let given = db::table("meeting_consents")
+        .filter(col("withdrawn_at").is_null())
+        .count()
+        .await?;
+    assert_eq!(given, 0);
+    assert_eq!(withdrawn_tracks().await?, 1);
     Ok(())
 }

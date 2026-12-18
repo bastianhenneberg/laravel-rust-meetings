@@ -6,16 +6,18 @@
 
 use laravel::Enum;
 use laravel::db::{self, FromRow, col, values};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Member;
 use serde::{Deserialize, Serialize};
 
-use crate::attending::{members_of, participant};
+use crate::attending::{hosting, members_of, participant};
 use crate::events::ConsentChanged;
 use crate::locking::{ATTEMPTS, locked, now, still_running};
 use crate::recordings::{self, SyncRecording};
 use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
-use crate::{Attendee, GuestId, MeetingId};
+use crate::storing::StoreRecordings;
+use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId};
 
 /// What an attendee consents to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
@@ -30,7 +32,7 @@ pub enum ConsentKind {
 }
 
 /// What an attendee answered when asked for their consent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingConsentAnswer"))]
@@ -145,39 +147,43 @@ pub async fn give_consent(id: MeetingId, attendee: Attendee, kind: ConsentKind) 
         let meeting = locked(id).await?;
         laravel::abort_unless(is_attending(id, attendee).await?, 404)?;
         still_running(&meeting)?;
-        if !keep_given(id, attendee, kind).await? {
+        let Some(consent_id) = keep_given(id, attendee, kind).await? else {
             return Ok(());
-        }
-        changed(&meeting, attendee, kind, ConsentAnswer::Given).await?;
+        };
+        changed(&meeting, consent_id, attendee, kind, ConsentAnswer::Given, None).await?;
         recordings::sync_if_running(id).await
     })
     .await
 }
 
-/// Keeps that `attendee` consents to `kind` from now on; false when they did already.
-async fn keep_given(id: MeetingId, attendee: Attendee, kind: ConsentKind) -> laravel::Result<bool> {
+/// Keeps that `attendee` consents to `kind` from now on, and answers the consent's key; nothing when they did already.
+async fn keep_given(id: MeetingId, attendee: Attendee, kind: ConsentKind) -> laravel::Result<Option<i64>> {
     let now = now()?;
     let row = consent_of(id, attendee, kind)?;
     match row.clone().first::<ConsentRow>().await? {
-        Some(kept) if kept.answer() == ConsentAnswer::Given => return Ok(false),
-        Some(_) => {
+        Some(kept) if kept.answer() == ConsentAnswer::Given => Ok(None),
+        Some(kept) => {
             row.update(values! { given_at: now, declined_at: None::<Timestamp>, withdrawn_at: None::<Timestamp> })
                 .await?;
+            Ok(Some(kept.id))
         }
         None => {
             let (attendee_kind, attendee_id) = columns(attendee)?;
             db::table("meeting_consents")
-                .insert(values! {
-                    meeting_id: id,
-                    attendee_kind: attendee_kind,
-                    attendee_id: attendee_id,
-                    kind: kind,
-                    given_at: now,
-                })
-                .await?;
+                .insert_get_id(
+                    values! {
+                        meeting_id: id,
+                        attendee_kind: attendee_kind,
+                        attendee_id: attendee_id,
+                        kind: kind,
+                        given_at: now,
+                    },
+                    "id",
+                )
+                .await
+                .map(Some)
         }
     }
-    Ok(true)
 }
 
 /// Keeps the consents a guest of `meeting` gave when they asked to join, before a host lets them in.
@@ -188,8 +194,8 @@ pub(crate) async fn give_on_arrival(
 ) -> laravel::Result<()> {
     let attendee = Attendee::Guest(guest);
     for kind in kinds {
-        if keep_given(meeting.id, attendee, *kind).await? {
-            changed(meeting, attendee, *kind, ConsentAnswer::Given).await?;
+        if let Some(consent_id) = keep_given(meeting.id, attendee, *kind).await? {
+            changed(meeting, consent_id, attendee, *kind, ConsentAnswer::Given, None).await?;
         }
     }
     Ok(())
@@ -210,19 +216,22 @@ pub async fn withdraw_consent(id: MeetingId, attendee: Attendee, kind: ConsentKi
         let meeting = locked(id).await?;
         may_withdraw(id, attendee).await?;
         match consent_of(id, attendee, kind)?.first::<ConsentRow>().await? {
-            Some(kept) if kept.answer() == ConsentAnswer::Given => withdraw(&meeting, &kept).await,
+            Some(kept) if kept.answer() == ConsentAnswer::Given => withdraw(&meeting, &kept, None).await,
             None if meeting.ended_at.is_none() => {
                 let (attendee_kind, attendee_id) = columns(attendee)?;
-                db::table("meeting_consents")
-                    .insert(values! {
-                        meeting_id: id,
-                        attendee_kind: attendee_kind,
-                        attendee_id: attendee_id,
-                        kind: kind,
-                        declined_at: now()?,
-                    })
+                let consent_id = db::table("meeting_consents")
+                    .insert_get_id(
+                        values! {
+                            meeting_id: id,
+                            attendee_kind: attendee_kind,
+                            attendee_id: attendee_id,
+                            kind: kind,
+                            declined_at: now()?,
+                        },
+                        "id",
+                    )
                     .await?;
-                changed(&meeting, attendee, kind, ConsentAnswer::Declined).await
+                changed(&meeting, consent_id, attendee, kind, ConsentAnswer::Declined, None).await
             }
             _ => Ok(()),
         }
@@ -230,17 +239,63 @@ pub async fn withdraw_consent(id: MeetingId, attendee: Attendee, kind: ConsentKi
     .await
 }
 
-/// Withdraws the given consent `kept` in `meeting`, whose row the caller locked.
-async fn withdraw(meeting: &MeetingRow, kept: &ConsentRow) -> laravel::Result<()> {
+/// A host of the meeting `id`, or `by` who [manages recordings](crate::MeetingAbility::ManageRecordings), withdraws
+/// `attendee`'s consent to `kind` on their request, as if they had withdrawn it themselves.
+///
+/// Such as for a guest after the meeting or someone who can't sign in any more; the log keeps who did it. One that
+/// isn't given changes nothing.
+///
+/// # Errors
+///
+/// - `404` when the meeting isn't there, `by` neither takes part in it nor manages recordings, or `attendee` never
+///   answered in it.
+/// - [`Refused`](crate::Refused) (`403`) when `by` doesn't host it and doesn't manage recordings.
+/// - The database's error.
+pub async fn withdraw_consent_for(
+    id: MeetingId,
+    attendee: Attendee,
+    kind: ConsentKind,
+    by: &impl MeetingAccount,
+) -> laravel::Result<()> {
+    let by_member = by.member();
+    let manages = by.may(MeetingAbility::ManageRecordings).await?;
+    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        let meeting = locked(id).await?;
+        if !manages {
+            hosting(&meeting, by).await?;
+        }
+        let kept = consent_of(id, attendee, kind)?
+            .first::<ConsentRow>()
+            .await?
+            .or_abort(404)?;
+        if kept.answer() == ConsentAnswer::Given {
+            withdraw(&meeting, &kept, Some(by_member)).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Withdraws the given consent `kept` in `meeting`, whose row the caller locked; `by` is who did it for the attendee.
+async fn withdraw(meeting: &MeetingRow, kept: &ConsentRow, by: Option<Member>) -> laravel::Result<()> {
     let now = now()?;
     db::table("meeting_consents")
         .filter(col("id").eq(kept.id))
         .update(values! { withdrawn_at: now })
         .await?;
-    changed(meeting, kept.attendee(), kept.kind, ConsentAnswer::Withdrawn).await?;
+    changed(
+        meeting,
+        kept.id,
+        kept.attendee(),
+        kept.kind,
+        ConsentAnswer::Withdrawn,
+        by,
+    )
+    .await?;
     if kept.kind == ConsentKind::Recording {
         recordings::withdraw_tracks(kept.id, now).await?;
         SyncRecording::of(meeting.id).dispatch().await?;
+        StoreRecordings::of(meeting.id).dispatch().await?;
     }
     Ok(())
 }
@@ -253,7 +308,7 @@ pub(crate) async fn withdraw_all(meeting: &MeetingRow, member: Member) -> larave
         .get()
         .await?;
     for kept in &given {
-        withdraw(meeting, kept).await?;
+        withdraw(meeting, kept, None).await?;
     }
     Ok(())
 }
@@ -324,6 +379,12 @@ pub(crate) async fn consenting(id: MeetingId) -> laravel::Result<Vec<Consented>>
         .collect())
 }
 
+/// Who gave each of the consents `ids`: one query.
+pub(crate) async fn attendees_of(ids: Vec<i64>) -> laravel::Result<Vec<(i64, Attendee)>> {
+    let rows: Vec<ConsentRow> = db::table("meeting_consents").filter(col("id").is_in(ids)).get().await?;
+    Ok(rows.iter().map(|row| (row.id, row.attendee())).collect())
+}
+
 /// Who gave the consent `consent_id`.
 pub(crate) async fn attendee_of(consent_id: i64) -> laravel::Result<Option<Attendee>> {
     let row: Option<ConsentRow> = db::table("meeting_consents")
@@ -374,12 +435,25 @@ async fn is_attending(id: MeetingId, attendee: Attendee) -> laravel::Result<bool
     }
 }
 
+/// Keeps `answer` in the consent's history, and tells who hears of it.
 async fn changed(
     meeting: &MeetingRow,
+    consent_id: i64,
     attendee: Attendee,
     kind: ConsentKind,
     answer: ConsentAnswer,
+    by: Option<Member>,
 ) -> laravel::Result<()> {
+    let (by_kind, by_id) = columns(by.map_or(attendee, Attendee::Member))?;
+    db::table("meeting_consent_answers")
+        .insert(values! {
+            consent_id: consent_id,
+            answer: answer,
+            answered_at: now()?,
+            by_kind: by_kind,
+            by_id: by_id,
+        })
+        .await?;
     // That someone declined is theirs alone to know: the others only see that they aren't recorded.
     let recipients = match (answer, attendee) {
         (ConsentAnswer::Declined, Attendee::Member(member)) => vec![member],
@@ -392,6 +466,7 @@ async fn changed(
         kind,
         given: answer == ConsentAnswer::Given,
         answer,
+        by,
         recipients,
     }
     .dispatch()

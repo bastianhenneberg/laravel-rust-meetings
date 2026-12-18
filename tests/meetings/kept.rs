@@ -1,0 +1,545 @@
+//! What a meeting keeps of a recording: its tracks encrypted, one mix of them, who may listen to it, download and
+//! delete it, and that it goes when its time is up or someone withdraws.
+
+use laravel::broadcast;
+use laravel::db::{self, col};
+use laravel::event;
+use laravel::process::{self, Invocation};
+use laravel::queue;
+use laravel::storage::{self, FakeDisk};
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use laravel_rust_meetings::{
+    ConsentKind, MeetingAbility, MeetingAccount, PruneRecordings, RecordingAccessed, RecordingDeleted, RecordingId,
+    StoreRecordings, SweepRecordings, TrackLost, stop_recording, withdraw_consent,
+};
+use serde_json::json;
+
+use crate::common::count;
+use crate::scene::{Scene, attending, states};
+use crate::web::{INBOX, STORE, User, fake_disks, in_room, report, send};
+
+/// What the fake ffmpeg writes: the decrypted tracks one after the other, so that a test sees what went in.
+fn fake_mixer() -> process::ProcessFake {
+    process::fake().with("ffmpeg *", |ran: &Invocation| {
+        let arguments: Vec<String> = ran
+            .arguments()
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        let mut mixed = Vec::new();
+        for pair in arguments.windows(2) {
+            if pair[0] == "-i" {
+                mixed.extend(std::fs::read(&pair[1]).unwrap());
+            }
+        }
+        std::fs::write(arguments.last().unwrap(), mixed).unwrap();
+        ""
+    })
+}
+
+/// A recording Ada made of herself and Grace while both were in the room, stopped and kept. Alan, who takes part too,
+/// came and went before it started; Lin, invited as well, never came.
+pub struct Kept {
+    pub scene: Scene,
+    pub lin: User,
+    pub recording: RecordingId,
+    inbox: FakeDisk,
+    store: FakeDisk,
+    mixer: process::ProcessFake,
+}
+
+impl Kept {
+    pub async fn new(app: &Application) -> laravel::Result<Self> {
+        Self::leaving_out(app, &[]).await
+    }
+
+    /// The same, with the files of `missing` never written by the media server.
+    async fn leaving_out(app: &Application, missing: &[&str]) -> laravel::Result<Self> {
+        let (inbox, store) = fake_disks();
+        let mixer = fake_mixer();
+        let scene = Scene::new().await?;
+        let lin = User::using("Lin").await?;
+        laravel_rust_meetings::invite(scene.id, &scene.ada, &[lin.member()]).await?;
+        let room = scene.room.clone();
+        for user in [&scene.ada, &scene.grace, &scene.alan] {
+            report(app, &format!("joined {room} p:{}", user.id))
+                .await
+                .assert_no_content();
+        }
+        report(app, &format!("left {room} p:{}", scene.alan.id))
+            .await
+            .assert_no_content();
+        let (ada, grace) = (attending(&scene.ada), attending(&scene.grace));
+        scene.microphone(ada, "ada");
+        scene.microphone(grace, "grace");
+        scene.consents(ada).await?;
+        scene.consents(grace).await?;
+        scene.starts(app).await?;
+        for file in in_room(&room, |room| room.files.clone()) {
+            let whose = in_room(&room, |room| room.files.iter().position(|written| *written == file)).unwrap();
+            let name = ["ada", "grace"][whose];
+            if !missing.contains(&name) {
+                storage::disk(INBOX)?.put(&file, format!("sound of {name};")).await?;
+            }
+        }
+        stop_recording(scene.id, &scene.ada).await?;
+        scene.sync(app).await;
+        app.job(StoreRecordings::of(scene.id)).await.assert_succeeded();
+        let recording = RecordingId::new(db::table("meeting_recordings").value("id").await?.unwrap());
+        Ok(Self {
+            scene,
+            lin,
+            recording,
+            inbox,
+            store,
+            mixer,
+        })
+    }
+
+    fn audio(&self) -> String {
+        format!("/meetings/{}/recordings/{}/audio", self.scene.id, self.recording.get())
+    }
+
+    async fn listens(&self, app: &Application, user: &User) -> TestResponse {
+        app.get(self.audio()).acting_as(user).await
+    }
+
+    async fn reads(&self, app: &Application, user: &User, range: &str) -> TestResponse {
+        app.get(self.audio()).acting_as(user).header("range", range).await
+    }
+
+    async fn downloads(&self, app: &Application, user: &User) -> TestResponse {
+        app.get(format!("{}?download=1", self.audio())).acting_as(user).await
+    }
+
+    async fn deletes(&self, app: &Application, user: Option<&User>) -> TestResponse {
+        let path = format!("/meetings/{}/recordings/{}", self.scene.id, self.recording.get());
+        send(app, "DELETE", &path, user, None).await
+    }
+
+    /// The files kept on the store disk.
+    pub async fn kept_files(&self) -> laravel::Result<Vec<String>> {
+        files(STORE).await
+    }
+}
+
+async fn files(disk: &str) -> laravel::Result<Vec<String>> {
+    use laravel::stream::StreamExt;
+    let mut found = Vec::new();
+    let mut entries = storage::disk(disk)?.all_files("");
+    while let Some(entry) = entries.next().await {
+        found.push(entry?);
+    }
+    found.sort();
+    Ok(found)
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_stopped_recording_is_kept_encrypted_and_mixed_and_its_plain_files_go(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+
+    assert_eq!(states().await?, ["stored", "stored"]);
+    assert_eq!(files(INBOX).await?, Vec::<String>::new());
+    let stored = kept.kept_files().await?;
+    assert_eq!(stored.len(), 3);
+    for file in &stored {
+        assert!(file.starts_with(&format!("{}/", kept.recording.get())), "{file}");
+        let bytes = storage::disk(STORE)?.get(file).await?;
+        assert!(!String::from_utf8_lossy(&bytes).contains("sound of"), "{file}");
+    }
+    let keys: Vec<String> = db::table("meeting_recording_tracks").pluck("key").await?;
+    assert!(
+        keys.iter()
+            .all(|key| !key.is_empty() && laravel::crypt::decrypt_string(key).is_ok())
+    );
+    kept.mixer.assert_ran_where(|ran| {
+        ran.command().contains("adelay=")
+            && ran.command().contains("amix=inputs=2")
+            && ran.command().contains("libopus")
+    });
+
+    let heard = kept.listens(&app, &kept.scene.ada).await;
+    heard
+        .assert_ok()
+        .assert_header("content-type", "audio/ogg")
+        .assert_header("accept-ranges", "bytes")
+        .assert_header("cache-control", "private, no-store");
+    assert_eq!(heard.text(), "sound of ada;sound of grace;");
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn who_was_in_the_room_while_it_ran_listens_and_nobody_else(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let manager = User::may_do("Mia", &[MeetingAbility::Use, MeetingAbility::ManageRecordings]).await?;
+    let stranger = User::recorder("Sam").await?;
+
+    // Grace heard Ada while it ran, Ada's voice in it included.
+    kept.listens(&app, &kept.scene.grace).await.assert_ok();
+    // Alan left before it started, Lin never came, Sam has no part in the meeting.
+    kept.listens(&app, &kept.scene.alan).await.assert_not_found();
+    kept.listens(&app, &kept.lin).await.assert_not_found();
+    kept.listens(&app, &stranger).await.assert_not_found();
+    // Who may manage recordings listens to every one.
+    kept.listens(&app, &manager).await.assert_ok();
+    app.get(kept.audio()).await.assert_unauthorized();
+
+    let joined: Option<laravel::time::Timestamp> = db::table("meeting_participants")
+        .filter(col("member_id").eq(kept.lin.id))
+        .value("joined_at")
+        .await?;
+    assert_eq!(joined, None);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn who_comes_in_while_it_runs_listens_too(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let (_inbox, _store) = fake_disks();
+    let _mixer = fake_mixer();
+    let scene = Scene::new().await?;
+    let room = scene.room.clone();
+    report(&app, &format!("joined {room} p:{}", scene.ada.id))
+        .await
+        .assert_no_content();
+    scene.starts(&app).await?;
+    report(&app, &format!("joined {room} p:{}", scene.grace.id))
+        .await
+        .assert_no_content();
+    stop_recording(scene.id, &scene.ada).await?;
+
+    let listeners: Vec<i64> = db::table("meeting_recording_listeners")
+        .order_by("member_id")
+        .pluck("member_id")
+        .await?;
+    assert_eq!(listeners, [scene.ada.id, scene.grace.id]);
+    // Coming in after it stopped gives no ear to it.
+    report(&app, &format!("joined {room} p:{}", scene.alan.id))
+        .await
+        .assert_no_content();
+    assert_eq!(count("meeting_recording_listeners").await?, 2);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn only_a_host_or_a_manager_downloads(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let kept = Kept::new(&app).await?;
+    let manager = User::may_do("Mia", &[MeetingAbility::Use, MeetingAbility::ManageRecordings]).await?;
+
+    kept.downloads(&app, &kept.scene.grace).await.assert_forbidden();
+    for user in [&kept.scene.ada, &manager] {
+        let file = kept.downloads(&app, user).await;
+        file.assert_ok().assert_header(
+            "content-disposition",
+            &format!("attachment; filename=\"recording-{}.ogg\"", kept.recording.get()),
+        );
+        assert_eq!(file.text(), "sound of ada;sound of grace;");
+    }
+    events.assert_dispatched_where::<RecordingAccessed>(|accessed| {
+        accessed.by == manager.member() && accessed.downloaded
+    });
+    events.assert_dispatched_times::<RecordingAccessed>(2);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn the_sound_is_read_from_any_point_as_a_player_asks(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let kept = Kept::new(&app).await?;
+    let ada = &kept.scene.ada;
+    let sound = "sound of ada;sound of grace;";
+    let len = sound.len();
+
+    let part = kept.reads(&app, ada, "bytes=9-11").await;
+    part.assert_status(206)
+        .assert_header("content-range", &format!("bytes 9-11/{len}"))
+        .assert_header("content-length", "3");
+    assert_eq!(part.text(), "ada");
+    let end = kept.reads(&app, ada, "bytes=-6").await;
+    end.assert_status(206);
+    assert_eq!(end.text(), "grace;");
+    let rest = kept.reads(&app, ada, &format!("bytes={}-", len - 1)).await;
+    assert_eq!(rest.text(), ";");
+    kept.reads(&app, ada, &format!("bytes={len}-"))
+        .await
+        .assert_status(416)
+        .assert_header("content-range", &format!("bytes */{len}"));
+    let several = kept.reads(&app, ada, "bytes=0-1,4-5").await;
+    several.assert_ok();
+    assert_eq!(several.text(), sound);
+
+    // Listening once is kept once: a player that seeks asks again, from the middle.
+    events.assert_dispatched_times::<RecordingAccessed>(1);
+    kept.reads(&app, ada, "bytes=0-").await.assert_status(206);
+    events.assert_dispatched_times::<RecordingAccessed>(2);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_host_deletes_a_recording_with_every_file_and_row(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let kept = Kept::new(&app).await?;
+    let manager = User::may_do("Mia", &[MeetingAbility::Use]).await?;
+
+    kept.deletes(&app, None).await.assert_unauthorized();
+    kept.deletes(&app, Some(&manager)).await.assert_not_found();
+    kept.deletes(&app, Some(&kept.scene.alan)).await.assert_not_found();
+    kept.deletes(&app, Some(&kept.scene.grace)).await.assert_forbidden();
+    send(
+        &app,
+        "DELETE",
+        &format!("/meetings/{}/recordings/0", kept.scene.id),
+        Some(&kept.scene.ada),
+        None,
+    )
+    .await
+    .assert_not_found();
+    assert_eq!(kept.kept_files().await?.len(), 3);
+
+    kept.deletes(&app, Some(&kept.scene.ada)).await.assert_no_content();
+
+    assert_eq!(kept.kept_files().await?, Vec::<String>::new());
+    for table in [
+        "meeting_recordings",
+        "meeting_recording_tracks",
+        "meeting_recording_listeners",
+    ] {
+        assert_eq!(count(table).await?, 0, "{table}");
+    }
+    // What was consented to, and when, stays.
+    assert_eq!(count("meeting_consents").await?, 2);
+    events.assert_dispatched_where::<RecordingDeleted>(|deleted| deleted.by == Some(kept.scene.ada.member()));
+    kept.listens(&app, &kept.scene.ada).await.assert_not_found();
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_running_recording_isnt_deleted(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let (_inbox, _store) = fake_disks();
+    let scene = Scene::new().await?;
+    scene.starts(&app).await?;
+    let recording: i64 = db::table("meeting_recordings").value("id").await?.unwrap();
+
+    let refused = send(
+        &app,
+        "DELETE",
+        &format!("/meetings/{}/recordings/{recording}", scene.id),
+        Some(&scene.ada),
+        None,
+    )
+    .await;
+
+    refused
+        .assert_status(409)
+        .assert_json_path("message", "Stop the recording before you delete it.");
+    assert_eq!(count("meeting_recordings").await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_withdrawal_deletes_the_track_and_the_rest_is_mixed_anew(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let before = kept.kept_files().await?;
+
+    withdraw_consent(kept.scene.id, attending(&kept.scene.grace), ConsentKind::Recording).await?;
+    queue.assert_pushed::<StoreRecordings>();
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+
+    assert_eq!(states().await?, ["stored"]);
+    let after = kept.kept_files().await?;
+    assert_eq!(after.len(), 2);
+    // Grace's track and the mix with her voice are gone, not only hidden.
+    assert_eq!(before.iter().filter(|file| after.contains(file)).count(), 1);
+    assert_eq!(kept.listens(&app, &kept.scene.ada).await.text(), "sound of ada;");
+    assert_eq!(kept.mixer.ran().len(), 2);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_host_withdraws_a_consent_on_the_attendees_request(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let (m, grace, ada) = (kept.scene.id, &kept.scene.grace, &kept.scene.ada);
+    let path = |member: &User, kind: &str| format!("/meetings/{m}/participants/p:{}/consents/{kind}", member.id);
+
+    send(&app, "DELETE", &path(grace, "recording"), None, None)
+        .await
+        .assert_unauthorized();
+    send(&app, "DELETE", &path(grace, "recording"), Some(&kept.lin), None)
+        .await
+        .assert_forbidden();
+    send(
+        &app,
+        "DELETE",
+        &path(grace, "recording"),
+        Some(&User::recorder("Sam").await?),
+        None,
+    )
+    .await
+    .assert_not_found();
+    // A path that names no kind of consent, or nobody, names nothing.
+    send(&app, "DELETE", &path(grace, "minutes"), Some(ada), None)
+        .await
+        .assert_not_found();
+    send(
+        &app,
+        "DELETE",
+        &format!("/meetings/{m}/participants/nobody/consents/recording"),
+        Some(ada),
+        None,
+    )
+    .await
+    .assert_not_found();
+    send(&app, "DELETE", &path(&kept.lin, "recording"), Some(ada), None)
+        .await
+        .assert_not_found();
+    assert_eq!(count("meeting_consent_answers").await?, 2);
+
+    send(&app, "DELETE", &path(grace, "recording"), Some(ada), None)
+        .await
+        .assert_no_content();
+
+    let withdrawn: Vec<(String, String, i64)> = db::table("meeting_consent_answers")
+        .select(["answer", "by_kind", "by_id"])
+        .filter(col("answer").eq("withdrawn"))
+        .get()
+        .await?;
+    assert_eq!(withdrawn, [("withdrawn".to_owned(), "person".to_owned(), ada.id)]);
+    queue.assert_pushed::<StoreRecordings>();
+    app.job(StoreRecordings::of(m)).await.assert_succeeded();
+    assert_eq!(states().await?, ["stored"]);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_file_that_never_comes_is_waited_for_and_then_lost(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let events = event::fake();
+    let kept = Kept::leaving_out(&app, &["grace"]).await?;
+
+    assert_eq!(states().await?, ["stored", "ended"]);
+    kept.mixer.assert_nothing_ran();
+    let stores = queue.pushed::<StoreRecordings>().len();
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+    assert_eq!(states().await?, ["stored", "ended"], "a file on its way is waited for");
+    assert_eq!(
+        queue.pushed::<StoreRecordings>().len(),
+        stores,
+        "by the sweep, not by the job itself"
+    );
+
+    app.travel(2.minutes());
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    queue.assert_pushed_times::<StoreRecordings>(stores + 1);
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+
+    assert_eq!(states().await?, ["stored", "lost"]);
+    events.assert_dispatched_where::<TrackLost>(|lost| lost.attendee == attending(&kept.scene.grace));
+    assert_eq!(kept.listens(&app, &kept.scene.ada).await.text(), "sound of ada;");
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/meetings/{}/recordings", kept.scene.id),
+        Some(&kept.scene.ada),
+        None,
+    )
+    .await;
+    listed.assert_ok();
+    assert_eq!(listed.json()[0]["state"], "ready");
+    assert_eq!(listed.json()[0]["missing_parts"], true);
+    assert_eq!(
+        listed.json()[0]["recorded"],
+        json!([format!("p:{}", kept.scene.ada.id)])
+    );
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn recordings_are_deleted_when_their_time_is_up(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+
+    app.travel(29.days());
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+    assert_eq!(count("meeting_recordings").await?, 1);
+    app.travel(2.days());
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+
+    assert_eq!(count("meeting_recordings").await?, 0);
+    assert_eq!(count("meeting_recording_tracks").await?, 0);
+    assert_eq!(kept.kept_files().await?, Vec::<String>::new());
+    assert_eq!(files(INBOX).await?, Vec::<String>::new());
+    drop(kept.inbox);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn the_list_shows_each_one_what_they_may_hear(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let list = |user: &User| {
+        let path = format!("/meetings/{}/recordings", kept.scene.id);
+        let user = user.clone();
+        let app = &app;
+        async move { send(app, "GET", &path, Some(&user), None).await }
+    };
+
+    let hosted = list(&kept.scene.ada).await;
+    hosted.assert_ok();
+    let recording = &hosted.json()[0];
+    assert_eq!(recording["id"], kept.recording.get());
+    assert_eq!(recording["state"], "ready");
+    assert_eq!(recording["can_manage"], true);
+    assert_eq!(recording["missing_parts"], false);
+    let ended: laravel::time::Timestamp = recording["ended_at"].as_str().unwrap().parse()?;
+    let deleted: laravel::time::Timestamp = recording["deleted_at"].as_str().unwrap().parse()?;
+    assert_eq!((deleted - ended).as_hours(), 30 * 24);
+
+    assert_eq!(list(&kept.scene.grace).await.json()[0]["can_manage"], false);
+    assert_eq!(list(&kept.scene.alan).await.json(), json!([]));
+    list(&User::recorder("Sam").await?).await.assert_not_found();
+    drop(kept.store);
+    Ok(())
+}
+
+// An application that keeps recordings on a disk it hasn't configured doesn't start, rather than failing the first
+// recording.
+#[laravel::test]
+async fn recordings_kept_on_a_disk_that_isnt_there_stop_the_start() {
+    use laravel_rust_meetings::{MeetingsServiceProvider, RecordingStore};
+
+    let error = crate::web::configure_meetings(
+        MeetingsServiceProvider::on(crate::web::FakeMedia { records: true })
+            .keeping_recordings(RecordingStore::new("nowhere", STORE)),
+    )
+    .create()
+    .boot()
+    .await
+    .expect_err("booting should fail")
+    .to_string();
+
+    assert!(error.contains("the disk `nowhere`, which isn't configured"), "{error}");
+}

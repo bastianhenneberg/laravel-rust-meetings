@@ -86,6 +86,16 @@ impl Scene {
         })
     }
 
+    /// Whether the room shows that its recording is interrupted.
+    pub fn interrupted(&self) -> bool {
+        in_room(&self.room, |room| {
+            room.notice
+                .recording
+                .as_ref()
+                .is_some_and(|recorded| recorded.interrupted)
+        })
+    }
+
     /// What the media server was asked besides rooms and tokens, the verbs alone.
     pub fn steps(&self) -> Vec<String> {
         asked_about(&self.room)

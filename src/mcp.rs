@@ -26,15 +26,17 @@ use crate::consents::may_withdraw;
 use crate::http::guests::guest_link;
 use crate::http::meetings::{self as routes, GuestLinkInput, ListQuery, hosts, taking_part};
 use crate::http::{consent_kind_argument, parsed};
+use crate::kept::manages_recordings;
 use crate::locking::lock_on_sqlite;
 use crate::messages::{
-    TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE, TOOL_MEETING_CONSENT_WITHDRAW,
+    ATTENDEE_INVALID, TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE, TOOL_MEETING_CONSENT_WITHDRAW,
     TOOL_MEETING_CREATE, TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT, TOOL_MEETING_GUEST_LINK,
     TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE, TOOL_MEETING_JOIN_TOKEN,
-    TOOL_MEETING_MESSAGE, TOOL_MEETING_RECORDING_START, TOOL_MEETING_RECORDING_STOP, TOOL_MEETING_REMOVE,
-    TOOL_MEETINGS_LIST,
+    TOOL_MEETING_MESSAGE, TOOL_MEETING_RECORDING_DELETE, TOOL_MEETING_RECORDING_START, TOOL_MEETING_RECORDING_STOP,
+    TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE, TOOL_MEETINGS_LIST,
 };
-use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId};
+use crate::refused::invalid;
+use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, RecordingId};
 
 /// A holder of MCP tokens who may be someone meetings ask: the application's account behind a token, a person or an
 /// AI agent.
@@ -84,7 +86,9 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_recording_start` | `Record` | starts recording, as a host |
 /// | `meeting_recording_stop` | `Use` | stops recording, as a host |
 /// | `meeting_consent_give` | | gives the holder's consent to a recording or a transcript |
-/// | `meeting_consent_withdraw` | | declines it, or withdraws it |
+/// | `meeting_consent_withdraw` | | declines it, or withdraws it; as a host, an attendee's on their request |
+/// | `meeting_recordings_list` | | lists the kept recordings of a meeting the holder may listen to; without a meeting, of every meeting, with `ManageRecordings` |
+/// | `meeting_recording_delete` | | deletes a recording with all its files, as a host |
 ///
 /// ```ignore
 /// let tools = laravel_rust_meetings::mcp::tools::<User>(Area::Meetings);
@@ -123,10 +127,12 @@ enum Action {
     MeetingRecordingStop,
     MeetingConsentGive,
     MeetingConsentWithdraw,
+    MeetingRecordingsList,
+    MeetingRecordingDelete,
 }
 
 impl Action {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 20] = [
         Self::MeetingsList,
         Self::MeetingGet,
         Self::MeetingCreate,
@@ -145,6 +151,8 @@ impl Action {
         Self::MeetingRecordingStop,
         Self::MeetingConsentGive,
         Self::MeetingConsentWithdraw,
+        Self::MeetingRecordingsList,
+        Self::MeetingRecordingDelete,
     ];
 
     const fn name(self) -> &'static str {
@@ -167,6 +175,8 @@ impl Action {
             Self::MeetingRecordingStop => "meeting_recording_stop",
             Self::MeetingConsentGive => "meeting_consent_give",
             Self::MeetingConsentWithdraw => "meeting_consent_withdraw",
+            Self::MeetingRecordingsList => "meeting_recordings_list",
+            Self::MeetingRecordingDelete => "meeting_recording_delete",
         }
     }
 
@@ -190,6 +200,8 @@ impl Action {
             Self::MeetingRecordingStop => TOOL_MEETING_RECORDING_STOP,
             Self::MeetingConsentGive => TOOL_MEETING_CONSENT_GIVE,
             Self::MeetingConsentWithdraw => TOOL_MEETING_CONSENT_WITHDRAW,
+            Self::MeetingRecordingsList => TOOL_MEETING_RECORDINGS_LIST,
+            Self::MeetingRecordingDelete => TOOL_MEETING_RECORDING_DELETE,
         }
     }
 
@@ -207,7 +219,9 @@ impl Action {
     /// neither.
     const fn effect(self) -> Effect {
         match self {
-            Self::MeetingsList | Self::MeetingGet | Self::MeetingGuestsList => Effect::Reads,
+            Self::MeetingsList | Self::MeetingGet | Self::MeetingGuestsList | Self::MeetingRecordingsList => {
+                Effect::Reads
+            }
             Self::MeetingCreate | Self::MeetingCall | Self::MeetingMessage | Self::MeetingGuestLink => Effect::Creates,
             Self::MeetingAnswer
             | Self::MeetingInvite
@@ -217,12 +231,17 @@ impl Action {
             | Self::MeetingRecordingStart
             | Self::MeetingRecordingStop
             | Self::MeetingConsentGive => Effect::Updates,
-            Self::MeetingRemove | Self::MeetingEnd | Self::MeetingConsentWithdraw => Effect::Deletes,
+            Self::MeetingRemove | Self::MeetingEnd | Self::MeetingConsentWithdraw | Self::MeetingRecordingDelete => {
+                Effect::Deletes
+            }
         }
     }
 
     const fn names_a_meeting(self) -> bool {
-        !matches!(self, Self::MeetingsList | Self::MeetingCreate | Self::MeetingCall)
+        !matches!(
+            self,
+            Self::MeetingsList | Self::MeetingCreate | Self::MeetingCall | Self::MeetingRecordingsList
+        )
     }
 
     /// The arguments it takes, and which of them it needs.
@@ -257,7 +276,10 @@ impl Action {
             Self::MeetingRemove => (&["meeting", "member"], &["meeting", "member"]),
             Self::MeetingGuestLink => (&["meeting", "valid_for_hours"], MEETING),
             Self::MeetingGuestAdmit | Self::MeetingGuestTurnAway => (&["meeting", "guest"], &["meeting", "guest"]),
-            Self::MeetingConsentGive | Self::MeetingConsentWithdraw => (&["meeting", "kind"], &["meeting", "kind"]),
+            Self::MeetingConsentGive => (&["meeting", "kind"], &["meeting", "kind"]),
+            Self::MeetingConsentWithdraw => (&["meeting", "kind", "attendee"], &["meeting", "kind"]),
+            Self::MeetingRecordingsList => (&["meeting", "before"], &[]),
+            Self::MeetingRecordingDelete => (&["meeting", "recording"], &["meeting", "recording"]),
         }
     }
 
@@ -310,6 +332,19 @@ impl Action {
                 answer(&routes::scheduled(user, arguments(input).await?).await?)
             }
             Self::MeetingCall => answer(&routes::called(user, arguments(input).await?).await?),
+            Self::MeetingRecordingsList if input.get("meeting").is_some() => {
+                let MeetingKey { meeting } = key(&input).await?;
+                answer(&Recordings {
+                    recordings: crate::recordings_of(meeting, user).await?,
+                })
+            }
+            Self::MeetingRecordingsList => {
+                laravel::abort_unless(user.may(MeetingAbility::ManageRecordings).await?, 403)?;
+                let RecordingsPage { before } = arguments(input).await?;
+                answer(&Recordings {
+                    recordings: crate::all_recordings(user, before).await?,
+                })
+            }
             _ => unreachable!("{} names a meeting", self.name()),
         }
     }
@@ -358,6 +393,20 @@ impl Action {
                     crate::turn_away(id, user, guest).await.map(nothing)
                 }
             }
+            Self::MeetingRecordingDelete => {
+                manages_recordings(id, user).await?;
+                let RecordingKey { recording } = arguments(input).await?;
+                crate::delete_recording(id, recording, user).await.map(nothing)
+            }
+            Self::MeetingConsentWithdraw if input.get("attendee").is_some() => {
+                manages_recordings(id, user).await?;
+                let OnRequest { kind, attendee } = arguments(input).await?;
+                let attendee = attendee
+                    .parse::<Attendee>()
+                    .map_err(|_unparsed| invalid("attendee", ATTENDEE_INVALID))?;
+                let kind = consent_kind_argument(&kind)?;
+                crate::withdraw_consent_for(id, attendee, kind, user).await.map(nothing)
+            }
             Self::MeetingConsentGive | Self::MeetingConsentWithdraw => {
                 let attendee = Attendee::Member(member);
                 if self == Self::MeetingConsentGive {
@@ -390,6 +439,12 @@ fn property(field: &str) -> Value {
     match field {
         "meeting" => key("meeting"),
         "guest" => key("guest"),
+        "recording" => key("recording"),
+        "attendee" => json!({
+            "type": "string",
+            "pattern": "^[pag]:[0-9]+$",
+            "description": "withdraws this attendee's consent on their request, as a host: p:12 for a person, a:3 for an agent, g:7 for a guest",
+        }),
         "conversation" => json!({
             "type": "integer",
             "minimum": 1,
@@ -540,6 +595,33 @@ struct GuestKey {
 struct KindKey {
     #[validate(required)]
     kind: String,
+}
+
+/// The recording to delete.
+#[laravel::input]
+struct RecordingKey {
+    #[validate(required)]
+    recording: RecordingId,
+}
+
+/// A page of the recordings of every meeting.
+#[laravel::input]
+struct RecordingsPage {
+    before: Option<RecordingId>,
+}
+
+/// The consent of an attendee to withdraw on their request.
+#[laravel::input]
+struct OnRequest {
+    #[validate(required)]
+    kind: String,
+    #[validate(required)]
+    attendee: String,
+}
+
+#[derive(Serialize)]
+struct Recordings {
+    recordings: Vec<crate::KeptRecording>,
 }
 
 #[derive(Serialize)]

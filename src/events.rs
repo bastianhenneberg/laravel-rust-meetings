@@ -150,9 +150,13 @@ pub struct ConsentChanged {
     pub kind: ConsentKind,
     /// Whether it is given now.
     pub given: bool,
-    /// What they answered, for the application's log. It isn't broadcast, and only they themselves hear that they declined.
+    /// What they answered, for the application's log. It isn't broadcast, and only they themselves hear that they
+    /// declined.
     #[event(skip)]
     pub answer: ConsentAnswer,
+    /// Who withdrew it on the attendee's request, for the application's log; nobody when it was the attendee.
+    #[event(skip)]
+    pub by: Option<Member>,
     /// Who hears of it: the meeting's participants, of a declined consent only who declined.
     #[event(skip)]
     pub recipients: Vec<Member>,
@@ -192,7 +196,8 @@ pub struct RecordingEnded {
 
 /// The media server didn't start recording someone who consented, however often it was asked, or broke it off.
 ///
-/// It has no room for another recording or can't be reached. The meeting goes on, and the package keeps trying every five minutes.
+/// It has no room for another recording or can't be reached. The meeting goes on, the room says the recording is
+/// interrupted, and the package asks again after one, two, five and then every fifteen minutes.
 #[derive(Clone, Debug, Event)]
 #[event(broadcast)]
 #[non_exhaustive]
@@ -202,6 +207,57 @@ pub struct RecordingUnavailable {
     /// Who hears of it: the meeting's hosts.
     #[event(skip)]
     pub recipients: Vec<Member>,
+}
+
+/// The media server records again whoever consented, after it couldn't, for the hosts and the application's log.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct RecordingResumed {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Who hears of it: the meeting's hosts.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
+/// The file of an attendee's track never came from the media server, such as when it broke down while it recorded,
+/// for the application's log. The recording goes on with a new track once it is back.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct TrackLost {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The recording.
+    pub recording_id: RecordingId,
+    /// Whose track it was.
+    pub attendee: Attendee,
+}
+
+/// A recording was listened to or downloaded, for the application's log.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct RecordingAccessed {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The recording.
+    pub recording_id: RecordingId,
+    /// Who.
+    pub by: Member,
+    /// Whether they downloaded it, rather than listened to it.
+    pub downloaded: bool,
+}
+
+/// A recording was deleted with all its files, for the application's log: by a host, or when its time was up.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct RecordingDeleted {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The recording.
+    pub recording_id: RecordingId,
+    /// Who deleted it; nobody when its time was up.
+    pub by: Option<Member>,
 }
 
 /// The media server took on recording an attendee's track, for the application's log. It isn't broadcast: the room
@@ -294,7 +350,8 @@ heard_by_their_recipients!(
     ConsentChanged,
     RecordingStarted,
     RecordingEnded,
-    RecordingUnavailable
+    RecordingUnavailable,
+    RecordingResumed
 );
 
 /// The own channel of `member`.

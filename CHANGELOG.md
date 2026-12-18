@@ -4,6 +4,48 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.5.0 – 2026-12-18
+
+### Added
+
+- Keeping recordings: `MeetingsServiceProvider::keeping_recordings(RecordingStore)` names the local disk the media
+  server writes into and the one recordings are kept on; without it nothing is recorded, and a disk that isn't there or
+  isn't local stops the application from starting. The job `StoreRecordings` seals each track's file with a key of its
+  own (AES-256-GCM in the STREAM construction, in blocks of 64 KiB) and deletes the plain one, and mixes every
+  recording into one Ogg Opus file with ffmpeg (`RecordingStore::mixing_with`).
+- Listening: `GET /{meeting}/recordings` and `recordings_of`, the recordings an account may hear: hosts and who may
+  `ManageRecordings` all of them, a participant those they were in the room for while it ran.
+  `GET /{meeting}/recordings/{recording}/audio` plays the mix from any point (single ranges, RFC 9110); `?download=1`
+  for hosts and managers.
+- Deleting: `DELETE /{meeting}/recordings/{recording}`, `delete_recording` and the MCP tool `meeting_recording_delete`;
+  the job `PruneRecordings` deletes recordings daily once `RecordingStore::kept_for` (`RetentionDays`, by default 30)
+  has passed since they ended.
+- `GET /recordings`, `all_recordings` and the MCP tool `meeting_recordings_list`: the recordings of every meeting, for
+  the new ability `MeetingAbility::ManageRecordings`.
+- Withdrawing on request: `DELETE /{meeting}/participants/{member}/consents/{kind}`,
+  `DELETE /{meeting}/guests/{guest}/consents/{kind}`, `withdraw_consent_for`, and `attendee` in
+  `meeting_consent_withdraw`, for hosts and managers. The table `meeting_consent_answers` keeps every answer, by whom
+  and when, and `ConsentChanged` names who withdrew on someone's request.
+- The command `meetings:recordings-drain`, to run before the media server's recording service restarts.
+- The events `RecordingResumed`, `TrackLost`, `RecordingAccessed` and `RecordingDeleted`.
+- With the feature `ui`: the recordings on the meeting's page, after the page, with a player, downloading and deleting;
+  the page `vendor/meetings/Recordings`; and in the room, that the recording is interrupted.
+
+### Changed
+
+- A withdrawal deletes what was recorded of the attendee, files included, and the rest is mixed anew, instead of marking
+  it for the application to delete.
+- A media server that refuses a track or can't be reached no longer fails `SyncRecording`: the track waits in its row,
+  under its file name, and is asked for again after one, two, five and then every fifteen minutes. The room says that
+  the recording is interrupted until it records again. `Recorded` has `interrupted`.
+- A capture the media server lists as running whose recorder left the room, as when its worker died, counts as over:
+  its track ends, and the attendee is recorded in a new one.
+- Starting a recording answers `409`, and the pages offer none, without `keeping_recordings`.
+
+### Fixed
+
+- A consent given between the withdrawal of a deleted account's consents and its leaving a meeting is withdrawn too.
+
 ## 0.4.0 – 2026-12-17
 
 ### Added

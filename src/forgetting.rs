@@ -21,8 +21,8 @@ use crate::{MeetingId, MeetingKind, Role};
 /// - Every consent they gave counts as withdrawn: their tracks stop, none starts again, and all that was recorded of
 ///   them is marked as withdrawn, in meetings that are over, too.
 /// - They leave every meeting, and the media server takes them out of a room they are in. When they were the last host
-///   of a meeting that isn't over, the person invited first takes over ([`HostReplaced`]); an agent only where no person
-///   is left.
+///   of a meeting that isn't over, the person invited first takes over ([`HostReplaced`]); an agent only where no
+///   person is left.
 /// - A meeting nobody is left in ends, and so does a call with one person left. It is deleted with its guests, unless
 ///   it was recorded: its recordings say whose the files are, and stay ([`MeetingDeleted`]).
 ///
@@ -90,6 +90,8 @@ async fn leave(id: MeetingId, member: Member) -> laravel::Result<()> {
         let Some(meeting) = locked_if_there(id).await? else {
             return Ok(());
         };
+        // A consent given between the withdrawal and this lock would outlive the account.
+        consents::withdraw_all(&meeting, member).await?;
         if let Some(place) = participant(id, member).await? {
             if meeting.ended_at.is_none() {
                 take_out(&meeting, &place, member).await?;

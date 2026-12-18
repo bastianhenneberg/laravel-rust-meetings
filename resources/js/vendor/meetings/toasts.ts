@@ -19,7 +19,10 @@ const en = {
     'meetings.toasts.consent_given': 'You agreed to be recorded.',
     'meetings.toasts.consent_declined': 'You aren’t recorded.',
     'meetings.toasts.consent_withdrawn':
-        'Consent withdrawn. You aren’t recorded any more, and what was recorded of you in this meeting is marked for deletion.',
+        'Consent withdrawn. You aren’t recorded any more, and what was recorded of you in this meeting is deleted.',
+    'meetings.toasts.recording_resumed': 'The recording goes on: the media server is back.',
+    'meetings.toasts.recording_deleted': 'Recording deleted.',
+    'meetings.toasts.withdrawn_on_request': 'Consent withdrawn on request. What was recorded of them is deleted.',
     'meetings.toasts.refused': ':reason',
 };
 
@@ -45,7 +48,11 @@ const de: Record<ToastKey, string> = {
     'meetings.toasts.consent_given': 'Du hast zugestimmt, aufgenommen zu werden.',
     'meetings.toasts.consent_declined': 'Du wirst nicht aufgenommen.',
     'meetings.toasts.consent_withdrawn':
-        'Einwilligung widerrufen. Du wirst nicht mehr aufgenommen, und was in diesem Meeting von dir aufgenommen wurde, ist zum Löschen vorgemerkt.',
+        'Einwilligung widerrufen. Du wirst nicht mehr aufgenommen, und was in diesem Meeting von dir aufgenommen wurde, wird gelöscht.',
+    'meetings.toasts.recording_resumed': 'Die Aufnahme geht weiter: Der Medienserver ist wieder da.',
+    'meetings.toasts.recording_deleted': 'Aufnahme gelöscht.',
+    'meetings.toasts.withdrawn_on_request':
+        'Einwilligung auf Wunsch widerrufen. Was von der Person aufgenommen wurde, wird gelöscht.',
     'meetings.toasts.refused': ':reason',
 };
 

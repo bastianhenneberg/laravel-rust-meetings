@@ -5,10 +5,11 @@ use laravel::broadcast;
 use laravel::db::{self, col};
 use laravel::testing::prelude::*;
 use laravel_rust_chat::Title;
-use laravel_rust_meetings::{MeetingAccount, NewMeeting, end, join, schedule, start_huddle};
+use laravel_rust_meetings::{MeetingAbility, MeetingAccount, NewMeeting, end, join, schedule, start_huddle};
 use serde_json::{Value, json};
 
 use crate::guests::{link, open_to_guests};
+use crate::kept::Kept;
 use crate::measuring::{recording, taken};
 use crate::web::{self, User};
 
@@ -92,6 +93,11 @@ async fn recording_is_offered_to_who_may(app: Application) -> laravel::Result<()
 
 #[laravel::test(app = web::create_app_that_cant_record)]
 async fn recording_is_offered_to_nobody_without_a_service_for_it(app: Application) -> laravel::Result<()> {
+    offers(&app, json!(["schedule", "invite_guests", "chat"])).await
+}
+
+#[laravel::test(app = web::create_app_that_keeps_nothing)]
+async fn recording_is_offered_to_nobody_without_a_place_to_keep_it(app: Application) -> laravel::Result<()> {
     offers(&app, json!(["schedule", "invite_guests", "chat"])).await
 }
 
@@ -399,5 +405,88 @@ async fn the_answers_the_pages_read_are_declared_as_they_are_sent(app: Applicati
     for (name, answer) in answers {
         assert_eq!(sent(&answer), declared(name), "{name}: {answer}");
     }
+    Ok(())
+}
+
+// The meeting page lists the recordings the reader may hear after the page, in three statements more than the page;
+// who left before the recording started finds none.
+#[laravel::test(app = web::create_app)]
+async fn the_meeting_page_lists_what_the_reader_may_hear_after_the_page(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = laravel::queue::fake();
+    let kept = Kept::new(&app).await?;
+    let path = format!("/meetings/{}", kept.scene.id);
+
+    let page = app.get(&path).acting_as(&kept.scene.ada).await.assert_inertia();
+    page.component("vendor/meetings/Show")
+        .deferred("default", &["recordings"])
+        .missing("recordings")
+        .etc();
+    let statements = recording();
+    page.load_deferred_props()
+        .await
+        .equals("recordings.0.id", kept.recording.get())
+        .equals("recordings.0.state", "ready")
+        .equals("recordings.0.can_manage", true)
+        .equals(
+            "recordings.0.recorded",
+            json!([format!("p:{}", kept.scene.ada.id), format!("p:{}", kept.scene.grace.id)]),
+        )
+        .etc();
+    let listing = taken(&statements);
+
+    app.get(&path)
+        .acting_as(&kept.scene.alan)
+        .await
+        .assert_inertia()
+        .load_deferred_props()
+        .await
+        .equals("recordings", json!([]))
+        .etc();
+    assert_eq!(
+        listing,
+        6 + 3,
+        "the page's own, and the recordings with their tracks and consents"
+    );
+    Ok(())
+}
+
+// Who manages recordings sees those of every meeting with the meetings' titles and the names of who was recorded, in
+// the same few statements however many there are; a host who may not finds the page refused.
+#[laravel::test(app = web::create_app)]
+async fn every_recording_is_listed_for_who_manages_them(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = laravel::queue::fake();
+    let kept = Kept::new(&app).await?;
+    let mara = User::may_do("Mara", &[MeetingAbility::Use, MeetingAbility::ManageRecordings]).await?;
+
+    let statements = recording();
+    app.get("/meetings/recordings")
+        .acting_as(&mara)
+        .await
+        .assert_inertia()
+        .component("vendor/meetings/Recordings")
+        .equals("recordings.0.id", kept.recording.get())
+        .equals("recordings.0.can_manage", true)
+        .equals(
+            "meetings",
+            json!([{ "id": kept.scene.id.get(), "title": "Review", "kind": "scheduled" }]),
+        )
+        .equals("people.0.name", "Ada")
+        .equals("people.1.name", "Grace")
+        .equals("more", false)
+        .etc();
+    assert_eq!(taken(&statements), 4, "recordings, tracks, consents, meetings");
+
+    app.get(format!("/meetings/recordings?before={}", kept.recording.get()))
+        .acting_as(&mara)
+        .await
+        .assert_inertia()
+        .equals("recordings", json!([]))
+        .etc();
+    app.get("/meetings/recordings")
+        .acting_as(&kept.scene.ada)
+        .await
+        .assert_forbidden();
     Ok(())
 }

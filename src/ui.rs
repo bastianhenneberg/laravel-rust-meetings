@@ -18,6 +18,7 @@ use laravel_rust_support::Pages;
 const PAGES: Pages = laravel_rust_support::pages![
     "pages/vendor/meetings/Guest.tsx",
     "pages/vendor/meetings/Index.tsx",
+    "pages/vendor/meetings/Recordings.tsx",
     "pages/vendor/meetings/Room.tsx",
     "pages/vendor/meetings/Show.tsx",
     "vendor/meetings/answers.ts",
@@ -28,6 +29,7 @@ const PAGES: Pages = laravel_rust_support::pages![
     "vendor/meetings/huddle.tsx",
     "vendor/meetings/i18n.ts",
     "vendor/meetings/icons.tsx",
+    "vendor/meetings/kept.tsx",
     "vendor/meetings/people.tsx",
     "vendor/meetings/realtime.ts",
     "vendor/meetings/recording.tsx",

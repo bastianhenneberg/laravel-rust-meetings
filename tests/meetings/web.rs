@@ -17,11 +17,29 @@ use laravel_rust_chat::{ChatAbility, ChatAccount, ChatDirectory, ChatServiceProv
 use laravel_rust_meetings::{
     Attendee, Capture, CaptureId, CaptureState, ConsentKind, Consented, Grants, JoinToken, MediaEvent, MediaServer,
     MeetingAbility, MeetingAccount, MeetingDirectory, MeetingId, MeetingUser, MeetingsServiceProvider, Microphone,
-    RoomName, RoomNotice, RoomOptions, TrackId, WebhookRejected, withdraw_consent,
+    RecordingStore, RoomName, RoomNotice, RoomOptions, TrackId, WebhookRejected, withdraw_consent,
 };
 use serde_json::{Value, json};
 
 laravel::db::migrations!(pub fn migrations = "tests/migrations");
+
+/// The disk the media server writes recordings into.
+pub const INBOX: &str = "meeting-inbox";
+/// The disk recordings are kept on.
+pub const STORE: &str = "meeting-recordings";
+
+/// Both disks of recordings, each an empty folder of this test's own.
+pub fn fake_disks() -> (laravel::storage::FakeDisk, laravel::storage::FakeDisk) {
+    (
+        laravel::storage::fake(INBOX).unwrap(),
+        laravel::storage::fake(STORE).unwrap(),
+    )
+}
+
+/// Where the test application keeps recordings.
+pub fn store() -> RecordingStore {
+    RecordingStore::new(INBOX, STORE)
+}
 
 pub fn configure() -> ApplicationBuilder {
     on_the_database().refresh_database()
@@ -32,6 +50,7 @@ pub fn on_the_database() -> ApplicationBuilder {
     configure_meetings(
         MeetingsServiceProvider::on(FakeMedia { records: true })
             .directory(Directory)
+            .keeping_recordings(store())
             .privacy_notice("https://example.com/privacy"),
     )
 }
@@ -71,6 +90,14 @@ pub fn configure_meetings(meetings: MeetingsServiceProvider) -> ApplicationBuild
             });
             routing.channels(laravel_rust_meetings::channels::<User>);
         })
+        // The disks the media server writes into and recordings are kept on: each test that keeps a file fakes them
+        // with `fake_disks`, so that nothing lands in the package's folder.
+        .with_config(|config, _| {
+            use laravel::config::filesystems::{Filesystems, LocalDisk};
+            let filesystems = config.section_mut::<Filesystems>();
+            filesystems.add_disk(INBOX, LocalDisk::new("storage/app/meeting-inbox"));
+            filesystems.add_disk(STORE, LocalDisk::new("storage/app/meeting-recordings"));
+        })
         .with_envs([
             ("SESSION_DRIVER", "memory"),
             ("BROADCAST_CONNECTION", "reverb"),
@@ -105,6 +132,14 @@ pub fn create_app() -> Application {
 /// The application on a media server without its recording service.
 pub fn create_app_that_cant_record() -> Application {
     configure_meetings(MeetingsServiceProvider::on(FakeMedia { records: false }).directory(Directory))
+        .refresh_database()
+        .create()
+}
+
+/// The application on a media server that records, with nowhere to keep what it records.
+#[cfg(feature = "ui")]
+pub fn create_app_that_keeps_nothing() -> Application {
+    configure_meetings(MeetingsServiceProvider::on(FakeMedia { records: true }).directory(Directory))
         .refresh_database()
         .create()
 }
@@ -298,6 +333,8 @@ pub struct FakeRoom {
     pub loses_answer: bool,
     /// The files it wrote.
     pub files: Vec<String>,
+    /// How often it was asked to record, refused or not.
+    pub requests: usize,
     started: usize,
 }
 
@@ -381,6 +418,7 @@ impl MediaServer for FakeMedia {
         consent: &Consented,
     ) -> laravel::Result<CaptureId> {
         assert!(self.records, "it isn't set up to record");
+        in_room(room.as_str(), |room| room.requests += 1);
         refused(room.as_str(), "record")?;
         asked().push(format!("record {room} {} {}", track.as_str(), consent.attendee()));
         assert!(file.strip_suffix(".ogg").is_some_and(|name| name.len() == 40), "{file}");

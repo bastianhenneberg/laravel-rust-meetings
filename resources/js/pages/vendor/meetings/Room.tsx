@@ -157,6 +157,10 @@ export default function Room({
             toast('error', 'meetings.toasts.recording_unavailable');
             return;
         }
+        if (event.name === 'RecordingResumed') {
+            toast('success', 'meetings.toasts.recording_resumed');
+            return;
+        }
         // The room itself tells everyone that it is recorded, so their pages needn't ask the server all at once.
         if (event.name === 'ConsentChanged' && event.payload.attendee !== memberKey(me)) {
             return;

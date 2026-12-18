@@ -10,10 +10,10 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
     Attendee, ConsentAnswer, ConsentChanged, ConsentKind, ForgetMember, GuestName, MEETING_NOT_STARTED, MeetingAccount,
-    MeetingId, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded, RecordingStarted,
-    RecordingState, RecordingUnavailable, SweepRecordings, SyncRecording, TrackRecordingEnded, TrackRecordingStarted,
-    admit, arrive, end, join, meeting, remove, schedule, start_huddle, start_recording, stop_recording, turn_away,
-    withdraw_consent,
+    MeetingId, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded, RecordingResumed,
+    RecordingStarted, RecordingState, RecordingUnavailable, SweepRecordings, SyncRecording, TrackRecordingEnded,
+    TrackRecordingStarted, admit, arrive, end, join, meeting, remove, schedule, start_huddle, start_recording,
+    stop_recording, turn_away, withdraw_consent,
 };
 use serde_json::{Value, json};
 
@@ -323,9 +323,20 @@ async fn a_request_whose_worker_died_is_taken_for_lost_and_asked_again(app: Appl
     assert_eq!(states().await?, ["starting"]);
     app.travel(2.minutes());
     scene.sync(&app).await;
+    assert_eq!(states().await?, ["waiting"]);
+    app.travel(1.minutes());
+    scene.sync(&app).await;
 
-    assert_eq!(states().await?, ["failed", "recording"]);
+    // The same row and the same file: what the lost request may have written stays one track.
+    assert_eq!(states().await?, ["recording"]);
     assert_eq!(scene.recorded(), ["grace"]);
+    assert_eq!(
+        in_room(&scene.room, |room| room.files.clone())
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        1
+    );
     Ok(())
 }
 
@@ -384,7 +395,9 @@ async fn what_nobody_asked_for_is_stopped(app: Application) -> laravel::Result<(
 }
 
 #[laravel::test(app = web::create_app)]
-async fn a_media_server_that_refuses_is_asked_again_and_the_hosts_hear_of_it(app: Application) -> laravel::Result<()> {
+async fn a_media_server_that_refuses_holds_up_nothing_and_is_asked_again_when_due(
+    app: Application,
+) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();
     let _queue = queue::fake();
     let scene = Scene::new().await?;
@@ -396,15 +409,26 @@ async fn a_media_server_that_refuses_is_asked_again_and_the_hosts_hear_of_it(app
     start_recording(scene.id, &scene.ada).await?;
     in_room(&scene.room, |room| room.refuses = Some("record"));
 
-    for _ in 0..2 {
-        app.job(SyncRecording::of(scene.id)).await.assert_failed();
+    // No failed job, and one row per track however often it is asked: each track waits on its own.
+    for _ in 0..3 {
+        scene.sync(&app).await;
     }
-    // A row for each request: the media server may have taken one on and written its file.
-    assert_eq!(states().await?, ["failed", "failed"]);
-    assert_eq!(scene.shown(), Some(Vec::new()));
+    assert_eq!(states().await?, ["waiting", "waiting"]);
+    assert_eq!(in_room(&scene.room, |room| room.requests), 2);
+    assert!(scene.interrupted());
+    broadcasts.assert_broadcasted_where::<RecordingUnavailable>(|told| told.channels.len() == 1);
+    broadcasts.assert_broadcasted_times::<RecordingUnavailable>(1);
+
+    // Back, it is asked only when the track is due, under the same name.
     in_room(&scene.room, |room| room.refuses = None);
     scene.sync(&app).await;
-    assert_eq!(states().await?, ["failed", "failed", "recording", "recording"]);
+    assert_eq!(states().await?, ["waiting", "waiting"]);
+    app.travel(61.seconds());
+    scene.sync(&app).await;
+    assert_eq!(states().await?, ["recording", "recording"]);
+    assert!(!scene.interrupted());
+    broadcasts.assert_broadcasted_times::<RecordingResumed>(1);
+    assert_eq!(in_room(&scene.room, |room| room.files.len()), 2);
 
     // One that breaks off is told to the hosts, and left alone for a while.
     let capture = in_room(&scene.room, |room| room.captures.remove(0));
@@ -415,15 +439,36 @@ async fn a_media_server_that_refuses_is_asked_again_and_the_hosts_hear_of_it(app
         capture.track.as_str()
     );
     report(&app, &broken).await.assert_no_content();
-    broadcasts.assert_broadcasted_where::<RecordingUnavailable>(|told| told.channels.len() == 1);
+    broadcasts.assert_broadcasted_times::<RecordingUnavailable>(2);
     scene.sync(&app).await;
-    assert_eq!(states().await?, ["failed", "failed", "failed", "recording"]);
+    assert_eq!(states().await?, ["failed", "recording"]);
     app.travel(6.minutes());
     scene.sync(&app).await;
-    assert_eq!(
-        states().await?,
-        ["failed", "failed", "failed", "recording", "recording"]
-    );
+    assert_eq!(states().await?, ["failed", "recording", "recording"]);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn tracks_wait_longer_the_more_often_they_were_refused(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let ada = attending(&scene.ada);
+    scene.microphone(ada, "ada");
+    scene.consents(ada).await?;
+    start_recording(scene.id, &scene.ada).await?;
+    in_room(&scene.room, |room| room.refuses = Some("record"));
+
+    let mut asked = Vec::new();
+    for minutes in [1, 2, 5, 15, 15] {
+        scene.sync(&app).await;
+        app.travel((minutes * 60 - 1).seconds());
+        scene.sync(&app).await;
+        asked.push(in_room(&scene.room, |room| room.requests));
+        app.travel(1.seconds());
+    }
+    assert_eq!(asked, [1, 2, 3, 4, 5]);
+    assert_eq!(states().await?, ["waiting"]);
     Ok(())
 }
 

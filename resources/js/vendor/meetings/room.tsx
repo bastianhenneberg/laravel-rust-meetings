@@ -21,6 +21,7 @@ import {
     SpeakerViewIcon,
 } from './icons';
 import {
+    interruptedIn,
     recordedIn,
     RecordingAnswer,
     type RecordingConsent,
@@ -265,7 +266,7 @@ export function MeetingRoom({
 
     return (
         <section aria-label={t('meetings.room.label')} className="@container flex h-full min-h-0 flex-col gap-3">
-            <RecordingNotice recorded={recorded !== null} />
+            <RecordingNotice recorded={recorded !== null} interrupted={interruptedIn(room.metadata)} />
             <div className="flex min-h-0 flex-1 gap-3">
                 <div className="relative min-h-0 flex-1 overflow-y-auto">
                     {recorded && recording && (
