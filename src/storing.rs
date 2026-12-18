@@ -8,6 +8,7 @@
 //! the other deletes its own.
 
 use std::fmt::{self, Write as _};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use laravel::config::filesystems::{DiskConfig, Filesystems};
@@ -620,9 +621,19 @@ fn remove_left_work() -> laravel::Result<()> {
             .file_name()
             .to_str()
             .is_some_and(|name| name.starts_with(WORK_PREFIX));
-        let old = entry.metadata()?.modified()?.elapsed().is_ok_and(|age| age > limit);
-        if is_work && old {
-            std::fs::remove_dir_all(entry.path())?;
+        if !is_work {
+            continue;
+        }
+        // A run that finished meanwhile deleted its folder itself.
+        let removed = entry.metadata().and_then(|found| {
+            if found.modified()?.elapsed().is_ok_and(|age| age > limit) {
+                std::fs::remove_dir_all(entry.path())?;
+            }
+            Ok(())
+        });
+        match removed {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
         }
     }
     Ok(())
