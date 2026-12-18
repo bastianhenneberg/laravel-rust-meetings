@@ -130,6 +130,19 @@ fn fill(input: &mut File, buffer: &mut Vec<u8>) -> std::io::Result<()> {
     Read::take(&mut *input, BLOCK as u64).read_to_end(buffer).map(drop)
 }
 
+/// Why a sealed file can't be read, whenever it is read: it was changed, cut short, or never sealed. Unlike a disk that
+/// can't be read for a moment, reading it again changes nothing.
+#[derive(Debug)]
+pub(crate) struct Damaged(&'static str);
+
+impl fmt::Display for Damaged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Damaged {}
+
 /// A sealed file, opened with its key.
 pub(crate) struct Sealed {
     file: File,
@@ -154,11 +167,11 @@ impl Sealed {
         let mut file = File::open(path)?;
         let mut header = [0; HEADER];
         file.read_exact(&mut header).map_err(|error| match error.kind() {
-            ErrorKind::UnexpectedEof => laravel::Error::msg("a sealed file is cut short"),
+            ErrorKind::UnexpectedEof => laravel::Error::from(Damaged("a sealed file is cut short")),
             _ => error.into(),
         })?;
         if header[..MAGIC.len()] != MAGIC {
-            return Err(laravel::Error::msg("a file isn't sealed"));
+            return Err(Damaged("a file isn't sealed").into());
         }
         let mut prefix = [0; PREFIX];
         prefix.copy_from_slice(&header[MAGIC.len()..]);
@@ -166,7 +179,7 @@ impl Sealed {
         let blocks = sealed.div_ceil(SEALED_BLOCK as u64).max(1);
         let len = sealed
             .checked_sub(blocks * TAG as u64)
-            .ok_or_else(|| laravel::Error::msg("a sealed file is cut short"))?;
+            .ok_or(Damaged("a sealed file is cut short"))?;
         let mut opened = Self {
             file,
             header,
@@ -214,7 +227,7 @@ impl Sealed {
             &self.header,
             &mut block,
         )
-        .map_err(|error| laravel::Error::msg(format!("a sealed file was changed, or its key is another: {error}")))?;
+        .map_err(|_tag_mismatch| Damaged("a sealed file was changed, or its key is another"))?;
         Ok(block)
     }
 
@@ -295,7 +308,17 @@ mod tests {
     }
 
     fn refused(path: &Path, key: &FileKey) -> String {
-        Sealed::open(path, key).unwrap_err().to_string()
+        let error = Sealed::open(path, key).unwrap_err();
+        assert!(error.is::<Damaged>(), "{error}");
+        error.to_string()
+    }
+
+    #[test]
+    fn a_file_that_isnt_there_is_not_damaged() {
+        let folder = folder("not-there");
+        let error = Sealed::open(&folder.join("sealed"), &FileKey::generate().unwrap()).unwrap_err();
+        assert!(!error.is::<Damaged>(), "{error}");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

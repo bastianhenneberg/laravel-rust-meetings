@@ -18,7 +18,7 @@ use laravel_rust_meetings::{
 use serde_json::json;
 
 use crate::common::{assert_invalid, searches_what_the_test_wrote};
-use crate::kept::{fake_mixer, files};
+use crate::kept::{damage, fake_mixer, files};
 use crate::scene::{Scene, attending};
 use crate::web::{Heard, INBOX, STORE, User, fake_disks, hears, in_room, report, send, transcribed};
 
@@ -205,6 +205,27 @@ async fn tracks() -> laravel::Result<Vec<(Option<String>, bool)>> {
 
 fn track(state: &str, keeps_sound: bool) -> (Option<String>, bool) {
     (Some(state.to_owned()), keeps_sound)
+}
+
+/// Whether the transcript is ready: no part of it waits to be written down any more.
+async fn is_ready() -> laravel::Result<bool> {
+    db::table("meeting_transcripts")
+        .filter(col("ready_at").is_not_null())
+        .exists()
+        .await
+}
+
+async fn missing_parts() -> laravel::Result<Vec<i32>> {
+    db::table("meeting_transcripts").pluck("missing_parts").await
+}
+
+/// The file the media server writes Grace's track into, which she recorded for the transcript alone.
+async fn grace_file(column: &str) -> laravel::Result<String> {
+    let file: Option<String> = db::table("meeting_recording_tracks")
+        .filter(col("keeps_sound").eq(false))
+        .value(column)
+        .await?;
+    Ok(file.unwrap_or_default())
 }
 
 pub const ADA_SAYS: [(u64, u64, &str); 2] = [(1000, 2000, "Hallo zusammen"), (13_000, 14_000, "Dann fangen wir an")];
@@ -603,7 +624,7 @@ async fn an_empty_track_is_missing_from_the_transcript_without_a_run(app: Applic
     assert_eq!(missing, [1]);
     events.assert_dispatched_where::<TranscriptPartFailed>(|failed| failed.attendee == attending(&written.scene.grace));
     events.assert_dispatched_where::<TranscriptReady>(|ready| ready.missing_parts == 1);
-    // The empty file starts no run again: once Grace's settled track is cleared away, the sweep finds nothing to do.
+    // The empty file starts no run again: it went with her lost track, and the sweep finds nothing to do.
     app.job(StoreRecordings::of(written.scene.id)).await.assert_succeeded();
     let stores = queue.pushed::<StoreRecordings>().len();
     app.travel(10.minutes());
@@ -755,6 +776,23 @@ async fn a_consent_withdrawn_while_it_is_written_down_ends_the_run_without_a_lin
     let names: Vec<String> = lines().await?.into_iter().map(|line| line.1).collect();
     assert_eq!(names, ["Ada", "Ada"]);
     assert_eq!(tracks().await?[0], track("done", true));
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_track_whose_seal_broke_on_the_disk_is_given_up_without_another_try(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    damage(&grace_file("sealed_file").await?).await?;
+
+    written.transcribes(&app).await.assert_succeeded();
+
+    assert_eq!(tracks().await?, [track("done", true), track("failed", false)]);
+    assert_eq!(missing_parts().await?, [1]);
+    assert!(is_ready().await?);
+    events.assert_dispatched_where::<TranscriptReady>(|ready| ready.missing_parts == 1);
     Ok(())
 }
 

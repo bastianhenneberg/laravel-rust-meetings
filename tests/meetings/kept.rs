@@ -2,7 +2,7 @@
 //! delete it, and that it goes when its time is up or someone withdraws.
 
 use laravel::broadcast;
-use laravel::db::{self, col};
+use laravel::db::{self, col, values};
 use laravel::event;
 use laravel::process::{self, Invocation};
 use laravel::queue;
@@ -48,6 +48,15 @@ pub fn fake_mixer() -> process::ProcessFake {
         }
         "".into()
     })
+}
+
+/// Changes the last byte of the sealed file `file` on the store disk, as a failing disk would.
+pub async fn damage(file: &str) -> laravel::Result<()> {
+    let mut bytes = storage::disk(STORE)?.get(file).await?.to_vec();
+    if let Some(last) = bytes.last_mut() {
+        *last ^= 1;
+    }
+    storage::disk(STORE)?.put(file, bytes).await.map(drop)
 }
 
 /// A recording Ada made of herself and Grace while both were in the room, stopped and kept. Alan, who takes part too,
@@ -541,6 +550,7 @@ async fn an_empty_file_is_lost_and_the_rest_is_mixed_without_a_run_again(app: Ap
 
     assert_eq!(states().await?, ["stored", "lost"]);
     events.assert_dispatched_where::<TrackLost>(|lost| lost.attendee == attending(&kept.scene.grace));
+    assert_eq!(files(INBOX).await?, Vec::<String>::new(), "the empty file goes with it");
     assert_eq!(kept.listens(&app, &kept.scene.ada).await.text(), "sound of ada;");
     let listed = send(
         &app,
@@ -598,6 +608,60 @@ async fn a_track_that_cant_be_read_is_lost_and_the_rest_is_mixed(app: Applicatio
     .await;
     assert_eq!(listed.json()[0]["state"], "ready");
     assert_eq!(listed.json()[0]["missing_parts"], true);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_track_whose_seal_broke_on_the_disk_is_lost_but_kept_and_tried_no_more(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let kept = Kept::new(&app).await?;
+    let sealed: Vec<String> = db::table("meeting_recording_tracks")
+        .order_by("id")
+        .pluck("sealed_file")
+        .await?;
+    damage(&sealed[1]).await?;
+    // A withdrawal, say, asks for a new mix.
+    db::table("meeting_recordings")
+        .update(values! { needs_mix: true })
+        .await?;
+
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+
+    assert_eq!(states().await?, ["stored", "lost"]);
+    events.assert_dispatched_where::<TrackLost>(|lost| lost.attendee == attending(&kept.scene.grace));
+    let still: Vec<Option<String>> = db::table("meeting_recording_tracks")
+        .order_by("id")
+        .pluck("sealed_file")
+        .await?;
+    assert_eq!(still[1].as_deref(), Some(sealed[1].as_str()), "its file and key stay");
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+    assert_eq!(kept.listens(&app, &kept.scene.ada).await.text(), "sound of ada;");
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/meetings/{}/recordings", kept.scene.id),
+        Some(&kept.scene.ada),
+        None,
+    )
+    .await;
+    assert_eq!(listed.json()[0]["state"], "ready");
+    assert_eq!(listed.json()[0]["missing_parts"], true);
+
+    // Nothing reads it again, and nothing deletes it before its recording goes.
+    let runs = kept.mixer.ran().len();
+    app.travel(2.hours());
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+    assert_eq!(kept.mixer.ran().len(), runs);
+    assert!(kept.kept_files().await?.contains(&sealed[1]));
+    app.travel(30.days());
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+    assert_eq!(kept.kept_files().await?, Vec::<String>::new());
     Ok(())
 }
 
@@ -739,7 +803,8 @@ async fn recordings_kept_on_two_disks_in_one_folder_stop_the_start() {
     }
 }
 
-// The database itself refuses a stored track without its encrypted file, and a file on a track that isn't stored.
+// The database itself refuses a stored track without its encrypted file, and a file on a track that was never stored;
+// a lost one may keep the file whose seal broke.
 #[laravel::test(app = crate::web::create_app)]
 async fn a_track_is_stored_exactly_when_it_names_its_encrypted_file(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
@@ -751,8 +816,15 @@ async fn a_track_is_stored_exactly_when_it_names_its_encrypted_file(app: Applica
     let without_file =
         db::transaction(async |_| track().update(db::values! { sealed_file: None::<String> }).await).await;
     assert!(without_file.is_err(), "a stored track without its file");
-    let file_but_lost = db::transaction(async |_| track().update(db::values! { state: "lost" }).await).await;
-    assert!(file_but_lost.is_err(), "a lost track with a file");
+    let file_but_failed = db::transaction(async |_| track().update(db::values! { state: "failed" }).await).await;
+    assert!(file_but_failed.is_err(), "a failed track with a file");
+    let lost_without_file = db::transaction(async |_| {
+        track()
+            .update(db::values! { state: "lost", sealed_file: None::<String> })
+            .await
+    })
+    .await;
+    assert!(lost_without_file.is_err(), "a lost track with a key but no file");
 
     assert_eq!(track().value::<String>("state").await?.unwrap(), "stored");
     assert!(track().value::<String>("sealed_file").await?.is_some());

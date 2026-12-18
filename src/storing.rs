@@ -27,7 +27,7 @@ use crate::MeetingId;
 use crate::events::{RecordingDeleted, TrackLost};
 use crate::locking::{ATTEMPTS, locked, now};
 use crate::recordings::{RecordingId, TrackState};
-use crate::sealing::{FileKey, Sealed, seal};
+use crate::sealing::{Damaged, FileKey, Sealed, seal};
 use crate::transcribing::{self, TranscriptState};
 
 /// How many days a recording is kept after it ended: from 1 to 365.
@@ -291,13 +291,18 @@ async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
 
 /// Takes the file of `track` into the store. A file that hasn't arrived yet is left to the next run, which
 /// [`SweepRecordings`](crate::SweepRecordings) starts; one that hasn't in time, the track is lost for, until it comes.
-/// An empty file is no more than none: the media server leaves one for a track it got no sound for.
+/// An empty file is no more than none: the media server leaves one for a track
+/// it got no sound for, and it goes once the track is lost.
 async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
     let plain = store.inbox_path(&track.file)?;
     if !arrived(&plain).await? {
         let arriving = now()? - ARRIVING_SECONDS.seconds();
-        if track.state == TrackState::Ended && track.ended_at.is_none_or(|ended| ended <= arriving) {
+        let overdue = track.state == TrackState::Ended && track.ended_at.is_none_or(|ended| ended <= arriving);
+        if overdue {
             lost(id, track).await?;
+        }
+        if overdue || track.state == TrackState::Lost {
+            remove_empty(&plain).await?;
         }
         return Ok(());
     }
@@ -506,13 +511,13 @@ async fn mix(id: MeetingId, recording: RecordingId, store: &RecordingStore) -> l
             // A track was withdrawn and its file deleted while it was read: the run that did mixes again.
             Err(_) if stored_tracks(recording).await? != ids => return Ok(()),
             Err(error) => {
-                let unreadable = unreadable(&tracks, store).await?;
-                if unreadable.is_empty() {
+                let broken = broken(&tracks, store).await?;
+                if broken.is_empty() {
                     return Err(error);
                 }
                 // Mixed again, they would break each run: their sound is lost, and the others' is mixed without it.
-                for track in unreadable {
-                    lost_in_store(id, track, store).await?;
+                for (track, loss) in broken {
+                    lost_in_store(id, track, loss, store).await?;
                 }
                 return StoreRecordings::of(id).dispatch().await.map(drop);
             }
@@ -611,12 +616,33 @@ pub(crate) fn mix_filter(offsets: &[i64]) -> String {
     )
 }
 
-/// The tracks among `tracks` that ffmpeg can't read on their own, such as a file the media server broke off mid-block.
-async fn unreadable<'a>(tracks: &'a [StoredTrack], store: &RecordingStore) -> laravel::Result<Vec<&'a StoredTrack>> {
+/// Why the stored file of a track can't be mixed, whenever it is tried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loss {
+    /// Its seal holds, but ffmpeg can't read the sound in it, such as a file the media server broke off mid-block: the
+    /// file is deleted.
+    Unreadable,
+    /// Its seal is broken: the file was changed or cut on the disk. It stays, for whoever looks into the disk, until
+    /// its recording is deleted.
+    Damaged,
+}
+
+/// The tracks among `tracks` that can't be read on their own, and why.
+async fn broken<'a>(
+    tracks: &'a [StoredTrack],
+    store: &RecordingStore,
+) -> laravel::Result<Vec<(&'a StoredTrack, Loss)>> {
     let work = WorkFolder::new()?;
-    let mut unreadable = Vec::new();
+    let mut broken = Vec::new();
     for (index, track) in tracks.iter().enumerate() {
-        let plain = unsealed(track, index, &work, store).await?;
+        let plain = match unsealed(track, index, &work, store).await {
+            Ok(plain) => plain,
+            Err(error) if error.is::<Damaged>() => {
+                broken.push((track, Loss::Damaged));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         let read = Process::new([
             store.ffmpeg.clone(),
             "-nostdin".to_owned(),
@@ -633,14 +659,14 @@ async fn unreadable<'a>(tracks: &'a [StoredTrack], store: &RecordingStore) -> la
         .await?;
         remove(&plain).await?;
         if !read.successful() {
-            unreadable.push(track);
+            broken.push((track, Loss::Unreadable));
         }
     }
-    Ok(unreadable)
+    Ok(broken)
 }
 
-/// Keeps that the stored file of `track` holds no sound that can be read, and deletes it.
-async fn lost_in_store(id: MeetingId, track: &StoredTrack, store: &RecordingStore) -> laravel::Result<()> {
+/// Keeps that the stored file of `track` holds no sound that can be read, and deletes it when it is unreadable.
+async fn lost_in_store(id: MeetingId, track: &StoredTrack, loss: Loss, store: &RecordingStore) -> laravel::Result<()> {
     let track_id = track.id;
     let changed = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked(id).await?;
@@ -653,10 +679,14 @@ async fn lost_in_store(id: MeetingId, track: &StoredTrack, store: &RecordingStor
         let Some(kept) = kept else {
             return Ok(false);
         };
-        db::table("meeting_recording_tracks")
-            .filter(col("id").eq(track_id))
-            .update(values! { state: TrackState::Lost, sealed_file: None::<String>, key: None::<String> })
-            .await?;
+        let row = db::table("meeting_recording_tracks").filter(col("id").eq(track_id));
+        match loss {
+            Loss::Unreadable => {
+                row.update(values! { state: TrackState::Lost, sealed_file: None::<String>, key: None::<String> })
+                    .await?
+            }
+            Loss::Damaged => row.update(values! { state: TrackState::Lost }).await?,
+        };
         needs_mix(kept.recording_id).await?;
         transcribing::not_transcribed(id, track_id, kept.recording_id, true).await?;
         if let Some(attendee) = crate::consents::attendee_of(kept.consent_id).await? {
@@ -671,7 +701,7 @@ async fn lost_in_store(id: MeetingId, track: &StoredTrack, store: &RecordingStor
         Ok(true)
     })
     .await?;
-    if changed {
+    if changed && loss == Loss::Unreadable {
         remove(&store.store_path(&track.sealed_file)?).await?;
     }
     Ok(())
@@ -1025,6 +1055,18 @@ async fn arrived(path: &Path) -> laravel::Result<bool> {
         Ok(file) => Ok(file.len() > 0),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
+    })
+    .await?
+    .map_err(Into::into)
+}
+
+/// Deletes the file at `path` when it is empty.
+async fn remove_empty(path: &Path) -> laravel::Result<()> {
+    let path = path.to_owned();
+    task::spawn_blocking(move || match std::fs::metadata(&path) {
+        Ok(file) if file.len() == 0 => std::fs::remove_file(&path),
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     })
     .await?
     .map_err(Into::into)

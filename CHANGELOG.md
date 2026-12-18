@@ -44,7 +44,10 @@ All notable changes to this crate are documented here. The format follows
 
 - A track the media server left empty, or whose sound ffmpeg can't read, no longer fails every mix of its recording
   again and again: it is lost like a file that never came, the others are mixed, the recording shows that a part is
-  missing, and its part of the transcript counts as missing.
+  missing, and its part of the transcript counts as missing. The empty file goes at once.
+- A sealed file whose seal broke on the disk no longer fails every mix, or a transcript five times: its track is lost
+  at once, without another try, and the file stays until its recording is deleted. The migration
+  `keep_damaged_track_files` lets a lost track keep its file and key.
 
 ## 0.5.0 – 2026-12-18
 

@@ -606,6 +606,6 @@ async fn back_to_before_recordings() -> laravel::Result<()> {
         )
         .delete()
         .await?;
-    assert_eq!(forgotten, 13);
+    assert_eq!(forgotten, 14);
     Ok(())
 }

@@ -26,7 +26,7 @@ use crate::events::TranscriptPartFailed;
 use crate::locking::{ATTEMPTS, locked_if_there, now};
 use crate::media::Media;
 use crate::recordings::{RecordingId, TrackState};
-use crate::sealing::{FileKey, Sealed};
+use crate::sealing::{Damaged, FileKey, Sealed};
 use crate::storing::StoreRecordings;
 use crate::transcripts::{self, MAX_LINE_CHARS, TranscriptId};
 
@@ -336,6 +336,11 @@ impl TranscribeTrack {
             }
             Err(TranscriberError::Unreadable(reason)) => {
                 laravel::report(laravel::Error::msg(format!("a track can't be written down: {reason}")));
+                give_up(track.meeting_id, track.id).await
+            }
+            // Another try reads the same broken seal: the transcript misses the track at once.
+            Err(TranscriberError::Failed(error)) if error.is::<Damaged>() => {
+                laravel::report(error);
                 give_up(track.meeting_id, track.id).await
             }
             Err(TranscriberError::Failed(error)) => Err(error),
