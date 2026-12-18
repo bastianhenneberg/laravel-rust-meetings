@@ -84,9 +84,24 @@ pub(crate) fn seal(source: &Path, target: &Path, key: &FileKey) -> laravel::Resu
     let stream = key.stream(prefix);
 
     let partial = target.with_extension("partial");
+    let written = write_sealed(source, &partial, &header, &stream);
+    if written.is_err() {
+        drop(std::fs::remove_file(&partial));
+    }
+    written?;
+    std::fs::rename(&partial, target)?;
+    Ok(())
+}
+
+fn write_sealed(
+    source: &Path,
+    partial: &Path,
+    header: &[u8; HEADER],
+    stream: &StreamBE32<Aes256Gcm>,
+) -> laravel::Result<()> {
     let mut input = File::open(source)?;
-    let mut output = File::create(&partial)?;
-    output.write_all(&header)?;
+    let mut output = File::create(partial)?;
+    output.write_all(header)?;
     let mut block = Vec::with_capacity(SEALED_BLOCK);
     let mut next = Vec::with_capacity(BLOCK);
     let mut position: u32 = 0;
@@ -94,7 +109,7 @@ pub(crate) fn seal(source: &Path, target: &Path, key: &FileKey) -> laravel::Resu
     loop {
         fill(&mut input, &mut next)?;
         let last = next.is_empty();
-        StreamPrimitive::encrypt_in_place(&stream, position, last, &header, &mut block)
+        StreamPrimitive::encrypt_in_place(stream, position, last, header, &mut block)
             .map_err(|error| laravel::Error::msg(format!("a block can't be sealed: {error}")))?;
         output.write_all(&block)?;
         if last {
@@ -106,8 +121,6 @@ pub(crate) fn seal(source: &Path, target: &Path, key: &FileKey) -> laravel::Resu
             .ok_or_else(|| laravel::Error::msg("a file is too long to be sealed"))?;
     }
     output.sync_all()?;
-    drop(output);
-    std::fs::rename(&partial, target)?;
     Ok(())
 }
 

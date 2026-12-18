@@ -5,8 +5,9 @@
 //! One job, [`StoreRecordings`], brings the files of a meeting in line with its rows, after every change and when the
 //! sweep finds work left: it may run twice at once, late, or again after a failure, and ends with the same result.
 //! Each run encrypts into a file of its own name, and only the run that finds the track still waiting keeps its file;
-//! the other deletes its own.
+//! the other deletes its own. What a crash leaves behind, the daily prune deletes.
 
+use std::collections::HashSet;
 use std::fmt::{self, Write as _};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use laravel::prelude::*;
 use laravel::process::Process;
 use laravel::queue::{Queueable, job};
 use laravel::storage;
+use laravel::stream::TryStreamExt;
 use laravel::task;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Member;
@@ -214,9 +216,10 @@ impl StoreRecordings {
         };
         let id = self.meeting_id;
         for track in tracks_to_keep(id).await? {
-            match track.state {
-                TrackState::Ended => take(id, &track, store).await?,
-                _ => forget_track(id, &track, store).await?,
+            if track.withdrawn_at.is_some() {
+                forget_track(id, &track, store).await?;
+            } else {
+                take(id, &track, store).await?;
             }
         }
         for recording in recordings_to_mix(id).await? {
@@ -226,8 +229,11 @@ impl StoreRecordings {
     }
 }
 
-/// The tracks of the meeting `id` with work to do: ended ones whose file waits to be taken, and withdrawn ones whose
-/// file is kept or was lost.
+/// The states of a track whose file is still to be taken: ended, or taken for lost and arriving late after all.
+const TAKEN_FROM: [TrackState; 2] = [TrackState::Ended, TrackState::Lost];
+
+/// The tracks of the meeting `id` with work to do: ones whose file waits to be taken, and withdrawn ones whose files
+/// are to be deleted.
 async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
     let recordings = db::table("meeting_recordings")
         .select(["id"])
@@ -235,7 +241,7 @@ async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
     db::table("meeting_recording_tracks")
         .filter(col("recording_id").is_in(recordings))
         .filter(
-            col("state").eq(TrackState::Ended)
+            col("state").is_in(TAKEN_FROM)
                 | (col("withdrawn_at").is_not_null()
                     & col("state").is_in([TrackState::Stored, TrackState::Failed, TrackState::Lost])),
         )
@@ -244,21 +250,15 @@ async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
         .await
 }
 
-/// Takes the file of the ended `track` into the store, or deletes it when it was withdrawn. A file that hasn't arrived
-/// yet is left to the next run, which [`SweepRecordings`](crate::SweepRecordings) starts.
+/// Takes the file of `track` into the store. A file that hasn't arrived yet is left to the next run, which
+/// [`SweepRecordings`](crate::SweepRecordings) starts; one that hasn't in time, the track is lost for, until it comes.
 async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
     let plain = store.inbox_path(&track.file)?;
-    if track.withdrawn_at.is_some() {
-        remove(&plain).await?;
-        forget_track(id, track, store).await?;
-        return Ok(());
-    }
     if !exists(&plain).await? {
         let arriving = now()? - ARRIVING_SECONDS.seconds();
-        if track.ended_at.is_some_and(|ended| ended > arriving) {
-            return Ok(());
+        if track.state == TrackState::Ended && track.ended_at.is_none_or(|ended| ended <= arriving) {
+            lost(id, track).await?;
         }
-        lost(id, track).await?;
         return Ok(());
     }
     let key = FileKey::generate()?;
@@ -274,7 +274,11 @@ async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> larav
     .await?;
     if let Err(error) = sealing {
         // Another run took the file and deleted it while this one read it.
-        return if still_to_take(track.id).await? { Err(error) } else { Ok(()) };
+        return if still_to_take(track.id).await? {
+            Err(error)
+        } else {
+            Ok(())
+        };
     }
     let encrypted_key = laravel::crypt::encrypt_string(&key.to_text())?;
     let (track_id, recording_id, kept_as) = (track.id, track.recording_id, name.clone());
@@ -282,7 +286,7 @@ async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> larav
         locked(id).await?;
         let changed = db::table("meeting_recording_tracks")
             .filter(col("id").eq(track_id))
-            .filter(col("state").eq(TrackState::Ended))
+            .filter(col("state").is_in(TAKEN_FROM))
             .filter(col("withdrawn_at").is_null())
             .update(values! {
                 state: TrackState::Stored,
@@ -304,10 +308,41 @@ async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> larav
     remove(&plain).await
 }
 
+/// The meetings with a track that was taken for lost and whose file arrived after all.
+pub(crate) async fn meetings_with_late_files(store: &RecordingStore) -> laravel::Result<Vec<MeetingId>> {
+    #[derive(FromRow)]
+    struct LostTrack {
+        recording_id: RecordingId,
+        file: String,
+    }
+    let lost: Vec<LostTrack> = db::table("meeting_recording_tracks")
+        .select(["recording_id", "file"])
+        .filter(col("state").eq(TrackState::Lost))
+        .filter(col("withdrawn_at").is_null())
+        .get()
+        .await?;
+    let mut arrived = Vec::new();
+    for track in lost {
+        if exists(&store.inbox_path(&track.file)?).await? {
+            arrived.push(track.recording_id);
+        }
+    }
+    if arrived.is_empty() {
+        return Ok(Vec::new());
+    }
+    db::table("meeting_recordings")
+        .select(["meeting_id"])
+        .distinct()
+        .filter(col("id").is_in(arrived))
+        .order_by(col("meeting_id").asc())
+        .pluck("meeting_id")
+        .await
+}
+
 async fn still_to_take(track: i64) -> laravel::Result<bool> {
     let left = db::table("meeting_recording_tracks")
         .filter(col("id").eq(track))
-        .filter(col("state").eq(TrackState::Ended))
+        .filter(col("state").is_in(TAKEN_FROM))
         .filter(col("withdrawn_at").is_null())
         .count()
         .await?;
@@ -341,8 +376,10 @@ async fn lost(id: MeetingId, track: &KeptTrack) -> laravel::Result<()> {
     .await
 }
 
-/// Deletes the file of the withdrawn `track` and its row; the recording is mixed anew.
+/// Deletes the files of the withdrawn `track`, the one it was recorded into as well, and its row; the recording is
+/// mixed anew.
 async fn forget_track(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
+    remove(&store.inbox_path(&track.file)?).await?;
     if let Some(sealed) = &track.sealed_file {
         remove(&store.store_path(sealed)?).await?;
     }
@@ -648,8 +685,10 @@ struct DueRecording {
 /// How many recordings the daily prune deletes per query.
 const PRUNED_AT_ONCE: u64 = 100;
 
-/// Deletes every recording whose time is up, once a day: its files, their keys and its rows. The consents and their
-/// history stay, as the proof of what was recorded and why.
+/// Deletes every recording whose time is up, once a day: its files, their keys and its rows.
+///
+/// The consents and their history stay, as the proof of what was recorded and why. Then it deletes what no row keeps
+/// any more.
 #[derive(Clone, Debug, Default, Queueable)]
 #[non_exhaustive]
 pub struct PruneRecordings;
@@ -676,7 +715,7 @@ impl PruneRecordings {
                 .get()
                 .await?;
             if recordings.is_empty() {
-                return Ok(());
+                return remove_left_files(store).await;
             }
             for recording in recordings {
                 delete(recording.meeting_id, recording.id, None, store).await?;
@@ -687,6 +726,8 @@ impl PruneRecordings {
 
 /// Deletes the recording `recording` of the meeting `id` with all its files, keys and rows; `by` is the host who did,
 /// nobody when its time was up.
+///
+/// The files go once the rows are gone: a mix that finishes meanwhile finds its recording gone and deletes its own file.
 pub(crate) async fn delete(
     id: MeetingId,
     recording: RecordingId,
@@ -698,27 +739,18 @@ pub(crate) async fn delete(
         file: String,
         sealed_file: Option<String>,
     }
-    let tracks: Vec<FileRow> = db::table("meeting_recording_tracks")
-        .select(["file", "sealed_file"])
-        .filter(col("recording_id").eq(recording))
-        .get()
-        .await?;
-    for track in &tracks {
-        match &track.sealed_file {
-            Some(sealed) => remove(&store.store_path(sealed)?).await?,
-            None => remove(&store.inbox_path(&track.file)?).await?,
-        }
-    }
-    let mix: Option<MixRow> = db::table("meeting_recordings")
-        .select(["mix_file"])
-        .filter(col("id").eq(recording))
-        .first()
-        .await?;
-    if let Some(file) = mix.and_then(|mix| mix.mix_file) {
-        remove(&store.store_path(&file)?).await?;
-    }
-    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+    let (tracks, mix) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked(id).await?;
+        let tracks: Vec<FileRow> = db::table("meeting_recording_tracks")
+            .select(["file", "sealed_file"])
+            .filter(col("recording_id").eq(recording))
+            .get()
+            .await?;
+        let mix: Option<MixRow> = db::table("meeting_recordings")
+            .select(["mix_file"])
+            .filter(col("id").eq(recording))
+            .first()
+            .await?;
         db::table("meeting_recording_tracks")
             .filter(col("recording_id").eq(recording))
             .delete()
@@ -736,15 +768,80 @@ pub(crate) async fn delete(
             .dispatch()
             .await?;
         }
-        Ok(())
+        Ok((tracks, mix.and_then(|mix| mix.mix_file)))
     })
     .await?;
-    let folder = store.store_path(&recording.get().to_string())?;
-    task::spawn_blocking(move || match std::fs::remove_dir(&folder) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+    for track in &tracks {
+        remove(&store.inbox_path(&track.file)?).await?;
+        if let Some(sealed) = &track.sealed_file {
+            remove(&store.store_path(sealed)?).await?;
+        }
+    }
+    if let Some(file) = mix {
+        remove(&store.store_path(&file)?).await?;
+    }
+    remove_folder(store.store_path(&recording.get().to_string())?).await
+}
+
+/// Deletes the folder at `path` when it is empty; one with a file a run still writes, the daily prune deletes later.
+async fn remove_folder(path: PathBuf) -> laravel::Result<()> {
+    task::spawn_blocking(move || match std::fs::remove_dir(&path) {
+        Err(error) if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty) => Err(error),
         _ => Ok(()),
     })
-    .await??;
+    .await?
+    .map_err(Into::into)
+}
+
+/// How old a file is when the daily prune takes it for left behind: no run takes this long.
+const LEFT_AFTER_HOURS: i64 = 1;
+
+/// Deletes the files no row keeps, once they are an hour old: plain ones of tracks that were withdrawn, failed, or
+/// kept by a run that crashed before it deleted them; encrypted ones a crashed run left half written or beside; and
+/// the folders this leaves empty.
+async fn remove_left_files(store: &RecordingStore) -> laravel::Result<()> {
+    let mut waiting = TrackState::OPEN.to_vec();
+    waiting.extend(TAKEN_FROM);
+    let plain: HashSet<String> = db::table("meeting_recording_tracks")
+        .filter(col("state").is_in(waiting))
+        .filter(col("withdrawn_at").is_null())
+        .pluck::<String>("file")
+        .await?
+        .into_iter()
+        .collect();
+    remove_unkept(&store.inbox, &plain).await?;
+    let mut sealed: HashSet<String> = db::table("meeting_recording_tracks")
+        .filter(col("sealed_file").is_not_null())
+        .pluck::<String>("sealed_file")
+        .await?
+        .into_iter()
+        .collect();
+    sealed.extend(
+        db::table("meeting_recordings")
+            .filter(col("mix_file").is_not_null())
+            .pluck::<String>("mix_file")
+            .await?,
+    );
+    remove_unkept(&store.store, &sealed).await?;
+    let folders: Vec<String> = storage::disk(&store.store)?.directories("").try_collect().await?;
+    for folder in folders {
+        remove_folder(store.store_path(&folder)?).await?;
+    }
+    Ok(())
+}
+
+async fn remove_unkept(disk: &str, kept: &HashSet<String>) -> laravel::Result<()> {
+    let disk = storage::disk(disk)?;
+    let left = now()? - LEFT_AFTER_HOURS.hours();
+    let files: Vec<String> = disk.all_files("").try_collect().await?;
+    for file in files.iter().filter(|file| !kept.contains(*file)) {
+        let Some(modified) = disk.last_modified(file).await? else {
+            continue;
+        };
+        if Timestamp::try_from(modified)? < left {
+            disk.delete(file).await?;
+        }
+    }
     Ok(())
 }
 

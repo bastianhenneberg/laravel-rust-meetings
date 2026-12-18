@@ -179,8 +179,10 @@ providers.add(MeetingsServiceProvider::on(livekit).keeping_recordings(store));
   the plain one: AES-256-GCM in the STREAM construction (RustCrypto's aead-stream), in blocks of 64 KiB, so that a
   player reads from any point and a changed, swapped or missing block is refused. The key is kept in the database,
   encrypted with the application's `APP_KEY`. A file that isn't there yet is fetched by the next sweep; one that still
-  hasn't come two minutes after its track ended is marked lost, and the hosts hear `TrackLost`. No job puts itself back
-  on the queue, so an application on the `sync` queue doesn't wait in a loop.
+  hasn't come two minutes after its track ended is marked lost, and the hosts hear `TrackLost`; if it comes after all,
+  the sweep keeps it then. No job puts itself back on the queue, so an application on the `sync` queue doesn't wait in
+  a loop. Two runs at once each seal into a file of their own, and only the one that finds the track still waiting
+  keeps it. What a crashed run leaves behind, plain or sealed, the daily prune deletes once it is an hour old.
 - **One mix to listen to.** Once every track of a recording is kept, ffmpeg mixes them, each at the time it started,
   into one Ogg Opus file (64 kbit/s, mono), sealed the same way. `mixing_with(path)` names the program; the mix runs in
   a folder only the application may read, which is deleted afterwards. A withdrawal mixes anew.

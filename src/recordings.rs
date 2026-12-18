@@ -29,7 +29,7 @@ use crate::media::{Capture, CaptureId, CaptureState, Media, Microphone, Recorded
 use crate::messages::{MEETING_NOT_STARTED, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP};
 use crate::refused::{not_now, refused};
 use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
-use crate::storing::StoreRecordings;
+use crate::storing::{StoreRecordings, meetings_with_late_files};
 use crate::{Attendee, Consented, MeetingAccount, MeetingId};
 
 /// The key of a recording of a meeting.
@@ -932,7 +932,8 @@ async fn attendee_of(track: &TrackRow) -> laravel::Result<Option<Attendee>> {
 /// Runs [`SyncRecording`] for every meeting that is recorded or has an open track every five minutes: what a lost
 /// report of the media server or a failure left behind is put right.
 ///
-/// [`StoreRecordings`] runs as well for every meeting with files left to keep, delete or mix.
+/// [`StoreRecordings`] runs as well for every meeting with files left to keep, delete or mix, a file that arrived after
+/// its track was taken for lost included.
 ///
 /// A track whose recording stopped a day ago and that the media server still can't be asked about counts as failed.
 #[derive(Clone, Debug, Default, Queueable)]
@@ -941,7 +942,7 @@ pub struct SweepRecordings;
 
 #[job(name = "meetings.sweep_recordings", tries = 1)]
 impl SweepRecordings {
-    async fn handle(self) -> laravel::Result<()> {
+    async fn handle(self, media: Inject<Media>) -> laravel::Result<()> {
         let open = db::table("meeting_recording_tracks")
             .select(["recording_id"])
             .filter(col("state").is_in(TrackState::OPEN));
@@ -964,7 +965,13 @@ impl SweepRecordings {
                 SyncRecording::of(meeting_id).dispatch().await?;
             }
         }
-        for meeting_id in meetings_with_files_to_keep().await? {
+        let mut keeping = meetings_with_files_to_keep().await?;
+        if let Some(store) = media.store() {
+            keeping.extend(meetings_with_late_files(store).await?);
+            keeping.sort_unstable();
+            keeping.dedup();
+        }
+        for meeting_id in keeping {
             StoreRecordings::of(meeting_id).dispatch().await?;
         }
         Ok(())

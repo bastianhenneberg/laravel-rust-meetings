@@ -329,6 +329,28 @@ async fn a_host_deletes_a_recording_with_every_file_and_row(app: Application) ->
 }
 
 #[laravel::test(app = crate::web::create_app)]
+async fn a_mix_written_while_its_recording_is_deleted_is_left_to_the_prune(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let late = format!("{}/mix-late.sealed", kept.recording.get());
+    storage::disk(STORE)?.put(&late, "a mix that finished just now").await?;
+
+    kept.deletes(&app, Some(&kept.scene.ada)).await.assert_no_content();
+    assert_eq!(kept.kept_files().await?, [late]);
+
+    app.travel(2.hours());
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+    assert_eq!(kept.kept_files().await?, Vec::<String>::new());
+    assert!(
+        !storage::disk(STORE)?
+            .directory_exists(&kept.recording.get().to_string())
+            .await?
+    );
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
 async fn a_running_recording_isnt_deleted(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
@@ -480,6 +502,10 @@ async fn recordings_are_deleted_when_their_time_is_up(app: Application) -> larav
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
     let kept = Kept::new(&app).await?;
+    // A run crashed after it kept Ada's track, before it deleted her plain file.
+    storage::disk(INBOX)?
+        .put(&file_of("stored").await?, "sound of ada;")
+        .await?;
 
     app.travel(29.days());
     app.job(PruneRecordings::default()).await.assert_succeeded();
@@ -542,6 +568,90 @@ async fn recordings_kept_on_a_disk_that_isnt_there_stop_the_start() {
     .to_string();
 
     assert!(error.contains("the disk `nowhere`, which isn't configured"), "{error}");
+}
+
+async fn file_of(state: &str) -> laravel::Result<String> {
+    Ok(db::table("meeting_recording_tracks")
+        .filter(col("state").eq(state))
+        .value::<String>("file")
+        .await?
+        .unwrap())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_file_that_comes_after_its_track_was_lost_is_kept_after_all(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let kept = Kept::leaving_out(&app, &["grace"]).await?;
+    app.travel(3.minutes());
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+    assert_eq!(states().await?, ["stored", "lost"]);
+
+    let late = file_of("lost").await?;
+    storage::disk(INBOX)?.put(&late, "sound of grace;").await?;
+    let stores = queue.pushed::<StoreRecordings>().len();
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    queue.assert_pushed_times::<StoreRecordings>(stores + 1);
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+
+    assert_eq!(states().await?, ["stored", "stored"]);
+    assert_eq!(files(INBOX).await?, Vec::<String>::new(), "kept encrypted, not plain");
+    assert_eq!(
+        kept.listens(&app, &kept.scene.ada).await.text(),
+        "sound of ada;sound of grace;"
+    );
+
+    withdraw_consent(kept.scene.id, attending(&kept.scene.grace), ConsentKind::Recording).await?;
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+    assert_eq!(states().await?, ["stored"]);
+    assert_eq!(kept.kept_files().await?.len(), 2, "Ada's track and the mix of it");
+    assert_eq!(kept.listens(&app, &kept.scene.ada).await.text(), "sound of ada;");
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn what_no_row_keeps_any_more_goes_with_the_daily_prune(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::leaving_out(&app, &["grace"]).await?;
+    app.travel(3.minutes());
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+    let (kept_plain, late) = (file_of("stored").await?, file_of("lost").await?);
+    storage::disk(INBOX)?.put(&late, "sound of grace;").await?;
+    withdraw_consent(kept.scene.id, attending(&kept.scene.grace), ConsentKind::Recording).await?;
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+    assert_eq!(states().await?, ["stored"]);
+    assert_eq!(
+        files(INBOX).await?,
+        Vec::<String>::new(),
+        "a withdrawal deletes what came, whatever the track's state"
+    );
+
+    // The file of the withdrawn track arrives once more, a run crashed after it kept Ada's before it deleted her plain
+    // one, and others left an encrypted file half written and one of a recording that is gone.
+    storage::disk(INBOX)?.put(&late, "sound of grace;").await?;
+    storage::disk(INBOX)?.put(&kept_plain, "sound of ada;").await?;
+    let half = format!("{}/left.partial", kept.recording.get());
+    storage::disk(STORE)?.put(&half, "half").await?;
+    storage::disk(STORE)?.put("999999/gone.sealed", "gone").await?;
+    let kept_before = kept.kept_files().await?;
+
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+    assert_eq!(
+        files(INBOX).await?.len(),
+        2,
+        "a run may still be at work on what is younger than an hour"
+    );
+
+    app.travel(2.hours());
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+    assert_eq!(files(INBOX).await?, Vec::<String>::new());
+    let mut left = kept_before;
+    left.retain(|file| *file != half && file != "999999/gone.sealed");
+    assert_eq!(kept.kept_files().await?, left);
+    assert!(!storage::disk(STORE)?.directory_exists("999999").await?);
+    assert_eq!(kept.listens(&app, &kept.scene.ada).await.text(), "sound of ada;");
+    Ok(())
 }
 
 #[laravel::test(app = crate::web::create_app)]
