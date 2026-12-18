@@ -117,7 +117,7 @@ describe.each(['de', 'en'])('the recordings of a meeting in %s', (locale) => {
         expect(screen.getByText(text(locale, 'meetings.loading'))).toBeTruthy();
 
         rerender(<Show {...showProps([])} />);
-        expect(screen.getByText(text(locale, 'meetings.kept.none'))).toBeTruthy();
+        expect(screen.getByText(text(locale, 'meetings.kept.none_to_hear'))).toBeTruthy();
 
         rerender(
             <Show

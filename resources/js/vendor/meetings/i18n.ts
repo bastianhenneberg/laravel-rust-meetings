@@ -161,6 +161,7 @@ const en = {
     'meetings.kept.description':
         'The sound of each recording, mixed from everyone who agreed. Who was in the room while it ran may listen to it; hosts download and delete it.',
     'meetings.kept.none': 'Nothing has been recorded yet.',
+    'meetings.kept.none_to_hear': 'There is no recording here that you may listen to.',
     'meetings.kept.states.recording': 'Running',
     'meetings.kept.states.processing': 'Being processed',
     'meetings.kept.states.ready': 'Ready',
@@ -398,6 +399,7 @@ const de: Record<MessageKey, string> = {
     'meetings.kept.description':
         'Der Ton jeder Aufnahme, gemischt aus allen, die zugestimmt haben. Wer während der Aufnahme im Raum war, darf sie anhören; die Leitung lädt sie herunter und löscht sie.',
     'meetings.kept.none': 'Noch nichts aufgenommen.',
+    'meetings.kept.none_to_hear': 'Hier gibt es keine Aufnahme, die du anhören darfst.',
     'meetings.kept.states.recording': 'Läuft',
     'meetings.kept.states.processing': 'Wird verarbeitet',
     'meetings.kept.states.ready': 'Bereit',

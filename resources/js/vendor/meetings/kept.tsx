@@ -61,7 +61,7 @@ export function KeptRecordings({
     const day = (at: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(new Date(at));
 
     if (recordings.length === 0) {
-        return <p className="text-sm text-muted-foreground">{t('meetings.kept.none')}</p>;
+        return <p className="text-sm text-muted-foreground">{t('meetings.kept.none_to_hear')}</p>;
     }
 
     const confirm = async () => {
