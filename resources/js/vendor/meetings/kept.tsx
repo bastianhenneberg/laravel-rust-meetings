@@ -112,7 +112,7 @@ export function KeptRecordings({
                                     preload="none"
                                     src={audio}
                                     aria-label={t('meetings.kept.listen', { when: started })}
-                                    className="w-full"
+                                    className="w-full dark:scheme-dark"
                                 />
                             )}
                             {recording.state === 'empty' && (
