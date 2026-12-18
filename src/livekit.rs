@@ -182,8 +182,6 @@ impl LiveKit {
         )))
     }
 
-    /// What `method` answers, as [`call`](Self::call) asks it. An answer that can't be read is an error: taken for an
-    /// empty one, it would say that nobody is there or that nothing is recorded.
     /// Who is in `room` now, hidden participants such as a recording egress included.
     async fn identities(&self, room: &RoomName) -> laravel::Result<Vec<String>> {
         let answer = self
@@ -199,6 +197,8 @@ impl LiveKit {
             .collect())
     }
 
+    /// What `method` answers, as [`call`](Self::call) asks it. An answer that can't be read is an error: taken for an
+    /// empty one, it would say that nobody is there or that nothing is recorded.
     async fn ask(&self, service: &str, method: &str, video: Value, body: Value) -> laravel::Result<Option<Value>> {
         let Some(text) = self.call(service, method, video, body).await? else {
             return Ok(None);
