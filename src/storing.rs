@@ -75,6 +75,9 @@ impl std::error::Error for RetentionInvalid {}
 /// second. Files on the second are encrypted, each with a key of its own that only the database keeps, itself encrypted
 /// with the application's key.
 ///
+/// The two disks belong to the recordings alone, each in a folder of its own: the daily prune deletes the files named
+/// like a recording that no row keeps any more, and the application doesn't start when the disks share a folder.
+///
 /// ```
 /// use laravel_rust_meetings::{RecordingStore, RetentionDays};
 ///
@@ -123,18 +126,22 @@ impl RecordingStore {
     }
 
     /// Both disks, configured and local, as `filesystems` names them: the media server writes into a folder, and a
-    /// player reads from any point.
+    /// player reads from any point. Neither lies in the other's folder, since what the daily prune finds named like a
+    /// recording of the one disk would be gone from the other.
     pub(crate) fn check(&self, filesystems: &Filesystems) -> laravel::Result<()> {
-        for disk in [&self.inbox, &self.store] {
-            match filesystems.disks.get(disk) {
-                Some(DiskConfig::Local(_)) => {}
-                Some(_) => return Err(not_local(disk)),
-                None => {
-                    return Err(laravel::Error::msg(format!(
-                        "Recordings are kept on the disk `{disk}`, which isn't configured."
-                    )));
-                }
-            }
+        let [inbox, store] = [&self.inbox, &self.store].map(|disk| match filesystems.disks.get(disk) {
+            Some(DiskConfig::Local(local)) => Ok(std::path::absolute(&local.root)?),
+            Some(_) => Err(not_local(disk)),
+            None => Err(laravel::Error::msg(format!(
+                "Recordings are kept on the disk `{disk}`, which isn't configured."
+            ))),
+        });
+        let (inbox, store) = (inbox?, store?);
+        if inbox.starts_with(&store) || store.starts_with(&inbox) {
+            return Err(laravel::Error::msg(format!(
+                "Recordings need two disks of their own, and the disks `{}` and `{}` share a folder.",
+                self.inbox, self.store
+            )));
         }
         Ok(())
     }
@@ -798,7 +805,8 @@ const LEFT_AFTER_HOURS: i64 = 1;
 
 /// Deletes the files no row keeps, once they are an hour old: plain ones of tracks that were withdrawn, failed, or
 /// kept by a run that crashed before it deleted them; encrypted ones a crashed run left half written or beside; and
-/// the folders this leaves empty.
+/// the folders this leaves empty. It touches only what is named as this package names its files, so whatever else
+/// lies on the disks stays.
 async fn remove_left_files(store: &RecordingStore) -> laravel::Result<()> {
     let mut waiting = TrackState::OPEN.to_vec();
     waiting.extend(TAKEN_FROM);
@@ -809,7 +817,7 @@ async fn remove_left_files(store: &RecordingStore) -> laravel::Result<()> {
         .await?
         .into_iter()
         .collect();
-    remove_unkept(&store.inbox, &plain).await?;
+    remove_unkept(&store.inbox, &plain, is_inbox_file).await?;
     let mut sealed: HashSet<String> = db::table("meeting_recording_tracks")
         .filter(col("sealed_file").is_not_null())
         .pluck::<String>("sealed_file")
@@ -822,19 +830,19 @@ async fn remove_left_files(store: &RecordingStore) -> laravel::Result<()> {
             .pluck::<String>("mix_file")
             .await?,
     );
-    remove_unkept(&store.store, &sealed).await?;
+    remove_unkept(&store.store, &sealed, is_store_file).await?;
     let folders: Vec<String> = storage::disk(&store.store)?.directories("").try_collect().await?;
-    for folder in folders {
-        remove_folder(store.store_path(&folder)?).await?;
+    for folder in folders.iter().filter(|folder| is_recording_folder(folder)) {
+        remove_folder(store.store_path(folder)?).await?;
     }
     Ok(())
 }
 
-async fn remove_unkept(disk: &str, kept: &HashSet<String>) -> laravel::Result<()> {
+async fn remove_unkept(disk: &str, kept: &HashSet<String>, ours: fn(&str) -> bool) -> laravel::Result<()> {
     let disk = storage::disk(disk)?;
     let left = now()? - LEFT_AFTER_HOURS.hours();
     let files: Vec<String> = disk.all_files("").try_collect().await?;
-    for file in files.iter().filter(|file| !kept.contains(*file)) {
+    for file in files.iter().filter(|file| ours(file) && !kept.contains(*file)) {
         let Some(modified) = disk.last_modified(file).await? else {
             continue;
         };
@@ -843,6 +851,29 @@ async fn remove_unkept(disk: &str, kept: &HashSet<String>) -> laravel::Result<()
         }
     }
     Ok(())
+}
+
+/// Whether `file` is named as the media server is told to write a track into the inbox: `<token>.ogg`.
+fn is_inbox_file(file: &str) -> bool {
+    file.strip_suffix(".ogg")
+        .is_some_and(|token| !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+}
+
+/// Whether `file` is named as a run encrypts into the store: `<recording>/<name>.sealed`, or `.partial` while written.
+fn is_store_file(file: &str) -> bool {
+    let Some((folder, name)) = file.split_once('/') else {
+        return false;
+    };
+    let Some(stem) = name.strip_suffix(".sealed").or_else(|| name.strip_suffix(".partial")) else {
+        return false;
+    };
+    is_recording_folder(folder)
+        && !stem.is_empty()
+        && stem.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn is_recording_folder(folder: &str) -> bool {
+    !folder.is_empty() && folder.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 async fn exists(path: &Path) -> laravel::Result<bool> {
@@ -872,6 +903,26 @@ mod tests {
             "[0:a]adelay=0:all=1[a0];[1:a]adelay=1250:all=1[a1];[a0][a1]amix=inputs=2:normalize=0:duration=longest,\
              alimiter=limit=0.95[mix]"
         );
+    }
+
+    #[test]
+    fn only_what_is_named_like_a_recording_is_ours() {
+        assert!(is_inbox_file("aZ09.ogg"));
+        for other in [".ogg", "notes.txt", "notes/a.ogg", "a-b.ogg", "a.ogg.bak"] {
+            assert!(!is_inbox_file(other), "{other}");
+        }
+        assert!(is_store_file("12/aZ09-x7.sealed"));
+        assert!(is_store_file("12/mix-x7.partial"));
+        for other in [
+            "a.sealed",
+            "x/a.sealed",
+            "12/a.png",
+            "12/.sealed",
+            "12/a/b.sealed",
+            "avatars/ada.png",
+        ] {
+            assert!(!is_store_file(other), "{other}");
+        }
     }
 
     #[test]

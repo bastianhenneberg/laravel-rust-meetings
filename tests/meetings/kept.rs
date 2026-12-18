@@ -570,6 +570,69 @@ async fn recordings_kept_on_a_disk_that_isnt_there_stop_the_start() {
     assert!(error.contains("the disk `nowhere`, which isn't configured"), "{error}");
 }
 
+// The disks may hold other files: the daily prune deletes only what is named like a recording, however old the rest.
+#[laravel::test(app = crate::web::create_app)]
+async fn the_daily_prune_leaves_what_isnt_a_recording(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let others = [
+        (INBOX, "notes/readme.txt"),
+        (INBOX, "cover.png"),
+        (STORE, "avatars/ada.png"),
+    ];
+    for (disk, file) in others {
+        storage::disk(disk)?.put(file, "not a recording").await?;
+    }
+    let mine = format!("{}/cover.png", kept.recording.get());
+    storage::disk(STORE)?.put(&mine, "not a recording").await?;
+
+    app.travel(2.hours());
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+
+    for (disk, file) in others.into_iter().chain([(STORE, mine.as_str())]) {
+        assert!(storage::disk(disk)?.exists(file).await?, "{file}");
+    }
+    assert_eq!(
+        count("meeting_recordings").await?,
+        1,
+        "the recording itself is kept until its day"
+    );
+    drop(kept.store);
+    Ok(())
+}
+
+// The prune would take a recording of the one disk for a file the other has left: the two disks never share a folder.
+#[laravel::test]
+async fn recordings_kept_on_two_disks_in_one_folder_stop_the_start() {
+    use laravel::config::filesystems::{Filesystems, LocalDisk};
+    use laravel_rust_meetings::{MeetingsServiceProvider, RecordingStore};
+
+    for (inbox, store) in [(STORE, STORE), ("twin", STORE), (INBOX, "inside"), ("whole", STORE)] {
+        let error = crate::web::configure_meetings(
+            MeetingsServiceProvider::on(crate::web::FakeMedia { records: true })
+                .keeping_recordings(RecordingStore::new(inbox, store)),
+        )
+        .with_config(|config, _| {
+            let filesystems = config.section_mut::<Filesystems>();
+            filesystems.add_disk("twin", LocalDisk::new("storage/app/meeting-recordings"));
+            filesystems.add_disk("inside", LocalDisk::new("storage/app/meeting-inbox/kept"));
+            let whole = std::env::current_dir().unwrap().join("storage/app");
+            filesystems.add_disk("whole", LocalDisk::new(whole));
+        })
+        .create()
+        .boot()
+        .await
+        .expect_err("booting should fail")
+        .to_string();
+
+        assert!(
+            error.contains(&format!("the disks `{inbox}` and `{store}` share a folder")),
+            "{error}"
+        );
+    }
+}
+
 async fn file_of(state: &str) -> laravel::Result<String> {
     Ok(db::table("meeting_recording_tracks")
         .filter(col("state").eq(state))

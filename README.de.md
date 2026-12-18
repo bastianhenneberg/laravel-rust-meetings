@@ -163,6 +163,12 @@ Dateisystems der Anwendung: `inbox`, den Ordner, in den der Medienserver schreib
 liegen. Beide müssen lokal sein, weil der Medienserver Dateien schreibt und ein Player an jeder Stelle liest; sonst
 startet die Anwendung nicht. Ohne `keeping_recordings` wird nichts aufgenommen.
 
+Die beiden Disks gehören allein den Aufnahmen: Gib jeder einen eigenen Ordner, keine Disk, auf der die Anwendung
+andere Dateien hat. Die tägliche Bereinigung löscht, was wie eine Aufnahme heißt und von keiner Zeile mehr gehalten
+wird, sobald es eine Stunde alt ist (eine Spurdatei `<token>.ogg` im Eingang, `<aufnahme>/….sealed` oder `.partial`
+in der Ablage), und lässt alles andere liegen. Zwei Disks, die sich einen Ordner teilen oder von denen eine in der
+anderen liegt, halten die Anwendung beim Start an.
+
 ```rust,ignore
 let store = RecordingStore::new("meeting-inbox", "meeting-recordings").kept_for(RetentionDays::new(30)?);
 providers.add(MeetingsServiceProvider::on(livekit).keeping_recordings(store));

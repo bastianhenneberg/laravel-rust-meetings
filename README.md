@@ -170,6 +170,11 @@ application's filesystem: `inbox`, the folder the media server writes into, and 
 Both have to be local, as the media server writes files and a player reads from any point; the application doesn't
 start otherwise. Without `keeping_recordings` nothing is recorded.
 
+The two disks belong to the recordings alone: give each a folder of its own, not a disk the application keeps other
+files on. The daily prune deletes what is named like a recording and kept by no row once it is an hour old (a track
+file `<token>.ogg` in the inbox, `<recording>/….sealed` or `.partial` in the store), and leaves everything else. Two
+disks that share a folder, or one inside the other's, stop the application from starting.
+
 ```rust,ignore
 let store = RecordingStore::new("meeting-inbox", "meeting-recordings").kept_for(RetentionDays::new(30)?);
 providers.add(MeetingsServiceProvider::on(livekit).keeping_recordings(store));
