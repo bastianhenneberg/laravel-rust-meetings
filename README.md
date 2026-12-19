@@ -222,9 +222,8 @@ no recording asks for a transcript and the pages offer none.
   segments or 30 seconds, and after a crash goes on where it was, without a line twice. A busy service
   (`TranscriberError::Busy`) puts the job back, without counting as a failure; sound it can't read (`Unreadable`)
   leaves that part missing, and the transcript says so, as does a track that failed five times: it uses up its own
-  tries, and the others are written down all the same.
-  The sweep queues again what a run left waiting for six hours. A track whose file came after it was taken for lost is
-  written down after all, and is missing no more.
+  tries, and the others are written down all the same. The sweep queues again what a run left waiting for six hours. A
+  track whose file came after it was taken for lost is written down after all, and is missing no more.
 - **One conversation.** The lines of every track of a recording read as one, each at its time from the start of the
   recording, under the name of who said it (`Speaker`), in a transcript per recording (`Transcript`), which is ready
   once no part of it waits to be written down any more, whether it was written down, given up or withdrawn

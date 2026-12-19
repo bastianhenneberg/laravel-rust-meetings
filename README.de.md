@@ -105,9 +105,11 @@ Die Abfrage nennt, was aufgenommen wird. Ihren Datenschutzhinweis verlinkt eine 
 
 ## Aufnahme
 
-Wer leitet, nimmt den Ton einer geplanten Besprechung auf, die das erlaubt: `start_recording(meeting, account)` und
+Wer leitet, nimmt eine geplante Besprechung auf, die das erlaubt: `start_recording(meeting, account, records)` und
 `stop_recording(meeting, account)`. Starten verlangt `Record`; beenden darf sie, wer leitet, auch ohne. Huddles und
-Anrufe werden nie aufgenommen.
+Anrufe werden nie aufgenommen. `Records` sagt, was die Aufnahme behält: den Ton (`Records::Sound`), eine
+[Mitschrift](#mitschriften) (`Records::Transcript`) oder beides; gefragt wird alle nur danach, und jede Art braucht ihre
+eigene Einwilligung. Eine Mitschrift braucht einen Transcriber; ohne ihn antwortet die Bitte darum mit `409`.
 
 - **Nur wer eingewilligt hat, wird aufgenommen.** Jede Person hat eine eigene Spur, und eine Spur verlangt ein
   `Consented`, das nur das Paket macht, aus einer Einwilligung, die jetzt gilt; auch die Tabelle der Spuren verweist
@@ -222,6 +224,43 @@ ihren Gästen gelöscht, außer sie wurde aufgenommen (`MeetingDeleted`). Die Ze
 Nachweis, wann sie gegeben und widerrufen wurden, mit dem Schlüssel eines Kontos, das es nicht mehr gibt, und ohne
 Namen.
 
+## Mitschriften
+
+`MeetingsServiceProvider::transcribe_with(transcriber)` schreibt auf, was Anwesende sagen, die in eine Mitschrift
+eingewilligt haben, mit einem Spracherkennungsdienst, den die Anwendung selbst betreibt, etwa einem eigenen
+Whisper-Server: Ein `Transcriber` bekommt den Ton einer Spur und antwortet mit ihren Segmenten als Strom. Sonst verlässt
+nichts die Anwendung. Ohne Transcriber fragt keine Aufnahme nach einer Mitschrift, und die Seiten bieten keine an.
+
+- **Eine Spur je Person, wie beim Ton.** Eine Spur trägt die Einwilligung in die Mitschrift, mit der sie begann; eine
+  Spur, nach der nur eine Mitschrift fragte, wird nie gemischt und gelöscht, sobald sie aufgeschrieben ist. Ändert
+  jemand seine Einwilligungen, stoppt seine Spur, und die nächste nimmt auf, worin die Person jetzt einwilligt.
+- **Im Hintergrund.** Sobald eine Spur gesichert ist, schreibt der Job `TranscribeTrack` auf der Queue `transcripts` sie
+  auf, ein Job je Spur: Lass für diese Queue einen Worker laufen, sonst entsteht keine Mitschrift. Er sichert, was er
+  schrieb, in Blöcken von 20 Segmenten oder 30 Sekunden und macht nach einem Absturz dort weiter, wo er war, ohne eine
+  Zeile doppelt. Ein beschäftigter Dienst (`TranscriberError::Busy`) stellt den Job zurück, ohne dass das als Fehlschlag
+  zählt; Ton, den er nicht lesen kann (`Unreadable`), lässt diesen Teil fehlen, und die Mitschrift sagt das, ebenso
+  eine Spur, die fünfmal scheiterte: Sie verbraucht ihre eigenen Versuche, und die anderen werden trotzdem
+  aufgeschrieben. Der Sweep reiht wieder ein, was ein Lauf sechs Stunden warten ließ. Eine Spur, deren Datei kam,
+  nachdem sie als verloren galt, wird doch noch aufgeschrieben und fehlt dann nicht mehr.
+- **Ein Gespräch.** Die Zeilen aller Spuren einer Aufnahme lesen sich als eines, jede zu ihrer Zeit ab Beginn der
+  Aufnahme, unter dem Namen dessen, der sie sagte (`Speaker`), in einer Mitschrift je Aufnahme (`Transcript`). Sie ist
+  fertig, sobald kein Teil mehr darauf wartet, aufgeschrieben zu werden, ob er aufgeschrieben, aufgegeben oder
+  widerrufen wurde (`TranscriptReady`). Eine Aufnahme, die gelöscht wird, bevor jeder Teil aufgeschrieben ist, lässt
+  diese Teile fehlen; die Mitschrift bleibt.
+- **Wer sie liest.** Die Leitung, wer `ManageRecordings` darf, und wer im Raum war, während sie lief, und noch
+  teilnimmt, wie beim Ton: Wer aus der Besprechung herausgenommen wird, findet nichts mehr davon, auch nicht in einer
+  Suche. `transcripts_of`, `read_transcript` mit einer Suche darin und `transcript_text`, der Text zum Herunterladen,
+  eine Zeile je `[hh:mm:ss] Name: Worte`. `search_transcripts` durchsucht jede Mitschrift, die das Konto lesen darf,
+  im Volltext auf PostgreSQL (Deutsch), MySQL und MariaDB. Jedes Lesen, Herunterladen und Suchen erfährt das Protokoll
+  (`TranscriptAccessed`): eine Suche einmal je Mitschrift, in der sie Zeilen fand, ohne das Gesuchte.
+- **Ein Widerruf löscht die Zeilen** der Person, die widerrief, in dieser Besprechung, sofort und auch in einem Lauf,
+  der gerade schreibt (`TranscriptLinesDeleted`); ein Widerruf des Tons lässt die Mitschrift in Ruhe. Ein gelöschtes
+  Konto nimmt seine Zeilen mit.
+- **Rechtzeitig gelöscht.** `keeping_transcripts_for(RetentionDays)`, von sich aus ein Jahr nach dem Ende der
+  Aufnahme, löscht der tägliche Job `PruneTranscripts` eine Mitschrift mit ihren Zeilen (`TranscriptDeleted`); die
+  Leitung oder wer verwaltet, löscht sie früher, sobald ihre Aufnahme beendet ist (`delete_transcript`, vorher `409`).
+  Ton, der noch darauf wartet, aufgeschrieben zu werden, überdauert seine eigene Frist, bis er es ist.
+
 ## Der Medienserver
 
 `MediaServer` ist der Medienserver, wie das Paket ihn braucht: Beitritts-Tokens, Räume öffnen, leeren und schließen,
@@ -306,6 +345,7 @@ unter ihrem Feld, mit einer der `MESSAGES`.
 | `POST /huddles` | | startet ein Huddle in einer Unterhaltung oder nimmt am dort laufenden teil |
 | `POST /calls` | | ruft einen Menschen oder Agenten an |
 | `GET /recordings` | `ManageRecordings` | die Aufnahmen aller Besprechungen, 50 je Seite, `?before=` die nächsten |
+| `GET /transcripts` | | `?q=` die Zeilen jeder Mitschrift, die das Konto lesen darf, mit den Worten, 50 je Seite, `?before=` die nächsten; mit dem Feature `ui` die Seite der Mitschriften |
 | `GET /{meeting}` | | die Besprechung mit ihren Teilnehmenden, ihren Einwilligungen und, für Leitende, ihren Gästen; mit dem Feature `ui` nach der Seite die Aufnahmen, die die Person hören darf |
 | `GET /{meeting}/room` | | mit dem Feature `ui`: der Raum, und gleich danach der Chat der Besprechung |
 | `POST /{meeting}/token` | | die Adresse des Medienservers und ein Token |
@@ -314,7 +354,7 @@ unter ihrem Feld, mit einer der `MESSAGES`.
 | `POST /{meeting}/messages` | `Chat` | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
 | `DELETE /{meeting}/participants/{member}` | | nimmt heraus, als Leitung, oder geht |
 | `POST /{meeting}/end` | | beendet die Besprechung, als Leitung |
-| `POST /{meeting}/recording` | `Record` | startet die Aufnahme, als Leitung |
+| `POST /{meeting}/recording` | `Record` | startet die Aufnahme, als Leitung; `records`: `sound`, `transcript` oder `sound_and_transcript` |
 | `DELETE /{meeting}/recording` | `Use` | beendet die Aufnahme, als Leitung |
 | `POST /{meeting}/guest-link` | `InviteGuests` | ein Gastlink, als Leitung |
 | `GET /{meeting}/guests` | | die Gäste, als Leitung |
@@ -324,6 +364,10 @@ unter ihrem Feld, mit einer der `MESSAGES`.
 | `GET /{meeting}/recordings` | | die Aufnahmen, die das Konto hören darf |
 | `GET /{meeting}/recordings/{recording}/audio` | | den Ton der Aufnahme, ab jeder Stelle; `?download=1` als Leitung oder mit `ManageRecordings` |
 | `DELETE /{meeting}/recordings/{recording}` | | löscht eine beendete Aufnahme, als Leitung oder mit `ManageRecordings` |
+| `GET /{meeting}/transcripts` | | die Mitschriften, die das Konto lesen darf, ohne ihre Zeilen |
+| `GET /{meeting}/transcripts/{transcript}` | | ihre Zeilen; `?q=` die mit den Worten |
+| `GET /{meeting}/transcripts/{transcript}/text` | | den Text zum Herunterladen |
+| `DELETE /{meeting}/transcripts/{transcript}` | | löscht eine Mitschrift, deren Aufnahme beendet ist, als Leitung oder mit `ManageRecordings` |
 
 Ohne Sitzung und ohne CSRF-Token:
 
@@ -362,11 +406,15 @@ Konto hinter einem Token ist `MeetingHolder::meeting_account`.
 | `meeting_consent_give`, `meeting_consent_withdraw` | | willigt für den Inhaber ein, lehnt ab oder widerruft; mit `attendee` widerruft es auf Wunsch einer Person deren Einwilligung, als Leitung oder mit `ManageRecordings` |
 | `meeting_recordings_list` | | die Aufnahmen, die der Inhaber hören darf; ohne `meeting` die aller Besprechungen, mit `ManageRecordings` |
 | `meeting_recording_delete` | | löscht eine Aufnahme, als Leitung oder mit `ManageRecordings` |
+| `meeting_transcripts_search` | | die Zeilen jeder Mitschrift, die der Inhaber lesen darf, mit den Worten |
+| `meeting_transcript_read` | | eine Mitschrift einer Besprechung, ohne `transcript` die neueste, ihre Zeilen oder mit `query` die mit den Worten, bis zu 500 ab `from_line` |
+| `meeting_transcript_delete` | | löscht eine Mitschrift, als Leitung oder mit `ManageRecordings` |
 
 Ein Werkzeug, das etwas ändert, sperrt zuerst die genannte Besprechung, fragt dann nach den Rechten, dann, ob der
 Inhaber teilnimmt und, wo es um Leitende geht, leitet, und liest erst danach seine Argumente. Ein Token, das nur liest,
-bekommt `meetings_list`, `meeting_get`, `meeting_guests_list` und `meeting_recordings_list`. Die Beschreibungen stehen
-in `MESSAGES` als `meetings_tool_<name>`, damit die Anwendung sie übersetzt (`MeetingHolder::translate_tool`).
+bekommt `meetings_list`, `meeting_get`, `meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search`
+und `meeting_transcript_read`. Die Beschreibungen stehen in `MESSAGES` als `meetings_tool_<name>`, damit die Anwendung
+sie übersetzt (`MeetingHolder::translate_tool`).
 
 ## Echtzeit
 
@@ -393,10 +441,11 @@ lädt ihn, sobald die Leitung ihn hereingelassen hat.
 | Seite | Zeigt |
 |---|---|
 | `vendor/meetings/Index` | die Besprechungen der Person in einem Fach: offen, läuft gerade, vergangen; das Planen und Anrufen |
-| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung, Gäste; ob die Person aufgenommen werden darf, was sie hier auch nach der Besprechung widerruft; die Aufnahmen, die sie hören darf, mit Player, und für die Leitung Herunterladen, Löschen und das Löschen der Spuren einer Person auf Wunsch |
+| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung, Gäste; ob die Person aufgenommen und mitgeschrieben werden darf, was sie hier auch nach der Besprechung widerruft; die Aufnahmen, die sie hören darf, mit Player, und für die Leitung Herunterladen, Löschen und das Löschen der Spuren einer Person auf Wunsch; die Mitschriften, die sie lesen darf, mit einer Suche in jeder und dem Text zum Herunterladen, und für die Leitung das Löschen |
+| `vendor/meetings/Transcripts` | die Mitschriften aller Besprechungen, die die Person lesen darf, und eine Suche durch alle |
 | `vendor/meetings/Recordings` | die Aufnahmen aller Besprechungen, für alle, die `ManageRecordings` dürfen |
-| `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen; während einer Aufnahme, dass sie läuft oder gestört ist, wer aufgenommen wird, und die Frage nach der Zustimmung |
-| `vendor/meetings/Guest` | Name und Einwilligung eines Gastes und, davon getrennt, ob er aufgenommen werden darf, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
+| `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen; während einer Aufnahme, dass sie läuft oder gestört ist, wer aufgenommen wird und wessen Worte mitgeschrieben werden, und die Frage, ob die Person dem zustimmt, was behalten wird; die Wahl der Leitung, was behalten wird |
+| `vendor/meetings/Guest` | Name und Einwilligung eines Gastes und, davon getrennt, ob er aufgenommen und mitgeschrieben werden darf, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
 
 Im Raum kommen die Kameras seitenweise, neun am Rechner und vier am Handy; ein geteilter Bildschirm, in der
 Sprecheransicht wer gerade spricht, steht groß mit vier Kameras daneben. Eine Kachel, die nicht zu sehen ist, hat kein
@@ -436,16 +485,17 @@ Die Texte gibt es auf Deutsch und Englisch, und eine Anwendung überschreibt jed
 - Das Lesen braucht dieselben Abfragen, wie viele Besprechungen und Teilnehmende es auch gibt: die Liste eine, eine
   Besprechung vier, eine fünfte für die Gäste, wenn eine Leitung fragt, und eine weitere für die Aufnahme, wenn
   die Besprechung eine erlaubt. Ihre Aufnahmen brauchen drei mehr, mit ihren Spuren und wessen sie sind, und die Liste
-  aller Aufnahmen vier, mit den Titeln der Besprechungen.
+  aller Aufnahmen vier, mit den Titeln der Besprechungen. Ihre Mitschriften brauchen drei, mit ihren Sprechenden und
+  dem, was noch wartet.
 
 ## Grenzen
 
 - Eine Datenbank je Anwendung: Die Tabellen haben keine Spalte für einen Mandanten.
 - Die Webhooks des Medienservers kommen über eine Adresse und einen Schlüssel für die ganze Anwendung.
-- Nur der Ton wird aufgenommen, und nur auf lokale Disks. Eine Datei wird nur für die Mischung entschlüsselt, in einem
-  eigenen Ordner, der danach gelöscht wird.
-- Transkripte und das Stummschalten anderer im Raum kommen in späteren Versionen; Gäste sehen den Chat der
-  Besprechung nicht.
+- Nur der Ton wird aufgenommen, und nur auf lokale Disks. Eine Datei wird nur für die Mischung und für ihre Mitschrift
+  entschlüsselt, die Mischung in einem eigenen Ordner, der danach gelöscht wird.
+- Eine Mitschrift ist nur Text: keine Zusammenfassung und keine Nachricht an die Anwesenden, wenn sie fertig ist.
+- Das Stummschalten anderer im Raum kommt in einer späteren Version; Gäste sehen den Chat der Besprechung nicht.
 - Wer herausgenommen oder abgewiesen wurde und sich in der Minute, die sein Token gilt, wieder verbindet, ist im Raum,
   bis die Meldung des Medienservers ankommt und das Paket ihn wieder herausnimmt, einen Augenblick später.
 
@@ -455,7 +505,8 @@ Die Texte gibt es auf Deutsch und Englisch, und eine Anwendung überschreibt jed
   SQLite (`-- --test-threads=1`), jeder Test auf einer eigenen Kopie.
 - Die Tests gleichzeitiger Änderungen leeren ihre Datenbank: Die Suite lässt sie aus, und sie laufen nur, wenn
   `MEETINGS_CONCURRENCY` dieselbe Datenbank nennt wie `DATABASE_URL`. `scripts/concurrency.sh` lässt sie auf eigenen
-  Datenbanken laufen; CI lässt sie ebenfalls laufen.
+  Datenbanken laufen; CI lässt sie ebenfalls laufen. Auf MySQL und MariaDB findet eine Volltextsuche nur Zeilen, die
+  committet sind, was ein Test der Suite nie ist: Dort wird die Suche in Mitschriften unter ihnen getestet.
 - `npm ci`, danach `npm test`, `npm run types:check` und `npm run check` für die Seiten. `MEETINGS_BLESS=1 cargo test
   --all-features pages::` schreibt die Typen der Seiten in `resources/js/wayfinder` neu.
 - `tests/meetings/live.rs` läuft gegen einen echten LiveKit-Server und seinen Client `lk`, wie seine Dokumentation
