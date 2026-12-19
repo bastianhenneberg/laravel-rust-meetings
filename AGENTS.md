@@ -34,8 +34,8 @@ README as the others; pages come in a later version.
 Load the relevant skill under `.agents/skills/` (Claude Code finds them through `.claude/skills`; `skills-lock.json`
 pins the ones installed with `npx skills add`):
 
-- `writing-laravel-rust-apps` — locating the version-matched framework docs (`scripts/docs-path.sh`), structure and
-  Rust style. Never guess a Laravel for Rust API from Laravel for PHP.
+- `writing-laravel-rust-apps` — locating the version-matched framework docs (`node scripts/docs-path.mjs`),
+  structure and Rust style. Never guess a Laravel for Rust API from Laravel for PHP.
 - `database-and-models`, `validation-and-input`, `queues-and-workflows`, `testing-laravel-rust-apps` — the framework
   parts this crate builds on.
 - `rust-best-practices` — general Rust: borrowing, errors, clippy, docs.
