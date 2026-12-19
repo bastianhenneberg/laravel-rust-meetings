@@ -136,7 +136,12 @@ async fn go_on_without(meeting: &MeetingRow, gone: Member) -> laravel::Result<()
     let transcripts = db::table("meeting_transcripts").filter(col("meeting_id").eq(meeting.id));
     if left.is_empty() && !recordings.exists().await? && !transcripts.exists().await? {
         db::table("meetings").filter(col("id").eq(meeting.id)).delete().await?;
-        MeetingDeleted { meeting_id: meeting.id }.dispatch().await?;
+        MeetingDeleted {
+            meeting_id: meeting.id,
+            expired: false,
+        }
+        .dispatch()
+        .await?;
     }
     Ok(())
 }

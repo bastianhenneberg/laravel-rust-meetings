@@ -7,6 +7,7 @@ use laravel::foundation::ServiceProvider;
 
 use crate::MeetingDirectory;
 use crate::application::Application;
+use crate::expiring::{MeetingRetention, PruneMeetings};
 use crate::media::{Media, MediaServer, RoomOptions};
 use crate::recordings::SweepRecordings;
 use crate::storing::{PruneRecordings, RecordingStore, RetentionDays};
@@ -40,6 +41,7 @@ pub struct MeetingsServiceProvider {
     application: Application,
     transcription: Transcription,
     transcript_retention: TranscriptRetention,
+    meeting_retention: MeetingRetention,
 }
 
 impl MeetingsServiceProvider {
@@ -50,6 +52,7 @@ impl MeetingsServiceProvider {
             application: Application::default(),
             transcription: Transcription::default(),
             transcript_retention: TranscriptRetention::default(),
+            meeting_retention: MeetingRetention::default(),
         }
     }
 
@@ -81,6 +84,14 @@ impl MeetingsServiceProvider {
         self
     }
 
+    /// Keeps a meeting's guests, when anyone came and left, and the meeting itself with its consents for `days` after it
+    /// ended, rather than [`RetentionDays::YEAR`]; its consents stay longer while a recording or a transcript of it is
+    /// kept ([`PruneMeetings`]).
+    pub const fn keeping_meetings_for(mut self, days: RetentionDays) -> Self {
+        self.meeting_retention = MeetingRetention(days);
+        self
+    }
+
     /// The address of the application's privacy notice, which a guest reads before they ask to join and everyone before
     /// they consent to be recorded; without one, no page links to one.
     pub fn privacy_notice(mut self, url: impl Into<String>) -> Self {
@@ -101,11 +112,13 @@ impl ServiceProvider for MeetingsServiceProvider {
         app.instance(self.application.clone());
         app.instance(self.transcription.clone());
         app.instance(self.transcript_retention);
+        app.instance(self.meeting_retention);
         app.migrations().add(migrations());
         app.discover(env!("CARGO_CRATE_NAME"));
         app.schedule().job(SweepRecordings::default()).every_five_minutes();
         app.schedule().job(PruneRecordings::default()).daily();
         app.schedule().job(PruneTranscripts::default()).daily();
+        app.schedule().job(PruneMeetings::default()).daily();
     }
 
     /// Refuses to start while recordings are to be kept on a disk that isn't there or isn't local, or on two disks that

@@ -43,6 +43,7 @@ mod consents;
 mod conversation;
 mod creating;
 mod events;
+mod expiring;
 mod forgetting;
 mod guests;
 mod http;
@@ -78,12 +79,13 @@ pub use creating::{
     HUDDLE_ANNOUNCED_TO_AT_MOST, MAX_INVITED_AT_ONCE, NewMeeting, RING_SECONDS, Started, call, schedule, start_huddle,
 };
 pub use events::{
-    AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered, GuestWaiting, HostReplaced,
-    Invited, MeetingCreated, MeetingDeleted, MeetingEnded, ParticipantRemoved, RecordingAccessed, RecordingDeleted,
-    RecordingEnded, RecordingResumed, RecordingStarted, RecordingUnavailable, TrackLost, TrackRecordingEnded,
-    TrackRecordingStarted, TranscriptAccessed, TranscriptDeleted, TranscriptLinesDeleted, TranscriptPartFailed,
-    TranscriptReady,
+    AttendanceExpired, AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered,
+    GuestWaiting, HostReplaced, Invited, MeetingCreated, MeetingDeleted, MeetingEnded, ParticipantRemoved,
+    RecordingAccessed, RecordingDeleted, RecordingEnded, RecordingResumed, RecordingStarted, RecordingUnavailable,
+    TrackLost, TrackRecordingEnded, TrackRecordingStarted, TranscriptAccessed, TranscriptDeleted,
+    TranscriptLinesDeleted, TranscriptPartFailed, TranscriptReady,
 };
+pub use expiring::PruneMeetings;
 pub use forgetting::ForgetMember;
 pub use guests::{
     GuestName, GuestNameInvalid, MAX_GUEST_NAME_CHARS, admit, arrive, guest_join, guest_state, guests_of,

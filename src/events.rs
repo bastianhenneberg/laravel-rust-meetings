@@ -303,12 +303,25 @@ pub struct HostReplaced {
     pub after: Member,
 }
 
-/// A meeting was deleted with its guests: the account of the last one who took part is gone, and it was never
-/// recorded. It isn't broadcast.
+/// A meeting was deleted with its guests and its consents: the account of the last one who took part is gone, and
+/// nothing of it is recorded, or its time is up ([`PruneMeetings`](crate::PruneMeetings)). It isn't broadcast.
 #[derive(Clone, Copy, Debug, Event)]
 #[non_exhaustive]
 pub struct MeetingDeleted {
     /// The meeting that was.
+    pub meeting_id: MeetingId,
+    /// Whether it went as its time was up.
+    pub expired: bool,
+}
+
+/// The time of a meeting is up: its guests went, and when anyone came and left.
+///
+/// The meeting stays with who took part and their consents while a recording or a transcript of it is kept
+/// ([`PruneMeetings`](crate::PruneMeetings)). It isn't broadcast.
+#[derive(Clone, Copy, Debug, Event)]
+#[non_exhaustive]
+pub struct AttendanceExpired {
+    /// The meeting.
     pub meeting_id: MeetingId,
 }
 
