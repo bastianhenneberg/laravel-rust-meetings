@@ -596,7 +596,8 @@ pub async fn transcript_text(
 /// the line `before` if given: four queries.
 ///
 /// Reading a transcript through the search is kept in the log as reading it is, once for each transcript the page has
-/// lines of; neither the query nor the lines are.
+/// lines of; neither the query nor the lines are. Each of these [`TranscriptAccessed`] is one more statement where the
+/// application writes its log, at most one for each of the [`TRANSCRIPT_HITS_PER_PAGE`] lines.
 ///
 /// `viewer` may read the transcripts of the meetings they host, or of all they take part in when they
 /// [moderate](MeetingAbility::Moderate), and those they were in the room for while they still take part in the
