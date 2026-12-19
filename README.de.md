@@ -227,7 +227,8 @@ Namen.
 ## Die Frist einer Besprechung
 
 `keeping_meetings_for(RetentionDays)`, von sich aus ein Jahr nach dem Ende einer Besprechung, vergisst der tägliche Job
-`PruneMeetings` sie:
+`PruneMeetings` sie. Eine geplante Besprechung, die nie begann, endete, als ihre Zeit verstrich, ein Huddle oder Anruf
+spätestens einen Tag nach seinem Beginn ([`SweepMeetings`](#der-medienserver)):
 
 - Ihre Gäste gehen, mit ihren Namen, und wann jemand in ihren Raum kam und ihn verließ (`AttendanceExpired`).
 - Die Besprechung geht mit allen, die teilnahmen, und jeder Einwilligung und Antwort, sobald keine ihrer Aufnahmen und
@@ -236,7 +237,8 @@ Namen.
   darauf wartet, aufgeschrieben zu werden, oder wenn die Anwendung Besprechungen kürzer aufbewahrt als Mitschriften.
 
 Die Einwilligung eines Gastes, dessen Name schon ging, kann die Leitung weiter für ihn widerrufen
-(`withdraw_consent_for`), solange sie bleibt. Die Ereignisse tragen nur den Schlüssel der Besprechung.
+(`withdraw_consent_for`), solange sie bleibt; welcher Gast es war, sieht sie dann nicht mehr. Die Ereignisse tragen nur
+den Schlüssel der Besprechung.
 
 ## Nach dem Zurückspielen einer Sicherung
 
@@ -248,6 +250,10 @@ jemanden, der es tat. Es antwortet `Erased::Already`, wenn nichts mehr zu tun is
 wenn das Vorhandene nach dem Eintrag des Protokolls kam: eine Aufnahme oder Mitschrift, die später begann, unter einem
 Schlüssel, den die Sicherung neu vergab, oder eine seitdem wieder gegebene Einwilligung. Eine Aufnahme, die noch läuft,
 antwortet `409`, bis sie endet. Ein gelöschtes Konto löscht die Anwendung erneut, und `ForgetMember` folgt.
+
+Erneut getan wird nur, was ging, nicht, was seitdem gegeben wurde. Wer nach der Sicherung eine Einwilligung widerrief
+und sie später wieder gab, findet sie widerrufen: Die Zeile der Sicherung ist älter als der Widerruf, und die seitdem
+gegebene Einwilligung ist nicht in ihr. Er gibt sie noch einmal.
 
 ## Mitschriften
 
@@ -289,9 +295,9 @@ nichts die Anwendung. Ohne Transcriber fragt keine Aufnahme nach einer Mitschrif
 ## Der Medienserver
 
 `MediaServer` ist der Medienserver, wie das Paket ihn braucht: Beitritts-Tokens, Räume öffnen, leeren und schließen,
-[aufnehmen](#aufnahme) und seine Webhooks lesen. Das Paket bringt `LiveKit` mit, das offene Protokoll von LiveKit auf
-einem Server, den die Anwendung betreibt; nichts von LiveKit Cloud. Jeder andere Medienserver ist ein Typ der Anwendung,
-der das Trait umsetzt.
+welche davon offen sind, [aufnehmen](#aufnahme) und seine Webhooks lesen. Das Paket bringt `LiveKit` mit, das offene
+Protokoll von LiveKit auf einem Server, den die Anwendung betreibt; nichts von LiveKit Cloud. Jeder andere Medienserver
+ist ein Typ der Anwendung, der das Trait umsetzt.
 
 ```rust
 use laravel_rust_chat::ChatServiceProvider;
@@ -328,6 +334,34 @@ der zu früh kommt, etwa auf einem Worker mit nachgehender Uhr, stellt sich bis 
 Platz in der
 Besprechung in den Raum kommt, herausgenommen, abgewiesen oder nie eingelassen, wird wieder herausgenommen, und ein
 Raum, der sich für eine beendete Besprechung öffnet, wird wieder geschlossen.
+
+Eine geplante Besprechung beginnt höchstens `MAX_MONTHS_AHEAD` (12) Monate, nachdem sie geplant wurde, und endet
+höchstens `MAX_MEETING_HOURS` (24) Stunden nach ihrem Beginn: Wer darüber hinaus plant, bekommt `422` unter
+`starts_at` oder `ends_at` (`STARTS_TOO_LATE`, `LASTS_TOO_LONG`), über die Routen wie über die Werkzeuge, damit ein
+Vertipper im Jahr ihre Gäste nicht für Jahrzehnte hält. Eine Besprechung mit einer Zeit darüber hinaus, geplant vor
+diesen Grenzen oder auf anderem Weg geschrieben, hält sie trotzdem ein: Ihr Beginn zählt höchstens zwölf Monate nach
+ihrer Planung, ihr Ende höchstens einen Tag nach ihrem Beginn.
+
+Jede Besprechung endet, auch wenn niemand sie beendet und eine Meldung verloren geht. Der Job `SweepMeetings` läuft
+jede Minute:
+
+- Eine geplante Besprechung, die nie begann, endet, als ihre Zeit verstrich. Ihre Frist zählt ab da
+  ([Die Frist einer Besprechung](#die-frist-einer-besprechung)). Das ist ihr geplantes Ende, ohne Ende einen Tag nach
+  ihrem geplanten Beginn, und ohne geplante Zeit `UNTOUCHED_DAYS` (30) Tage, nachdem zuletzt etwas mit ihr geschah:
+  ein Gastlink wurde ausgegeben, ein Gast kam an, wurde hereingelassen oder abgewiesen, jemand wurde eingeladen,
+  herausgenommen oder trat bei. Ab diesem Moment tritt niemand mehr bei und kein Gast kommt mehr an (`409`), auch bevor
+  der Job vorbeikam, und kein Gastlink wird mehr ausgegeben, der sie offen hielte. Ein Gastlink gilt höchstens eine
+  Woche, bis dahin ist also jeder abgelaufen.
+- Eine, die begann, endet wie mit `EndScheduled`, falls dieser Job verloren ging.
+- Ein Huddle oder Anruf endet `HUDDLE_OR_CALL_HOURS` (24) Stunden nach seinem Beginn: Sein Raum schließt, und wer noch
+  darin ist, wird herausgenommen. Ab diesem Moment tritt niemand mehr bei. Er endete, als der Job ihn beendete, denn
+  bis dahin waren alle darin.
+- Ein Huddle oder Anruf, dem `ROOM_ASKED_AFTER_MINUTES` (10) Minuten lang niemand beitrat und zu dem niemand
+  eingeladen wurde, endet, sobald der Medienserver seinen Raum nicht mehr hat, als hätte er gemeldet, dass der Raum
+  schloss. Gefragt wird einmal je Lauf, für alle auf einmal (`MediaServer::open_rooms`). Unter der Sperre der
+  Besprechung sieht der Job noch einmal nach: Wer seither beitrat, behält sie, auch wenn sein Beitritt den Raum noch
+  nicht geöffnet hat, und ein Raum, den der Medienserver wieder hat, behält sie auch. Solange er nicht antworten kann,
+  endet nichts; der Fehler wird ohne die Räume gemeldet.
 
 Was eine Änderung für ihren Raum bedeutet, ihn schließen oder jemanden herausnehmen, sagt das Paket dem Medienserver
 in einem Job der Warteschlange (`TellMediaServer`), nachdem die Änderung festgeschrieben ist: Die Anfrage wartet nicht

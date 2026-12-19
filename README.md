@@ -167,7 +167,9 @@ consents stay as the record of when they were given and withdrawn, with the key 
 
 ## A meeting's time
 
-`keeping_meetings_for(RetentionDays)`, by default a year after a meeting ended, the daily job `PruneMeetings` forgets it:
+`keeping_meetings_for(RetentionDays)`, by default a year after a meeting ended, the daily job `PruneMeetings` forgets
+it. A scheduled meeting that never started ended when it missed its time, a huddle or a call at the latest a day after
+it began ([`SweepMeetings`](#the-media-server)).
 
 - Its guests go, their names included, and when anyone came into its room and left (`AttendanceExpired`).
 - The meeting goes with who took part and every consent and answer once none of its recordings and transcripts is left
@@ -175,8 +177,8 @@ consents stay as the record of when they were given and withdrawn, with the key 
   kept: past the meeting's time only while a sound still waits to be written down, or when the application keeps
   meetings shorter than transcripts.
 
-A guest whose name went can still have their consent withdrawn by a host (`withdraw_consent_for`), as long as it stays.
-The events carry the meeting's key alone.
+A guest whose name went can still have their consent withdrawn by a host (`withdraw_consent_for`), as long as it stays;
+the host then no longer sees which guest it was. The events carry the meeting's key alone.
 
 ## After restoring a backup
 
@@ -188,6 +190,10 @@ there is nothing left to do, and `Erased::Newer` and changes nothing when what i
 recording or transcript started later, under a key the backup gave out again, or a consent given again since. A
 recording still recorded answers `409` until it ended. A deleted account the application deletes again, which
 `ForgetMember` follows.
+
+Only what went is done again, not what was given since. Someone who withdrew a consent after the backup and gave it
+again later finds it withdrawn: the backup's row is older than the withdrawal, and the consent given since isn't in it.
+They give it once more.
 
 ## Keeping recordings
 
@@ -269,10 +275,10 @@ no recording asks for a transcript and the pages offer none.
 
 ## The media server
 
-`MediaServer` is the media server as the package needs it: join tokens, opening, emptying and closing rooms,
-[recording](#recording), and reading its webhooks. The package brings `LiveKit`, LiveKit's open protocol on a server the
-application runs; nothing of LiveKit Cloud. Any other media server is a type of the application that implements the
-trait.
+`MediaServer` is the media server as the package needs it: join tokens, opening, emptying and closing rooms, which of
+them are open, [recording](#recording), and reading its webhooks. The package brings `LiveKit`, LiveKit's open
+protocol on a server the application runs; nothing of LiveKit Cloud. Any other media server is a type of the
+application that implements the trait.
 
 ```rust
 use laravel_rust_chat::ChatServiceProvider;
@@ -307,6 +313,30 @@ past its planned end, a day after its planned start without one, and never befor
 early, on a worker whose clock is behind, puts itself back on the queue until then. Who comes into a
 room without a place in its meeting, taken out, turned away or never let in, is taken out again, and a room that opens
 for a meeting that ended is closed again.
+
+A scheduled meeting starts at most `MAX_MONTHS_AHEAD` (12) months after it is scheduled and ends at most
+`MAX_MEETING_HOURS` (24) hours after its start: scheduling one beyond answers `422` under `starts_at` or `ends_at`
+(`STARTS_TOO_LATE`, `LASTS_TOO_LONG`), by the routes and the tools alike, so that a slip in the year can't keep its
+guests for decades. A meeting with a time beyond them, scheduled before these limits or written in another way, keeps
+to them all the same: its start counts as twelve months after it was scheduled at the latest, its end as a day after
+its start.
+
+Every meeting ends, also when nobody ends it and a report gets lost. The job `SweepMeetings` runs every minute:
+
+- A scheduled meeting that never started ends when it missed its time, and its time limit counts from there
+  ([A meeting's time](#a-meetings-time)). That is its planned end, a day after its planned start without one, and
+  `UNTOUCHED_DAYS` (30) after anything last happened to it without a planned time: a host handed out a guest link, a
+  guest arrived, was let in or turned away, someone was invited, taken out or joined. From that moment nobody joins it
+  and no guest arrives (`409`), before the sweep came by too, and no guest link is handed out that would keep it open.
+  A guest link lasts a week at most, so by then every one has run out.
+- One that started ends as `EndScheduled` would, should that job have been lost.
+- A huddle or a call ends `HUDDLE_OR_CALL_HOURS` (24) after it began: its room closes, and whoever is still in it is
+  taken out. Nobody joins it from that moment. It ended when the sweep ended it, as everyone was in it until then.
+- A huddle or a call that nobody joined or was invited to for `ROOM_ASKED_AFTER_MINUTES` (10) ends once the media
+  server no longer has its room, as if it had reported that the room closed. The media server is asked once a run,
+  for all of them at once (`MediaServer::open_rooms`). Under the meeting's lock the sweep looks again: someone who
+  joined since keeps it, even when their join hasn't opened the room yet, and a room the media server has again keeps
+  it too. While it can't answer, nothing ends; the error is reported without the rooms.
 
 The package tells the media server what a change means for its room, closing it or taking someone out, in a queued
 job (`TellMediaServer`) after the change is committed: the request doesn't wait for it, and a media server that is down
