@@ -396,7 +396,8 @@ pub struct TranscriptPartFailed {
     pub attendee: Attendee,
 }
 
-/// A transcript was read or downloaded, for the application's log; its words aren't in it.
+/// A transcript was read, in a search through all of them, too, or downloaded, for the application's log; its words
+/// aren't in it, nor what was searched for.
 #[derive(Clone, Copy, Debug, Event)]
 #[non_exhaustive]
 pub struct TranscriptAccessed {

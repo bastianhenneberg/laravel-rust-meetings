@@ -218,11 +218,11 @@ no recording asks for a transcript and the pages offer none.
   that only a transcript asked for is never mixed and is deleted once it is written down. A change of someone's
   consents stops their track, and the next one records what they consent to now.
 - **In the background.** Once a track is kept, the job `TranscribeTrack` on the queue `transcripts` writes it down, one
-  job for each track: run a worker for that queue, or no transcript is written. It sends the words that help to hear
-  right (the title and the names of who takes part), keeps what it wrote in blocks of 20 segments or 30 seconds, and
-  after a crash goes on where it was, without a line twice. A busy service (`TranscriberError::Busy`) puts the job back,
-  without counting as a failure; sound it can't read (`Unreadable`) leaves that part missing, and the transcript says
-  so, as does a track that failed five times: it uses up its own tries, and the others are written down all the same.
+  job for each track: run a worker for that queue, or no transcript is written. It keeps what it wrote in blocks of 20
+  segments or 30 seconds, and after a crash goes on where it was, without a line twice. A busy service
+  (`TranscriberError::Busy`) puts the job back, without counting as a failure; sound it can't read (`Unreadable`)
+  leaves that part missing, and the transcript says so, as does a track that failed five times: it uses up its own
+  tries, and the others are written down all the same.
   The sweep queues again what a run left waiting for six hours. A track whose file came after it was taken for lost is
   written down after all, and is missing no more.
 - **One conversation.** The lines of every track of a recording read as one, each at its time from the start of the
@@ -234,7 +234,8 @@ no recording asks for a transcript and the pages offer none.
   for the sound: whoever is removed from the meeting finds nothing of it any more, not in a search either.
   `transcripts_of`, `read_transcript` with a search in it, and `transcript_text`, the text to download, a line each as
   `[hh:mm:ss] Name: words`. `search_transcripts` searches every transcript the account may read, full-text on
-  PostgreSQL (German), MySQL and MariaDB. Each read and download is told to the log (`TranscriptAccessed`).
+  PostgreSQL (German), MySQL and MariaDB. Each read, download and search is told to the log (`TranscriptAccessed`): a
+  search once for each transcript it found lines in, without what it searched for.
 - **Withdrawing deletes the lines** of whoever withdrew in this meeting, at once and in a run that is under way
   (`TranscriptLinesDeleted`); withdrawing the sound leaves the transcript alone. A deleted account takes its lines
   along.

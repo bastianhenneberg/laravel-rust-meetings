@@ -4,6 +4,19 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.6.1 – 2026-12-19
+
+### Changed
+
+- `search_transcripts`, and with it `GET /transcripts?q=` and `meeting_transcripts_search`, tells the log that a
+  transcript was read (`TranscriptAccessed`), once for each transcript a page has lines of; neither the query nor the
+  lines are in it.
+- `TranscribeTrack` no longer looks up words to listen out for: the transcriber gets none.
+
+### Deprecated
+
+- `TranscriptionRequest::words`: always empty; it goes in 0.7.
+
 ## 0.6.0 – 2026-12-18
 
 ### Added

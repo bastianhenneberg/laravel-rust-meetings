@@ -9,11 +9,13 @@ use laravel::queue;
 use laravel::storage::{self, FakeDisk};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel_rust_chat::Member;
 use laravel_rust_meetings::{
-    ConsentKind, ForgetMember, MeetingAbility, MeetingAccount, PruneTranscripts, RecordingStarted,
+    Attendee, ConsentKind, ForgetMember, GuestId, MeetingAbility, MeetingAccount, PruneTranscripts, RecordingStarted,
     RecordingUnavailable, Records, StoreRecordings, SweepRecordings, TranscribeTrack, TranscriptAccessed,
     TranscriptDeleted, TranscriptId, TranscriptLinesDeleted, TranscriptPartFailed, TranscriptReady, all_transcripts,
-    give_consent, remove, search_transcripts, start_recording, stop_recording, withdraw_consent,
+    give_consent, read_transcript, remove, search_transcripts, start_recording, stop_recording, transcript_text,
+    transcripts_of, withdraw_consent,
 };
 use serde_json::json;
 
@@ -248,13 +250,6 @@ async fn the_lines_of_everyone_who_consented_read_as_one_conversation(app: Appli
             (12_000, "Grace", "Guten Morgen"),
             (13_000, "Ada", "Dann fangen wir an"),
         ])
-    );
-    // The title and the names of who takes part help to hear them right.
-    let words = transcribed(&written.ada)[0].1.clone();
-    assert!(
-        ["Review", "Ada", "Grace", "Alan", "Lin"]
-            .iter()
-            .all(|word| words.contains(&(*word).to_owned()))
     );
     let ready: Option<Timestamp> = db::table("meeting_transcripts").value("ready_at").await?;
     assert!(ready.is_some());
@@ -665,13 +660,7 @@ async fn a_run_that_broke_off_goes_on_where_it_was_without_a_line_twice(app: App
     hears(&written.ada, Heard::Says(long));
     written.transcribes(&app).await.assert_succeeded();
 
-    assert_eq!(
-        transcribed(&written.ada)
-            .iter()
-            .map(|(from, _)| *from)
-            .collect::<Vec<_>>(),
-        [0, 19_900]
-    );
+    assert_eq!(transcribed(&written.ada), [0, 19_900]);
     let ada: Vec<(i64, String, String)> = lines().await?.into_iter().filter(|line| line.1 == "Ada").collect();
     assert_eq!(ada.len(), 25);
     let starts: Vec<i64> = ada.iter().map(|line| line.0).collect();
@@ -930,6 +919,48 @@ async fn withdrawing_the_transcript_deletes_the_lines_of_whoever_withdrew_alone(
     Ok(())
 }
 
+// An agent and a guest with Grace's key withdraw their own consent: Grace's lines stay, as their keys count apart.
+#[laravel::test(app = crate::web::create_app)]
+async fn withdrawing_with_the_key_of_someone_else_of_another_kind_keeps_their_lines(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(&app).await.assert_succeeded();
+    let (id, grace) = (written.scene.id, written.scene.grace.id);
+    let agent = Attendee::Member(Member::Agent(grace));
+    laravel_rust_meetings::invite(id, &written.scene.ada, &[Member::Agent(grace)]).await?;
+    let now = Timestamp::now();
+    db::table("meeting_guests")
+        .insert(values! {
+            id: grace,
+            meeting_id: id,
+            name: "Gail",
+            consent_at: now,
+            arrived_at: now,
+            admitted_at: now,
+        })
+        .await?;
+    let guest = Attendee::Guest(GuestId::new(grace));
+
+    for attendee in [agent, guest] {
+        give_consent(id, attendee, ConsentKind::Transcript).await?;
+        withdraw_consent(id, attendee, ConsentKind::Transcript).await?;
+    }
+
+    let names: Vec<String> = lines().await?.into_iter().map(|line| line.1).collect();
+    assert_eq!(names, ["Ada", "Grace", "Ada"]);
+    let speakers: Vec<String> = db::table("meeting_transcript_speakers")
+        .order_by("id")
+        .pluck("name")
+        .await?;
+    assert_eq!(speakers, ["Ada", "Grace"]);
+    events.assert_not_dispatched::<TranscriptLinesDeleted>();
+    Ok(())
+}
+
 #[laravel::test(app = crate::web::create_app)]
 async fn withdrawing_the_sound_keeps_it_until_it_is_written_down_and_out_of_every_mix(
     app: Application,
@@ -1019,6 +1050,50 @@ async fn who_was_in_the_room_reads_and_downloads_and_nobody_else(app: Applicatio
     events.assert_dispatched_where::<TranscriptAccessed>(|accessed| {
         !accessed.downloaded && accessed.by == written.scene.alan.member()
     });
+    Ok(())
+}
+
+/// An AI agent with the key `key`, as an application may have one beside a person with the same key.
+struct Agent(i64);
+
+impl MeetingAccount for Agent {
+    fn member(&self) -> Member {
+        Member::Agent(self.0)
+    }
+
+    fn display_name(&self) -> String {
+        "Agent".to_owned()
+    }
+
+    fn may(&self, ability: MeetingAbility) -> impl Future<Output = laravel::Result<bool>> + Send {
+        std::future::ready(Ok(ability == MeetingAbility::Use))
+    }
+}
+
+// People and agents count their keys apart: an agent with Grace's key, never in the room, reads nothing of it.
+#[laravel::test(app = crate::web::create_app)]
+async fn an_agent_with_the_key_of_someone_in_the_room_reads_nothing_of_it(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(&app).await.assert_succeeded();
+    let (id, grace) = (written.scene.id, &written.scene.grace);
+    let agent = Agent(grace.id);
+    laravel_rust_meetings::invite(id, &written.scene.ada, &[agent.member()]).await?;
+
+    assert_eq!(transcripts_of(id, &agent).await?.len(), 0);
+    assert_eq!(all_transcripts(&agent, None).await?.len(), 0);
+    let read = read_transcript(id, written.transcript, &agent, None).await.unwrap_err();
+    assert_eq!(read.status(), StatusCode::NOT_FOUND);
+    let downloaded = transcript_text(id, written.transcript, &agent).await.unwrap_err();
+    assert_eq!(downloaded.status(), StatusCode::NOT_FOUND);
+    assert_eq!(search_transcripts(&agent, "Morgen", None).await?.len(), 0);
+    assert_eq!(transcripts_of(id, grace).await?.len(), 1);
+    assert_eq!(all_transcripts(grace, None).await?.len(), 1);
+    assert_eq!(read_transcript(id, written.transcript, grace, None).await?.len(), 3);
+    if searches_what_the_test_wrote() {
+        assert_eq!(search_transcripts(grace, "Morgen", None).await?.len(), 1);
+    }
     Ok(())
 }
 
@@ -1231,6 +1306,52 @@ async fn a_search_finds_words_in_every_transcript_its_reader_may_read_alone(app:
         assert_eq!(page.json()[0]["line"]["text"], "Guten Morgen");
     }
     app.get("/meetings/transcripts?q=Morgen").await.assert_unauthorized();
+    Ok(())
+}
+
+// The search reads lines as the transcript's page does, and the log keeps it: once for each transcript a page has
+// lines of, without the query.
+#[laravel::test(app = crate::web::create_app)]
+async fn a_search_keeps_in_the_log_each_transcript_it_read_from(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(&app).await.assert_succeeded();
+    let grace = &written.scene.grace;
+    let searched = |query: &str| {
+        app.get(format!("/meetings/transcripts?q={query}"))
+            .acting_as(grace)
+            .header("accept", "application/json")
+    };
+
+    searched("Abend").await.assert_ok();
+    app.get("/meetings/transcripts?q=Morgen")
+        .acting_as(&written.lin)
+        .header("accept", "application/json")
+        .await
+        .assert_ok();
+    events.assert_not_dispatched::<TranscriptAccessed>();
+
+    // Three lines of one transcript: Postgres reads `or`, SQLite finds parts of words.
+    let three = match db::default_connection()?.driver() {
+        db::Driver::Postgres => "Morgen%20or%20zusammen%20or%20fangen",
+        _ => "en",
+    };
+    let page = searched(three).await;
+    page.assert_ok();
+    if searches_what_the_test_wrote() {
+        assert_eq!(page.json().as_array().map(Vec::len), Some(3));
+        events.assert_dispatched_times::<TranscriptAccessed>(1);
+        events.assert_dispatched_where::<TranscriptAccessed>(|accessed| {
+            accessed.transcript_id == written.transcript
+                && accessed.meeting_id == written.scene.id
+                && accessed.by == grace.member()
+                && !accessed.downloaded
+        });
+    } else {
+        events.assert_not_dispatched::<TranscriptAccessed>();
+    }
     Ok(())
 }
 

@@ -716,6 +716,39 @@ async fn recordings_are_listed_and_deleted_and_a_consent_withdrawn_on_request_by
     Ok(())
 }
 
+// As on the page, a search by tool is kept in the log for each transcript it read lines of, and one that read none not.
+#[laravel::test(app = create_app)]
+async fn a_search_by_tool_keeps_in_the_log_each_transcript_it_read_from(app: Application) -> laravel::Result<()> {
+    use crate::transcripts::{ADA_SAYS, GRACE_SAYS, Written};
+    use crate::web::Heard;
+    use laravel_rust_meetings::TranscriptAccessed;
+
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = laravel::event::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(&app).await.assert_succeeded();
+    let (member, invited) = (token(&written.scene.grace).await?, token(&written.lin).await?);
+    let morgen = json!({ "query": "Morgen" });
+
+    done(&app, &invited, "meeting_transcripts_search", morgen.clone()).await;
+    events.assert_not_dispatched::<TranscriptAccessed>();
+    let found = done(&app, &member, "meeting_transcripts_search", morgen).await;
+
+    if crate::common::searches_what_the_test_wrote() {
+        assert_eq!(found["hits"][0]["text"], "Guten Morgen");
+        events.assert_dispatched_times::<TranscriptAccessed>(1);
+        events.assert_dispatched_where::<TranscriptAccessed>(|accessed| {
+            accessed.transcript_id == written.transcript
+                && accessed.by == written.scene.grace.member()
+                && !accessed.downloaded
+        });
+    } else {
+        events.assert_not_dispatched::<TranscriptAccessed>();
+    }
+    Ok(())
+}
+
 #[laravel::test(app = create_app)]
 async fn transcripts_are_searched_read_and_deleted_by_tool(app: Application) -> laravel::Result<()> {
     use crate::transcripts::{ADA_SAYS, GRACE_SAYS, Written};

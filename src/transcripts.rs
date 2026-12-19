@@ -306,34 +306,6 @@ async fn guest_name(id: MeetingId, guest: GuestId) -> laravel::Result<Option<Str
         .await
 }
 
-/// How many words a transcriber is told to listen out for.
-const MAX_WORDS: usize = 50;
-
-/// The words to listen out for in the meeting `id`: its title, and the names of who takes part and of its guests.
-pub(crate) async fn words_for(id: MeetingId) -> laravel::Result<Vec<String>> {
-    let title: Option<String> = db::table("meetings").filter(col("id").eq(id)).value("title").await?;
-    let members = crate::attending::members_of(id).await?;
-    let mut words: Vec<String> = title.into_iter().collect();
-    words.extend(
-        laravel_rust_chat::profiled(&members)
-            .await?
-            .iter()
-            .map(|profiled| profiled.profile().name.clone()),
-    );
-    words.extend(
-        db::table("meeting_guests")
-            .filter(col("meeting_id").eq(id))
-            .filter(col("admitted_at").is_not_null())
-            .order_by(col("id").asc())
-            .pluck::<String>("name")
-            .await?,
-    );
-    words.retain(|word| !word.trim().is_empty());
-    words.dedup();
-    words.truncate(MAX_WORDS);
-    Ok(words)
-}
-
 /// Deletes every line `attendee` said in the transcripts of the meeting `id`, whose row the caller locked, and their
 /// name with them; `by` withdrew their consent for them.
 pub(crate) async fn forget_lines_of(id: MeetingId, attendee: Attendee, by: Option<Member>) -> laravel::Result<()> {
@@ -623,6 +595,9 @@ pub async fn transcript_text(
 /// A page of the lines of every transcript `viewer` may read that have the words `query`, the newest first, before
 /// the line `before` if given: four queries.
 ///
+/// Reading a transcript through the search is kept in the log as reading it is, once for each transcript the page has
+/// lines of; neither the query nor the lines are.
+///
 /// `viewer` may read the transcripts of the meetings they host, or of all they take part in when they
 /// [moderate](MeetingAbility::Moderate), and those they were in the room for while they still take part in the
 /// meeting; of every meeting when they [manage recordings](MeetingAbility::ManageRecordings).
@@ -697,6 +672,19 @@ pub async fn search_transcripts(
         .filter(col("id").is_in(meeting_ids))
         .get()
         .await?;
+    let mut read: Vec<(MeetingId, TranscriptId)> = rows.iter().map(|row| (row.meeting_id, row.transcript_id)).collect();
+    read.sort_unstable_by_key(|(_, transcript)| *transcript);
+    read.dedup();
+    for (meeting_id, transcript_id) in read {
+        TranscriptAccessed {
+            meeting_id,
+            transcript_id,
+            by: viewer.member(),
+            downloaded: false,
+        }
+        .dispatch()
+        .await?;
+    }
     Ok(rows
         .into_iter()
         .map(|row| TranscriptHit {

@@ -759,8 +759,8 @@ pub enum Heard {
 /// What the fake transcriber hears in each sound, by the sound: each test writes sounds that name its room.
 static HEARS: LazyLock<Mutex<HashMap<String, Heard>>> = LazyLock::new(Mutex::default);
 
-/// What the fake transcriber was asked: the sound, from where, and the words to listen out for.
-static TRANSCRIBED: Mutex<Vec<(String, u64, Vec<String>)>> = Mutex::new(Vec::new());
+/// What the fake transcriber was asked: the sound, and from where.
+static TRANSCRIBED: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 
 /// The fake transcriber hears `heard` in `sound`.
 pub fn hears(sound: &str, heard: Heard) {
@@ -770,14 +770,14 @@ pub fn hears(sound: &str, heard: Heard) {
         .insert(sound.to_owned(), heard);
 }
 
-/// From where the fake transcriber was asked to write down `sound`, and with which words, in order.
-pub fn transcribed(sound: &str) -> Vec<(u64, Vec<String>)> {
+/// From where the fake transcriber was asked to write down `sound`, in order.
+pub fn transcribed(sound: &str) -> Vec<u64> {
     TRANSCRIBED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .filter(|(asked, _, _)| asked == sound)
-        .map(|(_, from, words)| (*from, words.clone()))
+        .filter(|(asked, _)| asked == sound)
+        .map(|(_, from)| *from)
         .collect()
 }
 
@@ -800,11 +800,10 @@ impl Transcriber for FakeTranscriber {
     ) -> impl Future<Output = Result<Segments, TranscriberError>> + Send {
         use laravel::stream::StreamExt;
         let sound = String::from_utf8_lossy(&request.sound).into_owned();
-        TRANSCRIBED.lock().unwrap_or_else(PoisonError::into_inner).push((
-            sound.clone(),
-            u64::try_from(request.from.as_millis()).unwrap(),
-            request.words.clone(),
-        ));
+        TRANSCRIBED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((sound.clone(), u64::try_from(request.from.as_millis()).unwrap()));
         let heard = HEARS
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

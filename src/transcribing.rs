@@ -99,7 +99,8 @@ pub struct TranscriptionRequest {
     pub sound: Vec<u8>,
     /// The languages that may be spoken in it: the service picks the likeliest of them for the whole track.
     pub languages: Vec<Language>,
-    /// Words the service is to listen out for, such as the meeting's title and the names of who took part.
+    /// Words the service is to listen out for: always empty, as the package no longer looks them up for each track.
+    #[deprecated(since = "0.6.1", note = "always empty; it goes in 0.7")]
     pub words: Vec<String>,
     /// How far it was written down before: the service starts there, and still counts each segment from the start of
     /// the track.
@@ -110,6 +111,7 @@ impl TranscriptionRequest {
     /// The track `sound`, in one of `languages`, with `words` to listen out for, to be written down from `from` on;
     /// for an application's tests of its own [`Transcriber`].
     #[must_use]
+    #[expect(deprecated, reason = "keeps the words its caller gives until the field goes in 0.7")]
     pub const fn new(sound: Vec<u8>, languages: Vec<Language>, words: Vec<String>, from: Duration) -> Self {
         Self {
             sound,
@@ -125,9 +127,8 @@ impl fmt::Debug for TranscriptionRequest {
         f.debug_struct("TranscriptionRequest")
             .field("sound", &self.sound.len())
             .field("languages", &self.languages)
-            .field("words", &self.words.len())
             .field("from", &self.from)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -418,7 +419,7 @@ async fn write_down(
     let request = TranscriptionRequest::new(
         sound,
         LANGUAGES.to_vec(),
-        transcripts::words_for(id).await?,
+        Vec::new(),
         Duration::from_millis(u64::try_from(until).unwrap_or(0)),
     );
     let mut segments = transcriber.transcribe(request).await?;
