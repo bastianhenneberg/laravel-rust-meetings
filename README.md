@@ -12,14 +12,14 @@ webhook. Only what it recorded comes to the application afterwards, which keeps 
 hear it. With the feature `ui` it brings its pages too: the list, the meeting before its room, the room with the
 meeting's chat beside it, a guest's lobby, and the parts an application puts into its frame.
 
-Version 0.5.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.7.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit. It builds on
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat), whose members and conversations it uses.
 
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.5.0"
+tag = "v0.7.0"
 features = ["mcp", "ui"]
 ```
 
@@ -164,6 +164,30 @@ what follows fails. They leave every meeting, and the media server takes them ou
 the last host, the person invited first takes over, an agent only where no person is left (`HostReplaced`). A meeting
 nobody is left in ends and is deleted with its guests, unless it was recorded (`MeetingDeleted`). The rows of their
 consents stay as the record of when they were given and withdrawn, with the key of an account that is gone and no name.
+
+## A meeting's time
+
+`keeping_meetings_for(RetentionDays)`, by default a year after a meeting ended, the daily job `PruneMeetings` forgets it:
+
+- Its guests go, their names included, and when anyone came into its room and left (`AttendanceExpired`).
+- The meeting goes with who took part and every consent and answer once none of its recordings and transcripts is left
+  (`MeetingDeleted` with `expired`). A consent is the proof of what was kept with it, so it stays as long as that is
+  kept: past the meeting's time only while a sound still waits to be written down, or when the application keeps
+  meetings shorter than transcripts.
+
+A guest whose name went can still have their consent withdrawn by a host (`withdraw_consent_for`), as long as it stays.
+The events carry the meeting's key alone.
+
+## After restoring a backup
+
+A backup older than the database brings back what was deleted or withdrawn since. What was deleted as its time was up,
+and every recording file no row knows any more, the daily jobs delete again. For the rest the application's log is the
+record: `erase_again(Erasure, logged_at)` withdraws a consent again (`ConsentChanged`), or deletes a recording or a
+transcript again (`RecordingDeleted`, `TranscriptDeleted`), with nobody who did it. It answers `Erased::Already` when
+there is nothing left to do, and `Erased::Newer` and changes nothing when what is there came after the log's entry: a
+recording or transcript started later, under a key the backup gave out again, or a consent given again since. A
+recording still recorded answers `409` until it ended. A deleted account the application deletes again, which
+`ForgetMember` follows.
 
 ## Keeping recordings
 

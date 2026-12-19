@@ -14,7 +14,7 @@ aufbewahrt und denen vorspielt, die es hören dürfen. Mit dem Feature `ui` brin
 die Besprechung vor ihrem Raum, den Raum mit dem Chat der Besprechung daneben, die Lobby eines Gastes und die Teile, die
 eine Anwendung in ihren Rahmen setzt.
 
-Version 0.5.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
+Version 0.7.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest. Es baut auf
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat) auf, dessen Mitglieder und Unterhaltungen
 es verwendet.
@@ -22,7 +22,7 @@ es verwendet.
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.5.0"
+tag = "v0.7.0"
 features = ["mcp", "ui"]
 ```
 
@@ -223,6 +223,31 @@ wenn kein Mensch mehr übrig ist (`HostReplaced`). Eine Besprechung, in der niem
 ihren Gästen gelöscht, außer sie wurde aufgenommen (`MeetingDeleted`). Die Zeilen der Einwilligungen bleiben als
 Nachweis, wann sie gegeben und widerrufen wurden, mit dem Schlüssel eines Kontos, das es nicht mehr gibt, und ohne
 Namen.
+
+## Die Frist einer Besprechung
+
+`keeping_meetings_for(RetentionDays)`, von sich aus ein Jahr nach dem Ende einer Besprechung, vergisst der tägliche Job
+`PruneMeetings` sie:
+
+- Ihre Gäste gehen, mit ihren Namen, und wann jemand in ihren Raum kam und ihn verließ (`AttendanceExpired`).
+- Die Besprechung geht mit allen, die teilnahmen, und jeder Einwilligung und Antwort, sobald keine ihrer Aufnahmen und
+  Mitschriften mehr übrig ist (`MeetingDeleted` mit `expired`). Eine Einwilligung ist der Nachweis dessen, was mit ihr
+  aufbewahrt wird, und bleibt deshalb so lange wie das: über die Frist der Besprechung hinaus nur, solange Ton noch
+  darauf wartet, aufgeschrieben zu werden, oder wenn die Anwendung Besprechungen kürzer aufbewahrt als Mitschriften.
+
+Die Einwilligung eines Gastes, dessen Name schon ging, kann die Leitung weiter für ihn widerrufen
+(`withdraw_consent_for`), solange sie bleibt. Die Ereignisse tragen nur den Schlüssel der Besprechung.
+
+## Nach dem Zurückspielen einer Sicherung
+
+Eine Sicherung, die älter ist als die Datenbank, bringt zurück, was seitdem gelöscht oder widerrufen wurde. Was wegen
+seiner Frist gelöscht wurde, und jede Aufnahmedatei, die keine Zeile mehr kennt, löschen die täglichen Jobs erneut. Für
+den Rest ist das Protokoll der Anwendung der Beleg: `erase_again(Erasure, logged_at)` widerruft eine Einwilligung erneut
+(`ConsentChanged`) oder löscht eine Aufnahme oder Mitschrift erneut (`RecordingDeleted`, `TranscriptDeleted`), ohne
+jemanden, der es tat. Es antwortet `Erased::Already`, wenn nichts mehr zu tun ist, und `Erased::Newer` ohne Änderung,
+wenn das Vorhandene nach dem Eintrag des Protokolls kam: eine Aufnahme oder Mitschrift, die später begann, unter einem
+Schlüssel, den die Sicherung neu vergab, oder eine seitdem wieder gegebene Einwilligung. Eine Aufnahme, die noch läuft,
+antwortet `409`, bis sie endet. Ein gelöschtes Konto löscht die Anwendung erneut, und `ForgetMember` folgt.
 
 ## Mitschriften
 

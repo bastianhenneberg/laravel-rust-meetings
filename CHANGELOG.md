@@ -6,6 +6,20 @@ All notable changes to this crate are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- A meeting's time: `MeetingsServiceProvider::keeping_meetings_for(RetentionDays)`, by default a year after it ended.
+  The daily job `PruneMeetings` deletes its guests and when anyone came and left (`AttendanceExpired`), and the meeting
+  with who took part and every consent and answer once none of its recordings and transcripts is left
+  (`MeetingDeleted { expired: true }`). An index on `meetings.ended_at` (new migration).
+- `erase_again(Erasure, logged_at)`: withdraws a consent or deletes a recording or transcript again that the
+  application's log says went, after an older backup was restored; it leaves what came after the log's entry alone
+  (`Erased::Newer`).
+
+### Changed
+
+- `MeetingDeleted` says whether the meeting's time was up (`expired`).
+
 ### Removed
 
 - `TranscriptionRequest::words`, empty in every request since 0.6.1; `TranscriptionRequest::new` takes no words.
