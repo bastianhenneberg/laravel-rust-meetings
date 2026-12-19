@@ -106,6 +106,37 @@ describe.each(['de', 'en'])('the list in %s', (locale) => {
         expect(visits()).toHaveBeenCalledWith(`${base}/9`);
     });
 
+    it('shows a time beyond the limits at the field the server names, in the reader’s language', async () => {
+        inLocale(locale);
+        serve(() => ({
+            status: 422,
+            body: {
+                message: 'x',
+                errors: {
+                    starts_at: ['Choose a start at most 12 months from now.'],
+                    ends_at: ['Choose an end at most 24 hours after the start.'],
+                },
+            },
+        }));
+        render(<Index {...props()} />);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.schedule.open') }));
+        await userEvent.type(screen.getByLabelText(text(locale, 'meetings.schedule.name')), 'Retro');
+        await userEvent.type(screen.getByLabelText(text(locale, 'meetings.schedule.starts_at')), '2207-01-01T10:00');
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.schedule.submit') }));
+
+        const starts = screen.getByLabelText(text(locale, 'meetings.schedule.starts_at'));
+        const ends = screen.getByLabelText(text(locale, 'meetings.schedule.ends_at'));
+        expect(starts.getAttribute('aria-invalid')).toBe('true');
+        expect(document.getElementById(starts.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+            text(locale, 'meetings.errors.starts_too_late'),
+        );
+        expect(document.getElementById(ends.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+            text(locale, 'meetings.errors.lasts_too_long'),
+        );
+        expect(visits()).not.toHaveBeenCalled();
+    });
+
     it('calls the one the reader picks, says it rings and waits in the call’s room; a refusal is told', async () => {
         inLocale(locale);
         let refuse = true;

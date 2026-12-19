@@ -347,6 +347,23 @@ impl MediaServer for LiveKit {
         .map(drop)
     }
 
+    async fn open_rooms(&self, rooms: &[RoomName]) -> laravel::Result<Vec<RoomName>> {
+        let names: Vec<&str> = rooms.iter().map(RoomName::as_str).collect();
+        let answer = self
+            .ask(
+                "RoomService",
+                "ListRooms",
+                json!({ "roomList": true }),
+                json!({ "names": names }),
+            )
+            .await?
+            .ok_or_else(|| laravel::Error::msg("LiveKit's ListRooms answered 404"))?;
+        Ok(listed(Some(&answer), "rooms")
+            .filter_map(|room| room["name"].as_str())
+            .map(RoomName::named)
+            .collect())
+    }
+
     async fn microphones(&self, room: &RoomName) -> laravel::Result<Vec<Microphone>> {
         let answer = self
             .ask(

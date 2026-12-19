@@ -1,15 +1,17 @@
-//! What runs in queued jobs: a call that rings out, a scheduled meeting whose time is over, and the media server's part
-//! of a change, which may be slow.
+//! What runs in queued jobs: a call that rings out, a scheduled meeting whose time is over, the sweep that ends what
+//! nobody ended, and the media server's part of a change, which may be slow.
 
-use laravel::db;
+use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::queue::{Attempt, Queueable, job};
 use laravel::time::{Span, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::attending::{Ending, answered, end_now, participant_rows_ringing};
+use crate::creating::MAX_MONTHS_AHEAD;
 use crate::locking::{ATTEMPTS, locked_if_there, now};
 use crate::media::{Media, RoomName};
+use crate::rows::{HUDDLE_OR_CALL_HOURS, MeetingRow, UNTOUCHED_DAYS};
 use crate::{Attendee, CallState, MeetingId, MeetingKind};
 
 /// Marks a call that still rings as missed, once it rang for [`RING_SECONDS`](crate::RING_SECONDS); a call to one
@@ -116,6 +118,142 @@ impl EndScheduled {
             attempt.release(wait);
         }
         Ok(())
+    }
+}
+
+/// How long a huddle or a call stays quiet before [`SweepMeetings`] asks whether its room is still open.
+///
+/// Quiet is from when it began, or someone last joined or was invited: a room opens once the request that joined
+/// committed, and a sweep in between would find none.
+pub const ROOM_ASKED_AFTER_MINUTES: i64 = 10;
+
+/// How many scheduled meetings the sweep looks at per query.
+const SWEPT_AT_ONCE: u64 = 100;
+
+/// Ends every meeting that is over without anyone ending it, every minute, so that it can't outlive its time limit
+/// ([`PruneMeetings`](crate::PruneMeetings) counts from its end):
+///
+/// - A scheduled meeting that never started ends when it missed its time: at its planned end, a day after its planned
+///   start without one (planned at most [`MAX_MONTHS_AHEAD`](crate::MAX_MONTHS_AHEAD) after it was scheduled and for
+///   at most [`MAX_MEETING_HOURS`](crate::MAX_MEETING_HOURS), even when it was scheduled before these limits), or
+///   [`UNTOUCHED_DAYS`](crate::UNTOUCHED_DAYS) after anything last happened to it without a planned time. Before that,
+///   nobody can join it or arrive as a guest any more.
+/// - One that started ends as [`EndScheduled`] would, should that job have been lost.
+/// - A huddle or a call ends [`HUDDLE_OR_CALL_HOURS`](crate::HUDDLE_OR_CALL_HOURS) after it began, and its room
+///   closes with whoever is still in it.
+/// - A huddle or a call ends with its room before that. Its room may have closed without the package hearing it, as
+///   when the media server's webhook got lost: the media server is asked once a run which of their rooms are open, for
+///   those nobody joined or was invited to for [`ROOM_ASKED_AFTER_MINUTES`]. While it can't answer, none ends, and the
+///   error is reported without the rooms.
+#[derive(Clone, Debug, Default, Queueable)]
+#[non_exhaustive]
+pub struct SweepMeetings;
+
+#[job(name = "meetings.sweep_meetings", tries = 1)]
+impl SweepMeetings {
+    async fn handle(self, media: Inject<Media>) -> laravel::Result<()> {
+        end_over().await?;
+        end_rooms_closed(&media).await
+    }
+}
+
+/// Ends the meetings whose time is over.
+async fn end_over() -> laravel::Result<()> {
+    let now = now()?;
+    let scheduled_over = col("kind").eq(MeetingKind::Scheduled)
+        & (col("started_at").is_not_null()
+            | col("starts_at").lt(now)
+            | col("ends_at").lt(now)
+            | col("created_at").lt(now.minus(MAX_MONTHS_AHEAD.months()))
+            | col("last_activity_at").lt(now - (UNTOUCHED_DAYS * 24).hours()));
+    let run_out = col("kind").is_in([MeetingKind::Instant, MeetingKind::Call])
+        & col("created_at").lt(now - HUDDLE_OR_CALL_HOURS.hours());
+    let mut after = MeetingId::new(0);
+    loop {
+        let meetings: Vec<MeetingRow> = db::table("meetings")
+            .filter(col("ended_at").is_null())
+            .filter(scheduled_over.clone() | run_out.clone())
+            .filter(col("id").gt(after))
+            .order_by(col("id").asc())
+            .limit(SWEPT_AT_ONCE)
+            .get()
+            .await?;
+        let Some(last) = meetings.last() else {
+            return Ok(());
+        };
+        after = last.id;
+        for meeting in meetings
+            .iter()
+            .filter(|meeting| meeting.over_at().is_some_and(|over| over <= now))
+        {
+            let id = meeting.id;
+            db::transaction_with_attempts(ATTEMPTS, async move |_| {
+                let Some(meeting) = locked_if_there(id).await? else {
+                    return Ok(());
+                };
+                if meeting.ended_at.is_some() {
+                    return Ok(());
+                }
+                match (meeting.misses_at(), meeting.over_at()) {
+                    (Some(missed), _) if missed <= now => end_now(&meeting, Ending::Missed(missed)).await,
+                    (None, Some(over)) if over <= now => end_now(&meeting, Ending::TimeOver).await,
+                    _ => Ok(()),
+                }
+            })
+            .await?;
+        }
+    }
+}
+
+/// Ends the huddles and calls whose rooms closed.
+async fn end_rooms_closed(media: &Media) -> laravel::Result<()> {
+    let quiet_since = now()? - ROOM_ASKED_AFTER_MINUTES.minutes();
+    let meetings: Vec<MeetingRow> = db::table("meetings")
+        .filter(col("ended_at").is_null())
+        .filter(col("kind").is_in([MeetingKind::Instant, MeetingKind::Call]))
+        .filter(col("last_activity_at").lt(quiet_since))
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    if meetings.is_empty() {
+        return Ok(());
+    }
+    let rooms: Vec<RoomName> = meetings.iter().map(MeetingRow::room).collect();
+    let Some(open) = open_rooms(media, &rooms).await else {
+        return Ok(());
+    };
+    for meeting in meetings.iter().filter(|meeting| !open.contains(&meeting.room())) {
+        let (id, media) = (meeting.id, media.clone());
+        db::transaction_with_attempts(ATTEMPTS, async move |_| {
+            let Some(meeting) = locked_if_there(id).await? else {
+                return Ok(());
+            };
+            // Someone who joined since the question opens the room once their join committed, which may be after the
+            // question below: the join counts, not the room.
+            if meeting.ended_at.is_some() || meeting.last_activity_at >= quiet_since {
+                return Ok(());
+            }
+            let room = meeting.room();
+            match open_rooms(&media, std::slice::from_ref(&room)).await {
+                Some(open) if !open.contains(&room) => end_now(&meeting, Ending::RoomClosed).await,
+                _ => Ok(()),
+            }
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// Which of `rooms` the media server says are open; nothing, and the error reported, when it can't say.
+async fn open_rooms(media: &Media, rooms: &[RoomName]) -> Option<Vec<RoomName>> {
+    match media.open_rooms(rooms).await {
+        Ok(open) => Some(open),
+        Err(error) => {
+            laravel::report(laravel::Error::msg(format!(
+                "the media server can't say which rooms of meetings are open, so none ended: {error}"
+            )));
+            None
+        }
     }
 }
 

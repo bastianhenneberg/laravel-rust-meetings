@@ -7,7 +7,8 @@ use laravel::testing::prelude::*;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     GUEST_CONSENT_REQUIRED, GUEST_LINK_DURATION, GUEST_LINK_EXPIRED, GUEST_NAME_INVALID, GuestAnswered, GuestName,
-    GuestWaiting, MeetingAccount, MeetingId, NewMeeting, TellMediaServer, admit, schedule, turn_away,
+    GuestWaiting, MEETING_ENDED, MeetingAccount, MeetingId, NewMeeting, TellMediaServer, admit, end, schedule,
+    turn_away,
 };
 use serde_json::{Value, json};
 
@@ -143,6 +144,32 @@ async fn an_expired_link_answers_gone_and_a_changed_one_forbidden(app: Applicati
         .json(json!({ "name": "Late", "consent": true }))
         .await
         .assert_status(410);
+
+    assert_eq!(count("meeting_guests").await?, 0);
+    Ok(())
+}
+
+// Asking a host for a new link would be in vain once the meeting is over: the link that ran out says it ended.
+#[laravel::test(app = web::create_app)]
+async fn an_expired_link_to_a_meeting_that_is_over_says_it_ended(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let (ada, id) = open_to_guests().await?;
+    let link = link(&app, &ada, id, Some(1)).await;
+    end(id, &ada).await?;
+
+    app.travel(61.minutes());
+    app.get(&link)
+        .header("accept", "application/json")
+        .await
+        .assert_status(409)
+        .assert_json_path("message", MEETING_ENDED);
+    app.post(&link)
+        .header("accept", "application/json")
+        .json(json!({ "name": "Late", "consent": true }))
+        .await
+        .assert_status(409)
+        .assert_json_path("message", MEETING_ENDED);
 
     assert_eq!(count("meeting_guests").await?, 0);
     Ok(())

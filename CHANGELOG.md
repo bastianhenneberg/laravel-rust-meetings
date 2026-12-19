@@ -15,10 +15,35 @@ All notable changes to this crate are documented here. The format follows
 - `erase_again(Erasure, logged_at)`: withdraws a consent or deletes a recording or transcript again that the
   application's log says went, after an older backup was restored; it leaves what came after the log's entry alone
   (`Erased::Newer`).
+- Every meeting ends: the job `SweepMeetings`, every minute, ends a scheduled meeting that never started when it
+  missed its time (its `ended_at` is that moment, so its time counts from there), one that started should its
+  `EndScheduled` have been lost, a huddle or a call `HUDDLE_OR_CALL_HOURS` (24) after it began, with its room closed
+  and whoever is in it taken out, and a huddle or a call whose room the media server no longer has, once nobody
+  joined or was invited to it for `ROOM_ASKED_AFTER_MINUTES`, should the report that it closed have been lost.
+- A scheduled meeting without a planned time misses its time `UNTOUCHED_DAYS` (30) after anything last happened to
+  it: a guest link handed out, a guest arrived, let in or turned away, someone invited, taken out or joined. The new
+  column `meetings.last_activity_at` keeps that moment (three new migrations); for a meeting from before, it is the
+  latest arrival, admission, turning away or invitation its rows still tell, its creation without one.
+- A scheduled meeting starts at most `MAX_MONTHS_AHEAD` (12) months ahead and ends at most `MAX_MEETING_HOURS` (24)
+  after its start: `schedule`, and with it the route and the tool, refuses more with `422` under `starts_at`
+  (`STARTS_TOO_LATE`) or `ends_at` (`LASTS_TOO_LONG`), and the scheduling dialog shows it at the field. A meeting
+  scheduled beyond them before keeps to them all the same: it misses its time and ends as if it started twelve months
+  after it was scheduled at the latest and ended a day after its start.
+- `MediaServer::open_rooms`, which of some rooms are open; `LiveKit` asks its room service (`ListRooms`). A media
+  server of the application's own implements it, as there is no default: one that took every room for open would let
+  no meeting end.
 
 ### Changed
 
 - `MeetingDeleted` says whether the meeting's time was up (`expired`).
+- A scheduled meeting that never started refuses joins, arriving guests and everything else that a meeting that ended
+  refuses (`409`) from the moment it missed its time; before, it could be started late and guests could arrive in its
+  lobby for good. From then on its lobby and its guests' state say it ended, and a guest let in early gets no token.
+  The lists show it as past once it ended, rather than by its planned time.
+- A huddle or a call refuses joins (`409`) once it ran `HUDDLE_OR_CALL_HOURS`; before, it ran for as long as anyone
+  stayed in its room.
+- A guest link that ran out to a meeting that is over answers `409` "This meeting has ended.", and its lobby says the
+  meeting ended, rather than ask for a new link that no host could hand out.
 
 ### Removed
 

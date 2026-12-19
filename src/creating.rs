@@ -10,7 +10,9 @@ use crate::events::MeetingCreated;
 use crate::jobs::MarkMissed;
 use crate::locking::{ATTEMPTS, lock_on_sqlite, now};
 use crate::media::{Media, RoomName};
-use crate::messages::{CALL_TO_ONESELF, ENDS_BEFORE_START, RECORDING_NOT_SET_UP, TOO_MANY_INVITED};
+use crate::messages::{
+    CALL_TO_ONESELF, ENDS_BEFORE_START, LASTS_TOO_LONG, RECORDING_NOT_SET_UP, STARTS_TOO_LATE, TOO_MANY_INVITED,
+};
 use crate::refused::invalid;
 use crate::rows::{MeetingRow, columns_of};
 use crate::{CallState, Meeting, MeetingId, MeetingKind, Role};
@@ -24,6 +26,12 @@ pub const HUDDLE_ANNOUNCED_TO_AT_MOST: usize = 200;
 
 /// How long a call rings before it is missed.
 pub const RING_SECONDS: i64 = 45;
+
+/// How far ahead a meeting can be scheduled: it starts at most this many months from when it is scheduled.
+pub const MAX_MONTHS_AHEAD: i64 = 12;
+
+/// How long a scheduled meeting lasts at most: it ends at most this many hours after its planned start.
+pub const MAX_MEETING_HOURS: i64 = 24;
 
 /// A meeting to schedule: its title, its time, whom it invites, and what it belongs to.
 ///
@@ -111,14 +119,23 @@ pub struct Started {
 ///
 /// # Errors
 ///
-/// - A validation error (`422`) under `ends_at` for an end before the start, or under `members` for more than
+/// - A validation error (`422`) under `starts_at` for a start more than [`MAX_MONTHS_AHEAD`] from now, under `ends_at`
+///   for an end before the start or more than [`MAX_MEETING_HOURS`] after it, under `members` for more than
 ///   [`MAX_INVITED_AT_ONCE`] members, or under `allows_recording` for a recording the media server isn't set up for.
 /// - The database's error.
 pub async fn schedule(by: Member, meeting: NewMeeting) -> laravel::Result<Meeting> {
-    if let (Some(starts_at), Some(ends_at)) = (meeting.starts_at, meeting.ends_at)
-        && ends_at <= starts_at
+    if let Some(starts_at) = meeting.starts_at
+        && starts_at > laravel::now().timestamp().plus(MAX_MONTHS_AHEAD.months())
     {
-        return Err(invalid("ends_at", ENDS_BEFORE_START));
+        return Err(invalid("starts_at", STARTS_TOO_LATE));
+    }
+    if let (Some(starts_at), Some(ends_at)) = (meeting.starts_at, meeting.ends_at) {
+        if ends_at <= starts_at {
+            return Err(invalid("ends_at", ENDS_BEFORE_START));
+        }
+        if ends_at > starts_at + MAX_MEETING_HOURS.hours() {
+            return Err(invalid("ends_at", LASTS_TOO_LONG));
+        }
     }
     if meeting.allows_recording && !laravel::resolve::<Media>().await?.can_record() {
         return Err(invalid("allows_recording", RECORDING_NOT_SET_UP));
@@ -266,6 +283,7 @@ fn meeting_row(kind: MeetingKind, by: Member, now: Timestamp) -> laravel::Result
         created_by_id: by_id,
         created_at: now,
         updated_at: now,
+        last_activity_at: now,
     })
 }
 

@@ -12,7 +12,7 @@ use crate::attending::{Joined, hosting, hosts_of};
 use crate::consents::give_on_arrival;
 use crate::events::{GuestAnswered, GuestWaiting};
 use crate::jobs::TellMediaServer;
-use crate::locking::{ATTEMPTS, locked, now, still_running};
+use crate::locking::{ATTEMPTS, locked, now, still_running, touched};
 use crate::media::{Grants, Media};
 use crate::messages::{GUEST_NAME_INVALID, GUEST_TURNED_AWAY, GUEST_WAITING, GUESTS_NOT_ALLOWED};
 use crate::recordings;
@@ -99,7 +99,19 @@ pub(crate) async fn meeting_behind_link(id: MeetingId) -> laravel::Result<Meetin
     Ok(meeting)
 }
 
-/// Whether `by` may hand out guest links for the meeting `id`: they host it, and it lets guests in.
+/// Whether the meeting `id` a guest link leads to is over, so that a host couldn't hand out a new link to it either;
+/// not when it isn't there or doesn't let guests in.
+pub(crate) async fn is_over_behind_link(id: MeetingId) -> laravel::Result<bool> {
+    let meeting: Option<MeetingRow> = db::table("meetings")
+        .filter(col("id").eq(id) & col("allows_guests").eq(true))
+        .first()
+        .await?;
+    let now = now()?;
+    Ok(meeting.is_some_and(|meeting| meeting.is_over(now)))
+}
+
+/// Lets `by` hand out a guest link for the meeting `id` now, which counts as something happening to it: they host it,
+/// and it lets guests in.
 ///
 /// # Errors
 ///
@@ -107,18 +119,17 @@ pub(crate) async fn meeting_behind_link(id: MeetingId) -> laravel::Result<Meetin
 /// - [`Refused`](crate::Refused) (`403`) when `by` doesn't host it or it doesn't let guests in.
 /// - [`NotNow`](crate::NotNow) (`409`) once it has ended.
 /// - The database's error.
-pub async fn check_guest_link(id: MeetingId, by: &impl MeetingAccount) -> laravel::Result<()> {
-    let meeting: MeetingRow = db::table("meetings")
-        .filter(col("id").eq(id))
-        .first()
-        .await?
-        .or_abort(404)?;
-    hosting(&meeting, by).await?;
-    still_running(&meeting)?;
-    if !meeting.allows_guests {
-        return Err(refused(GUESTS_NOT_ALLOWED));
-    }
-    Ok(())
+pub async fn hand_out_guest_link(id: MeetingId, by: &impl MeetingAccount) -> laravel::Result<()> {
+    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        let meeting = locked(id).await?;
+        hosting(&meeting, by).await?;
+        still_running(&meeting)?;
+        if !meeting.allows_guests {
+            return Err(refused(GUESTS_NOT_ALLOWED));
+        }
+        touched(id).await
+    })
+    .await
 }
 
 /// A guest called `name` asks to join the meeting `id`, having agreed to be seen and heard in it: they wait until a
@@ -152,7 +163,8 @@ pub async fn arrive(id: MeetingId, name: GuestName, consents: &[ConsentKind]) ->
                 .await?,
         );
         give_on_arrival(&meeting, guest_id, consents).await?;
-        let guest = guest_row(id, guest_id).await?.into_guest(&meeting);
+        touched(id).await?;
+        let guest = guest_row(id, guest_id).await?.into_guest(&meeting, now);
         GuestWaiting {
             meeting_id: id,
             guest: guest.clone(),
@@ -180,7 +192,7 @@ pub async fn admit(id: MeetingId, by: &impl MeetingAccount, guest: GuestId) -> l
         hosting(&meeting, by).await?;
         still_running(&meeting)?;
         let row = guest_row(id, guest).await?;
-        match row.state(&meeting) {
+        match row.state(&meeting, now()?) {
             GuestState::Admitted => return Ok(()),
             GuestState::TurnedAway => return Err(not_now(GUEST_TURNED_AWAY)),
             _ => {}
@@ -189,6 +201,7 @@ pub async fn admit(id: MeetingId, by: &impl MeetingAccount, guest: GuestId) -> l
             .filter(col("id").eq(guest))
             .update(values! { admitted_at: now()? })
             .await?;
+        touched(id).await?;
         answered(id, guest, true, by_member).await
     })
     .await
@@ -215,6 +228,7 @@ pub async fn turn_away(id: MeetingId, by: &impl MeetingAccount, guest: GuestId) 
             .filter(col("id").eq(guest))
             .update(values! { turned_away_at: now()? })
             .await?;
+        touched(id).await?;
         answered(id, guest, false, by_member).await?;
         if row.admitted_at.is_some() {
             TellMediaServer::remove(meeting.room(), Attendee::Guest(guest))
@@ -242,7 +256,7 @@ pub async fn guest_join(id: MeetingId, guest: GuestId) -> laravel::Result<Joined
         Ok((meeting, row))
     })
     .await?;
-    match row.state(&meeting) {
+    match row.state(&meeting, now()?) {
         GuestState::Admitted => {}
         GuestState::Waiting => return Err(not_now(GUEST_WAITING)),
         GuestState::TurnedAway => return Err(refused(GUEST_TURNED_AWAY)),
@@ -272,7 +286,7 @@ pub async fn guest_state(id: MeetingId, guest: GuestId) -> laravel::Result<Guest
         .first()
         .await?
         .or_abort(404)?;
-    Ok(guest_row(id, guest).await?.state(&meeting))
+    Ok(guest_row(id, guest).await?.state(&meeting, now()?))
 }
 
 /// The guests of the meeting `id`, as `by`, who hosts it, sees them: in the order they came.
@@ -299,7 +313,8 @@ pub(crate) async fn guests_in(meeting: &MeetingRow) -> laravel::Result<Vec<Guest
         .order_by(col("id").asc())
         .get()
         .await?;
-    Ok(rows.into_iter().map(|row| row.into_guest(meeting)).collect())
+    let now = now()?;
+    Ok(rows.into_iter().map(|row| row.into_guest(meeting, now)).collect())
 }
 
 /// The guest `guest` of the meeting `id`; `404` when they aren't one of its guests.

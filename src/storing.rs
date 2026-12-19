@@ -909,7 +909,8 @@ impl PruneRecordings {
 /// Deletes the recording `recording` of the meeting `id` with all its files, keys and rows; `by` is the host who did,
 /// nobody when its time was up. A track still waiting to be written down is missing from the transcript, which stays.
 ///
-/// The files go once the rows are gone: a mix that finishes meanwhile finds its recording gone and deletes its own file.
+/// The files go once the rows are gone: a mix that finishes meanwhile finds its recording gone and deletes its own
+/// file.
 pub(crate) async fn delete(
     id: MeetingId,
     recording: RecordingId,

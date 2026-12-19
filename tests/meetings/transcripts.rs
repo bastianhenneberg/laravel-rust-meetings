@@ -1765,7 +1765,13 @@ async fn a_search_through_two_transcripts_logs_each_of_them_once(app: Applicatio
         .await?;
     for start in [0_i64, 1_000] {
         db::table("meeting_transcript_lines")
-            .insert(values! { transcript_id: second, speaker_id: speaker, start_ms: start, end_ms: start + 500, text: "Morgen wieder" })
+            .insert(values! {
+                transcript_id: second,
+                speaker_id: speaker,
+                start_ms: start,
+                end_ms: start + 500,
+                text: "Morgen wieder",
+            })
             .await?;
     }
 

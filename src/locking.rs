@@ -45,9 +45,20 @@ pub(crate) async fn lock_on_sqlite(id: MeetingId) -> laravel::Result<()> {
     Ok(())
 }
 
-/// `409` once the meeting has ended.
+/// Notes that something happened to the meeting `id`, whose row the caller locked: a scheduled meeting without a
+/// planned time stays open [`UNTOUCHED_DAYS`](crate::UNTOUCHED_DAYS) from now, and the sweep doesn't take the room of
+/// a huddle or a call someone just joined for closed.
+pub(crate) async fn touched(id: MeetingId) -> laravel::Result<()> {
+    db::table("meetings")
+        .filter(col("id").eq(id))
+        .update(values! { last_activity_at: now()? })
+        .await
+        .map(drop)
+}
+
+/// `409` once the meeting has ended, or missed its time without starting.
 pub(crate) fn still_running(meeting: &MeetingRow) -> laravel::Result<()> {
-    if meeting.ended_at.is_some() {
+    if meeting.is_over(now()?) {
         return Err(not_now(MEETING_ENDED));
     }
     Ok(())

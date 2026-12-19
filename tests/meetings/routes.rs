@@ -9,8 +9,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    CALL_TO_ONESELF, MEMBER_UNREACHABLE, MeetingAbility, MeetingAccount, MeetingId, NewMeeting, call, schedule,
-    start_huddle,
+    CALL_TO_ONESELF, LASTS_TOO_LONG, MEMBER_UNREACHABLE, MeetingAbility, MeetingAccount, MeetingId, NewMeeting,
+    STARTS_TOO_LATE, call, schedule, start_huddle,
 };
 use serde_json::{Value, json};
 
@@ -202,6 +202,34 @@ async fn who_doesnt_take_part_hears_not_found_before_their_input_is_read(app: Ap
         );
     }
     assert_eq!(count("meeting_participants").await?, 1);
+    Ok(())
+}
+
+// A slip in the year is refused at its field: a start at most twelve months ahead, an end at most a day after it.
+#[laravel::test(app = web::create_app)]
+async fn a_time_beyond_the_limits_is_refused_at_its_field(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let soon = (Timestamp::now() + 1.hours()).to_string();
+
+    for (body, field, message) in [
+        (
+            json!({ "title": "Review", "starts_at": "2207-01-01T10:00:00Z" }),
+            "starts_at",
+            STARTS_TOO_LATE,
+        ),
+        (
+            json!({ "title": "Review", "starts_at": soon, "ends_at": "2207-01-01T10:00:00Z" }),
+            "ends_at",
+            LASTS_TOO_LONG,
+        ),
+    ] {
+        send(&app, "POST", "/meetings", Some(&ada), Some(body))
+            .await
+            .assert_unprocessable()
+            .assert_json_path(&format!("errors.{field}.0"), message);
+    }
+    assert_eq!(count("meetings").await?, 0);
     Ok(())
 }
 

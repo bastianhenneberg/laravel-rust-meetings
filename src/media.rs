@@ -53,6 +53,15 @@ pub trait MediaServer: Send + Sync + 'static {
     /// When the media server can't be reached or refuses.
     fn remove(&self, room: &RoomName, attendee: Attendee) -> impl Future<Output = laravel::Result<()>> + Send;
 
+    /// Which of `rooms` are open now. A room that closed without the package hearing it, as when a webhook got lost,
+    /// is not among them, and its meeting ends ([`SweepMeetings`](crate::SweepMeetings)).
+    ///
+    /// # Errors
+    ///
+    /// When the media server can't be reached, refuses, or answers what can't be read: no room is then taken for
+    /// closed.
+    fn open_rooms(&self, rooms: &[RoomName]) -> impl Future<Output = laravel::Result<Vec<RoomName>>> + Send;
+
     /// What the media server reports in a webhook with the `Authorization` header `authorization` and the body
     /// `body`, once its signature holds.
     ///
@@ -428,6 +437,7 @@ trait AnyMediaServer: Send + Sync {
     fn open_room<'a>(&'a self, room: &'a RoomName, options: &'a RoomOptions) -> Answer<'a, ()>;
     fn close_room<'a>(&'a self, room: &'a RoomName) -> Answer<'a, ()>;
     fn remove<'a>(&'a self, room: &'a RoomName, attendee: Attendee) -> Answer<'a, ()>;
+    fn open_rooms<'a>(&'a self, rooms: &'a [RoomName]) -> Answer<'a, Vec<RoomName>>;
     fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected>;
     fn can_record(&self) -> bool;
     fn announce<'a>(&'a self, room: &'a RoomName, notice: &'a RoomNotice) -> Answer<'a, ()>;
@@ -464,6 +474,10 @@ impl<T: MediaServer> AnyMediaServer for T {
 
     fn remove<'a>(&'a self, room: &'a RoomName, attendee: Attendee) -> Answer<'a, ()> {
         Box::pin(MediaServer::remove(self, room, attendee))
+    }
+
+    fn open_rooms<'a>(&'a self, rooms: &'a [RoomName]) -> Answer<'a, Vec<RoomName>> {
+        Box::pin(MediaServer::open_rooms(self, rooms))
     }
 
     fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected> {
@@ -562,6 +576,10 @@ impl Media {
 
     pub(crate) async fn remove(&self, room: &RoomName, attendee: Attendee) -> laravel::Result<()> {
         self.server.remove(room, attendee).await
+    }
+
+    pub(crate) async fn open_rooms(&self, rooms: &[RoomName]) -> laravel::Result<Vec<RoomName>> {
+        self.server.open_rooms(rooms).await
     }
 
     pub(crate) fn read_webhook(&self, authorization: Option<&str>, body: &[u8]) -> Result<MediaEvent, WebhookRejected> {

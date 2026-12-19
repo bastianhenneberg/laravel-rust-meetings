@@ -124,6 +124,7 @@ async fn presence(room: &RoomName, identity: &str, presence: Presence) -> larave
 /// Whether `attendee` has a place in the room of `meeting`: a participant, or a guest a host let in and didn't turn
 /// away. A call they declined or missed has ended, and its room is closed instead.
 async fn may_be_in(meeting: &MeetingRow, attendee: Attendee) -> laravel::Result<bool> {
+    let now = now()?;
     Ok(match attendee {
         Attendee::Member(member) => participant(meeting.id, member).await?.is_some(),
         Attendee::Guest(guest) => db::table("meeting_guests")
@@ -131,7 +132,7 @@ async fn may_be_in(meeting: &MeetingRow, attendee: Attendee) -> laravel::Result<
             .filter(col("id").eq(guest))
             .first::<GuestRow>()
             .await?
-            .is_some_and(|row| row.state(meeting) == GuestState::Admitted),
+            .is_some_and(|row| row.state(meeting, now) == GuestState::Admitted),
     })
 }
 

@@ -13,13 +13,14 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    ApiSecret, Attendee, ConsentKind, LiveKit, MeetingAccount, MeetingId, MeetingsServiceProvider, NewMeeting, Records,
-    RoomName, StoreRecordings, SyncRecording, TellMediaServer, give_consent, join, schedule, start_recording,
+    ApiSecret, Attendee, ConsentKind, LiveKit, MeetingAccount, MeetingId, MeetingsServiceProvider, NewMeeting,
+    ROOM_ASKED_AFTER_MINUTES, Records, RoomName, StoreRecordings, SweepMeetings, SyncRecording, TellMediaServer,
+    give_consent, join, schedule, start_huddle, start_recording,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::common::{participant_column, room_of};
+use crate::common::{group_of, meeting_column, participant_column, room_of};
 use crate::web::{self, Directory, User};
 
 const KEY: &str = "meetings-test";
@@ -649,4 +650,61 @@ async fn a_missing_egress_service_isnt_an_empty_list(app: Application) -> larave
 #[laravel::test(app = create_app_that_records)]
 async fn an_answer_that_cant_be_read_isnt_an_empty_list(app: Application) -> laravel::Result<()> {
     fails_when_the_list_is(&app, "<html>Bad gateway</html>").await
+}
+
+/// Two huddles of Ada's that she joined, open for longer than the sweep waits; and their rooms. They start in the past
+/// rather than the clock moving on: the room service's tokens are checked against the real time.
+async fn two_huddles(app: &Application) -> laravel::Result<[(MeetingId, String); 2]> {
+    let now = Timestamp::now();
+    app.travel_to(now - (ROOM_ASKED_AFTER_MINUTES + 1).minutes());
+    let ada = User::using("Ada").await?;
+    let mut huddles = Vec::new();
+    for _ in 0..2 {
+        let conversation = group_of(&ada, &[]).await?;
+        let id = start_huddle(conversation, ada.member()).await?.meeting.id;
+        join(id, &ada).await?;
+        huddles.push((id, room_of(id).await?));
+    }
+    app.travel_to(now);
+    Ok([huddles.remove(0), huddles.remove(0)])
+}
+
+#[laravel::test(app = create_app)]
+async fn the_sweep_asks_livekit_which_rooms_are_open_and_ends_the_others(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let [(open, open_room), (closed, closed_room)] = two_huddles(&app).await?;
+    let http = client::fake()
+        .with(
+            "*/ListRooms",
+            json!({ "rooms": [{ "name": open_room, "num_participants": 1 }] }),
+        )
+        .prevent_stray_requests();
+
+    app.job(SweepMeetings::default()).await.assert_succeeded();
+
+    assert_eq!(meeting_column::<Timestamp>(open, "ended_at").await?, None);
+    assert!(meeting_column::<Timestamp>(closed, "ended_at").await?.is_some());
+    http.assert_sent(|request| {
+        request.url() == "https://livekit.test/twirp/livekit.RoomService/ListRooms"
+            && request.data() == json!({ "names": [open_room, closed_room] })
+            && bearer_claims(request)["video"] == json!({ "roomList": true })
+    });
+    http.assert_sent(|request| request.data() == json!({ "names": [closed_room] }));
+    http.assert_sent_count(2);
+    Ok(())
+}
+
+// A room service that can't be found says nothing about the rooms: taken for an empty list, it would end every huddle.
+#[laravel::test(app = create_app)]
+async fn a_room_list_livekit_doesnt_give_ends_no_huddle(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let [(first, _), (second, _)] = two_huddles(&app).await?;
+    let http = client::fake().with("*/ListRooms", 404).prevent_stray_requests();
+
+    app.job(SweepMeetings::default()).await.assert_succeeded();
+
+    assert_eq!(meeting_column::<Timestamp>(first, "ended_at").await?, None);
+    assert_eq!(meeting_column::<Timestamp>(second, "ended_at").await?, None);
+    http.assert_sent_count(1);
+    Ok(())
 }

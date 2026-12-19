@@ -328,16 +328,22 @@ pub fn asked_about(room: &str) -> Vec<String> {
     asked().iter().filter(|line| line.contains(room)).cloned().collect()
 }
 
-/// What the fake media server has in a room, as far as recording goes.
+/// What the fake media server has in a room.
 #[derive(Default)]
 pub struct FakeRoom {
+    /// Whether it is open: opened and not closed since, by the package or as if it closed by itself.
+    pub open: bool,
+    /// Whether it opens again right after it was asked whether it is open, as for someone who joins just then.
+    pub reopens: bool,
+    /// Who joins which meeting right after it was asked whether it is open.
+    pub joins_when_asked: Option<(MeetingId, User)>,
     /// The microphones that are on.
     pub microphones: Vec<Microphone>,
     /// What it records.
     pub captures: Vec<Capture>,
     /// What everyone in the room is shown.
     pub notice: RoomNotice,
-    /// What it refuses: `announce`, `record`, `captures` or `stop`.
+    /// What it refuses: `open`, `announce`, `record`, `captures`, `stop` or `rooms`, saying which rooms are open.
     pub refuses: Option<&'static str>,
     /// The one recording it fails to stop.
     pub keeps: Option<CaptureId>,
@@ -396,12 +402,40 @@ impl MediaServer for FakeMedia {
 
     fn open_room(&self, room: &RoomName, options: &RoomOptions) -> impl Future<Output = laravel::Result<()>> + Send {
         asked().push(format!("open {room} {}", options.max_participants));
-        std::future::ready(Ok(()))
+        let opened = refused(room.as_str(), "open").map(|()| in_room(room.as_str(), |room| room.open = true));
+        std::future::ready(opened)
     }
 
     fn close_room(&self, room: &RoomName) -> impl Future<Output = laravel::Result<()>> + Send {
         asked().push(format!("close {room}"));
+        in_room(room.as_str(), |room| room.open = false);
         std::future::ready(Ok(()))
+    }
+
+    fn open_rooms(&self, rooms: &[RoomName]) -> impl Future<Output = laravel::Result<Vec<RoomName>>> + Send {
+        let answer = rooms.iter().try_fold(Vec::new(), |mut open, room| {
+            asked().push(format!("is open {room}"));
+            refused(room.as_str(), "rooms")?;
+            let was_open = in_room(room.as_str(), |room| {
+                let was_open = room.open;
+                room.open |= std::mem::take(&mut room.reopens);
+                was_open
+            });
+            if was_open {
+                open.push(room.clone());
+            }
+            Ok(open)
+        });
+        let joining: Vec<(MeetingId, User)> = rooms
+            .iter()
+            .filter_map(|room| in_room(room.as_str(), |room| room.joins_when_asked.take()))
+            .collect();
+        async move {
+            for (id, user) in joining {
+                laravel_rust_meetings::join(id, &user).await?;
+            }
+            answer
+        }
     }
 
     fn remove(&self, room: &RoomName, attendee: Attendee) -> impl Future<Output = laravel::Result<()>> + Send {

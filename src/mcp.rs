@@ -431,7 +431,7 @@ impl Action {
                 crate::remove(id, user, removed).await.map(nothing)
             }
             Self::MeetingGuestLink => {
-                crate::guests::check_guest_link(id, user).await?;
+                crate::guests::hand_out_guest_link(id, user).await?;
                 let GuestLinkInput { valid_for_hours } = arguments(input).await?;
                 answer(&guest_link(id, valid_for_hours)?)
             }

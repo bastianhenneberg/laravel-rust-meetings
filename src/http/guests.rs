@@ -12,8 +12,8 @@ use serde::Serialize;
 
 use crate::guests::name_error;
 use crate::http::consent_kind_argument;
-use crate::messages::{GUEST_CONSENT_REQUIRED, GUEST_LINK_DURATION, GUEST_LINK_EXPIRED};
-use crate::refused::invalid;
+use crate::messages::{GUEST_CONSENT_REQUIRED, GUEST_LINK_DURATION, GUEST_LINK_EXPIRED, MEETING_ENDED};
+use crate::refused::{invalid, not_now};
 use crate::{Attendee, ConsentKind, Guest, GuestId, GuestName, GuestState, Joined, MeetingId};
 
 /// The longest a guest link lasts: a week.
@@ -55,30 +55,49 @@ fn signed(request: &Request) -> laravel::Result<()> {
     }
 }
 
+/// Fails unless `request` came by a guest link to the meeting `id` the application signed, as [`signed`]; a link that
+/// ran out to a meeting that is over says that it ended with `409`, since asking a host for a new one would be in vain.
+async fn signed_link(request: &Request, id: MeetingId) -> laravel::Result<()> {
+    match signed(request) {
+        Err(error) if error.status() == StatusCode::GONE && crate::guests::is_over_behind_link(id).await? => {
+            Err(not_now(MEETING_ENDED))
+        }
+        signed => signed,
+    }
+}
+
 /// `GET /guests/{meeting}`: the meeting the guest link leads to, for the page that asks the guest's name.
 #[cfg(not(feature = "ui"))]
 pub(crate) async fn show(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Json<crate::Meeting>> {
-    signed(&request)?;
+    signed_link(&request, id).await?;
     Ok(Json(crate::meeting_for_guests(id).await?))
 }
 
 /// `GET /guests/{meeting}`: the lobby; as JSON, the meeting the guest link leads to. A link that ran out shows the
-/// lobby saying so with `410`, a meeting that ended with `409`, rather than an error page a guest can't place.
+/// lobby saying so with `410`, a meeting that ended or missed its time with `409` (whether the link ran out or not),
+/// rather than an error page a guest can't place.
 #[cfg(feature = "ui")]
 pub(crate) async fn show(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Response> {
     use super::pages::{LobbyClosed, guest};
 
     if request.wants_json() {
-        signed(&request)?;
+        signed_link(&request, id).await?;
         return Ok(Json(crate::meeting_for_guests(id).await?).into_response());
     }
     match request.validate_signature(&[]) {
         Ok(()) => {}
-        Err(InvalidSignature::Expired) => return guest(None, &request, Some(LobbyClosed::Expired)).await,
+        Err(InvalidSignature::Expired) => {
+            let closed = if crate::guests::is_over_behind_link(id).await? {
+                LobbyClosed::Ended
+            } else {
+                LobbyClosed::Expired
+            };
+            return guest(None, &request, Some(closed)).await;
+        }
         Err(_) => return Err(laravel::abort(403)),
     }
     let meeting = crate::guests::meeting_behind_link(id).await?;
-    let closed = meeting.ended_at.is_some().then_some(LobbyClosed::Ended);
+    let closed = meeting.is_over(crate::locking::now()?).then_some(LobbyClosed::Ended);
     guest(Some(meeting.into_meeting()?), &request, closed).await
 }
 
@@ -108,7 +127,7 @@ pub(crate) struct Arrived {
 
 /// `POST /guests/{meeting}`: a guest asks to join, and waits until a host lets them in.
 pub(crate) async fn store(Params(id): Params<MeetingId>, request: Request) -> laravel::Result<Created<Arrived>> {
-    signed(&request)?;
+    signed_link(&request, id).await?;
     crate::meeting_for_guests(id).await?;
     let ArrivalInput {
         name,

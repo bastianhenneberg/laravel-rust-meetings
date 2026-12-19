@@ -7,10 +7,23 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::{Context, ConversationId, Member};
 use serde::{Deserialize, Serialize};
 
+use crate::creating::{MAX_MEETING_HOURS, MAX_MONTHS_AHEAD};
 use crate::jobs::KEPT_OPEN_MINUTES;
-use crate::listing::UNSTARTED_OPEN_HOURS;
 use crate::media::RoomName;
 use crate::{CallState, Guest, GuestId, GuestState, Meeting, MeetingId, MeetingKind, Participant, Role};
+
+/// How long after its planned start a scheduled meeting without a planned end stays open: one that never started misses
+/// its time then, and one that started ends by itself.
+pub(crate) const UNSTARTED_OPEN_HOURS: i64 = 24;
+
+/// How long a scheduled meeting without a planned time stays open while it never starts and nothing happens to it.
+///
+/// Something happens when a host hands out a guest link, a guest arrives, is let in or turned away, or someone is
+/// invited, taken out or joins. It misses its time after, and its time limit counts from there.
+pub const UNTOUCHED_DAYS: i64 = 30;
+
+/// How long a huddle or a call runs at most: it ends then, and whoever is still in its room is taken out.
+pub const HUDDLE_OR_CALL_HOURS: i64 = 24;
 
 /// How a member is kept in the columns `{prefix}_kind` and `{prefix}_id`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -61,6 +74,7 @@ pub(crate) struct MeetingRow {
     created_by_kind: MemberKind,
     created_by_id: i64,
     created_at: Timestamp,
+    pub(crate) last_activity_at: Timestamp,
 }
 
 impl MeetingRow {
@@ -68,19 +82,73 @@ impl MeetingRow {
         RoomName::named(self.room_name.clone())
     }
 
-    /// When a scheduled meeting that started at `started` ends by itself: [`KEPT_OPEN_MINUTES`] past its planned end, or
-    /// a day after its planned start without one, and never before it ran [`KEPT_OPEN_MINUTES`]. Other meetings end
-    /// with their room.
+    /// The planned start, no later than [`MAX_MONTHS_AHEAD`] after the meeting was scheduled, however it got its time.
+    fn planned_start(&self) -> Option<Timestamp> {
+        let latest = self.created_at.plus(MAX_MONTHS_AHEAD.months());
+        self.starts_at.map(|starts_at| starts_at.min(latest))
+    }
+
+    /// The planned end, no later than [`MAX_MEETING_HOURS`] after the planned start, however it got its time.
+    fn planned_end(&self) -> Option<Timestamp> {
+        let latest_start = self
+            .planned_start()
+            .unwrap_or_else(|| self.created_at.plus(MAX_MONTHS_AHEAD.months()));
+        self.ends_at
+            .map(|ends_at| ends_at.min(latest_start + MAX_MEETING_HOURS.hours()))
+    }
+
+    /// When a scheduled meeting that started at `started` ends by itself: [`KEPT_OPEN_MINUTES`] past its
+    /// [planned end](Self::planned_end), or a day after its [planned start](Self::planned_start) without one, and never
+    /// before it ran [`KEPT_OPEN_MINUTES`]. Other meetings end with their room.
     pub(crate) fn ends_by_itself(&self, started: Timestamp) -> Option<Timestamp> {
         if self.kind != MeetingKind::Scheduled {
             return None;
         }
-        let planned = match (self.ends_at, self.starts_at) {
+        let planned = match (self.planned_end(), self.planned_start()) {
             (Some(ends_at), _) => ends_at + KEPT_OPEN_MINUTES.minutes(),
             (None, Some(starts_at)) => starts_at + UNSTARTED_OPEN_HOURS.hours(),
             (None, None) => started + UNSTARTED_OPEN_HOURS.hours(),
         };
         Some(planned.max(started + KEPT_OPEN_MINUTES.minutes()))
+    }
+
+    /// When a scheduled meeting that never started missed its time: at its [planned end](Self::planned_end), or a day
+    /// after its [planned start](Self::planned_start) without one, or [`UNTOUCHED_DAYS`] after anything last happened
+    /// to it without a planned time. A meeting that started never misses it.
+    pub(crate) fn misses_at(&self) -> Option<Timestamp> {
+        if self.kind != MeetingKind::Scheduled || self.started_at.is_some() {
+            return None;
+        }
+        Some(match (self.planned_end(), self.planned_start()) {
+            (Some(ends_at), _) => ends_at,
+            (None, Some(starts_at)) => starts_at + UNSTARTED_OPEN_HOURS.hours(),
+            (None, None) => self.last_activity_at + (UNTOUCHED_DAYS * 24).hours(),
+        })
+    }
+
+    /// When a huddle or a call runs out: [`HUDDLE_OR_CALL_HOURS`] after it began. A scheduled meeting never does.
+    pub(crate) fn runs_out_at(&self) -> Option<Timestamp> {
+        (self.kind != MeetingKind::Scheduled).then(|| self.created_at + HUDDLE_OR_CALL_HOURS.hours())
+    }
+
+    /// When a meeting is over without anyone ending it: a scheduled one at [`ends_by_itself`](Self::ends_by_itself)
+    /// once it started, at [`misses_at`](Self::misses_at) while it hasn't; a huddle or a call at
+    /// [`runs_out_at`](Self::runs_out_at).
+    pub(crate) fn over_at(&self) -> Option<Timestamp> {
+        match self.started_at {
+            Some(started) if self.kind == MeetingKind::Scheduled => self.ends_by_itself(started),
+            _ => self.misses_at().or_else(|| self.runs_out_at()),
+        }
+    }
+
+    /// Whether the meeting is over as of `now`, so that nobody comes in any more: it ended, it missed its time, or it
+    /// ran out.
+    pub(crate) fn is_over(&self, now: Timestamp) -> bool {
+        self.ended_at.is_some()
+            || self
+                .misses_at()
+                .or_else(|| self.runs_out_at())
+                .is_some_and(|over| over <= now)
     }
 
     pub(crate) fn into_meeting(self) -> laravel::Result<Meeting> {
@@ -153,8 +221,9 @@ pub(crate) struct GuestRow {
 }
 
 impl GuestRow {
-    pub(crate) const fn state(&self, meeting: &MeetingRow) -> GuestState {
-        if meeting.ended_at.is_some() {
+    /// Where the guest stands as of `now`: a meeting that missed its time is over for them before a sweep ends it.
+    pub(crate) fn state(&self, meeting: &MeetingRow, now: Timestamp) -> GuestState {
+        if meeting.is_over(now) {
             GuestState::Ended
         } else if self.turned_away_at.is_some() {
             GuestState::TurnedAway
@@ -169,10 +238,10 @@ impl GuestRow {
         &self.name
     }
 
-    pub(crate) fn into_guest(self, meeting: &MeetingRow) -> Guest {
+    pub(crate) fn into_guest(self, meeting: &MeetingRow, now: Timestamp) -> Guest {
         Guest {
             id: self.id,
-            state: self.state(meeting),
+            state: self.state(meeting, now),
             name: self.name,
             consent_at: self.consent_at,
             arrived_at: self.arrived_at,

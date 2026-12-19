@@ -9,7 +9,7 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 use crate::creating::{add_participant, others};
 use crate::events::{CallAnswered, Invited, MeetingEnded, ParticipantRemoved};
 use crate::jobs::{EndScheduled, TellMediaServer, whole_seconds_until};
-use crate::locking::{ATTEMPTS, locked, now, still_running};
+use crate::locking::{ATTEMPTS, locked, now, still_running, touched};
 use crate::media::{Grants, JoinToken, Media, RoomName};
 use crate::messages::{CALL_DECLINED, CALL_NOT_RINGING, LAST_HOST, ONLY_HOSTS};
 use crate::recordings;
@@ -80,18 +80,19 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
             Some(CallState::Ringing) => answered(&meeting, &participant, CallState::Accepted).await?,
             _ => {}
         }
-        if meeting.started_at.is_none() {
-            let now = now()?;
-            db::table("meetings")
-                .filter(col("id").eq(id))
-                .update(values! { started_at: now })
+        let now = now()?;
+        let starts = meeting.started_at.is_none();
+        let joined = if starts {
+            values! { started_at: now, last_activity_at: now }
+        } else {
+            values! { last_activity_at: now }
+        };
+        db::table("meetings").filter(col("id").eq(id)).update(joined).await?;
+        if starts && let Some(at) = meeting.ends_by_itself(now) {
+            EndScheduled::of(id)
+                .dispatch()
+                .delay(whole_seconds_until(at, now))
                 .await?;
-            if let Some(at) = meeting.ends_by_itself(now) {
-                EndScheduled::of(id)
-                    .dispatch()
-                    .delay(whole_seconds_until(at, now))
-                    .await?;
-            }
         }
         Ok(meeting)
     })
@@ -182,6 +183,7 @@ pub async fn invite(id: MeetingId, by: &impl MeetingAccount, members: &[Member])
             crate::conversation::invited(conversation, by_member, &added).await?;
         }
         if !added.is_empty() {
+            touched(id).await?;
             Invited {
                 meeting: meeting.into_meeting()?,
                 by: by_member,
@@ -225,6 +227,7 @@ pub async fn remove(id: MeetingId, by: &impl MeetingAccount, member: Member) -> 
             return Err(refused(LAST_HOST));
         }
         take_out(&meeting, &removed, by_member).await?;
+        touched(id).await?;
         if let Some(conversation) = meeting.conversation_id
             && meeting.kind != MeetingKind::Instant
         {
@@ -302,6 +305,9 @@ pub(crate) enum Ending {
     RoomClosed,
     /// A scheduled meeting's time is over.
     TimeOver,
+    /// A scheduled meeting that never started missed its time, at the moment it holds: it ends then, and its room was
+    /// never opened.
+    Missed(Timestamp),
 }
 
 /// Writes that nobody is in the room of the meeting `id` any more, as of `now`.
@@ -316,17 +322,22 @@ pub(crate) async fn nobody_present(id: MeetingId, now: Timestamp) -> laravel::Re
     Ok(())
 }
 
-/// Ends `meeting` now: calls that still ring are missed, and its room closes unless the media server closed it.
+/// Ends `meeting` now, or when it missed its time: calls that still ring are missed, and its room closes unless the
+/// media server closed it or never opened it.
 pub(crate) async fn end_now(meeting: &MeetingRow, ending: Ending) -> laravel::Result<()> {
     let now = now()?;
+    let ended_at = match ending {
+        Ending::Missed(at) => at,
+        Ending::By(_) | Ending::RangOut | Ending::RoomClosed | Ending::TimeOver => now,
+    };
     db::table("meetings")
         .filter(col("id").eq(meeting.id))
-        .update(values! { ended_at: now, running_key: None::<i64>, updated_at: now })
+        .update(values! { ended_at: ended_at, running_key: None::<i64>, updated_at: now })
         .await?;
     nobody_present(meeting.id, now).await?;
     let by = match ending {
         Ending::By(member) => Some(member),
-        Ending::RangOut | Ending::RoomClosed | Ending::TimeOver => None,
+        Ending::RangOut | Ending::RoomClosed | Ending::TimeOver | Ending::Missed(_) => None,
     };
     recordings::end_running(meeting.id, by).await?;
     for participant in &participant_rows_ringing(meeting.id).await? {
@@ -343,7 +354,7 @@ pub(crate) async fn end_now(meeting: &MeetingRow, ending: Ending) -> laravel::Re
         Ending::By(_) | Ending::RangOut | Ending::TimeOver => {
             TellMediaServer::close(meeting.room()).dispatch().await.map(drop)
         }
-        Ending::RoomClosed => Ok(()),
+        Ending::RoomClosed | Ending::Missed(_) => Ok(()),
     }
 }
 

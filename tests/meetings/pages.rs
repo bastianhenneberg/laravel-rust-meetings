@@ -295,31 +295,52 @@ async fn a_guest_link_opens_the_lobby(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-// A guest who comes by the link after the meeting ended, or after the link ran out, sees the lobby say so rather than
-// an error page; a link that ran out shows nothing of the meeting. As JSON the answers stay `409` and `410`.
+// A guest who comes by the link after the meeting ended sees the lobby say so rather than an error page, and still
+// once the link ran out: a host couldn't hand out a new one. A link that ran out to a meeting still open says so and
+// shows nothing of the meeting. As JSON the answers stay `409` and `410`.
 #[laravel::test(app = web::create_app)]
 async fn a_guest_link_after_the_end_or_its_time_says_so_in_the_lobby(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let _queue = laravel::queue::fake();
     let (ada, id) = open_to_guests().await?;
-    let link = link(&app, &ada, id, Some(1)).await;
+    let still_open = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Office hour")?).letting_guests_in(),
+    )
+    .await?
+    .id;
+    let link_to_ended = link(&app, &ada, id, Some(1)).await;
+    let link_to_open = link(&app, &ada, still_open, Some(1)).await;
     end(id, &ada).await?;
 
-    app.get(&link)
+    let lobby_says_ended = async |link: &str| {
+        app.get(link)
+            .await
+            .assert_status(409)
+            .assert_inertia()
+            .component("vendor/meetings/Guest")
+            .equals("closed", "ended")
+            .etc();
+        app.get(link)
+            .header("accept", "application/json")
+            .await
+            .assert_status(409);
+    };
+    lobby_says_ended(&link_to_ended).await;
+    app.get(&link_to_ended)
         .await
-        .assert_status(409)
         .assert_inertia()
-        .component("vendor/meetings/Guest")
-        .equals("closed", "ended")
         .equals("meeting.title", "Office hour")
         .etc();
-    app.get(&link)
-        .header("accept", "application/json")
-        .await
-        .assert_status(409);
 
     app.travel(61.minutes());
-    app.get(&link)
+    lobby_says_ended(&link_to_ended).await;
+    app.get(&link_to_ended)
+        .await
+        .assert_inertia()
+        .equals("meeting", Value::Null)
+        .etc();
+    app.get(&link_to_open)
         .await
         .assert_status(410)
         .assert_inertia()
@@ -327,7 +348,7 @@ async fn a_guest_link_after_the_end_or_its_time_says_so_in_the_lobby(app: Applic
         .equals("closed", "expired")
         .equals("meeting", Value::Null)
         .etc();
-    app.get(&link)
+    app.get(&link_to_open)
         .header("accept", "application/json")
         .await
         .assert_status(410);

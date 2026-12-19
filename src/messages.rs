@@ -19,6 +19,12 @@ laravel_rust_support::messages! {
     CONTEXT_INCOMPLETE = "Give the kind and the key of the record together.";
     /// The error under `ends_at` for a meeting that would end before it starts.
     ENDS_BEFORE_START = "Choose an end after the start.";
+    /// The error under `starts_at` for a meeting that would start more than
+    /// [`MAX_MONTHS_AHEAD`](crate::MAX_MONTHS_AHEAD) from now.
+    STARTS_TOO_LATE = "Choose a start at most 12 months from now.";
+    /// The error under `ends_at` for a meeting that would end more than [`MAX_MEETING_HOURS`](crate::MAX_MEETING_HOURS)
+    /// after its start.
+    LASTS_TOO_LONG = "Choose an end at most 24 hours after the start.";
     /// The error under `name` for a guest's name that shows nothing, is longer than 80 characters or has a control
     /// character.
     GUEST_NAME_INVALID = "Enter your name, at most 80 characters.";

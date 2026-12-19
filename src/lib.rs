@@ -77,7 +77,8 @@ pub use consents::{
 };
 pub use conversation::send_message;
 pub use creating::{
-    HUDDLE_ANNOUNCED_TO_AT_MOST, MAX_INVITED_AT_ONCE, NewMeeting, RING_SECONDS, Started, call, schedule, start_huddle,
+    HUDDLE_ANNOUNCED_TO_AT_MOST, MAX_INVITED_AT_ONCE, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, NewMeeting, RING_SECONDS,
+    Started, call, schedule, start_huddle,
 };
 pub use events::{
     AttendanceExpired, AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered,
@@ -93,7 +94,7 @@ pub use guests::{
     meeting_for_guests, turn_away,
 };
 pub use http::guests::MAX_GUEST_LINK_HOURS;
-pub use jobs::{EndScheduled, KEPT_OPEN_MINUTES, MarkMissed, TellMediaServer};
+pub use jobs::{EndScheduled, KEPT_OPEN_MINUTES, MarkMissed, ROOM_ASKED_AFTER_MINUTES, SweepMeetings, TellMediaServer};
 pub use kept::{KeptRecording, KeptState, RECORDINGS_PER_PAGE, all_recordings, delete_recording, recordings_of};
 pub use listing::{PER_PAGE, Present, Shelf, meeting, meetings_of, ringing_for};
 pub use livekit::{ApiSecret, LiveKit};
@@ -112,6 +113,7 @@ pub use recordings::{
 };
 pub use refused::{NotNow, Refused};
 pub use restoring::{Erased, Erasure, erase_again};
+pub use rows::{HUDDLE_OR_CALL_HOURS, UNTOUCHED_DAYS};
 pub use storing::{PruneRecordings, RecordingStore, RetentionDays, RetentionInvalid, StoreRecordings};
 pub use transcribing::{
     Language, Segment, Segments, TranscribeTrack, Transcriber, TranscriberError, TranscriptionRequest,

@@ -1,7 +1,7 @@
 //! Reading meetings: the list of a member's meetings, and one meeting with who is in it.
 
 use laravel::Enum;
-use laravel::db::{self, Condition, col};
+use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel_rust_chat::Member;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use crate::recordings::latest_in;
 use crate::rows::{MeetingRow, ParticipantRow, is_member};
 use crate::{
     Attendee, CallState, Consent, ConsentAnswer, ConsentKind, Guest, Meeting, MeetingAbility, MeetingAccount,
-    MeetingId, MeetingKind, Participant, Recording, Role,
+    MeetingId, Participant, Recording, Role,
 };
 
 /// How many meetings a page of a list holds.
@@ -28,18 +28,16 @@ pub const PER_PAGE: u64 = 50;
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingShelf"))]
 pub enum Shelf {
     /// Those that run now or haven't started: huddles and calls that haven't ended, and scheduled meetings to come.
-    /// A scheduled meeting that never started is open until its planned end, or a day after its planned start.
+    /// A scheduled meeting that never started ends at its planned end, or a day after its planned start
+    /// ([`SweepMeetings`](crate::SweepMeetings)).
     #[default]
     Open,
-    /// Those that have ended, and scheduled meetings that never started in their time.
+    /// Those that have ended, scheduled meetings that never started in their time included.
     Past,
     /// Those that run now: the member's meetings that started and haven't ended, and the huddles that run in the
     /// conversations they are a member of, which they may join.
     Running,
 }
-
-/// How long after its planned start a scheduled meeting without a planned end, which never started, stays open.
-pub(crate) const UNSTARTED_OPEN_HOURS: i64 = 24;
 
 /// A meeting as one of its participants sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -74,8 +72,8 @@ pub async fn meetings_of(member: Member, shelf: Shelf, before: Option<MeetingId>
         .select(["meeting_id"])
         .filter(is_member(member, "member")?);
     let mut query = db::table("meetings").filter(match shelf {
-        Shelf::Open => col("id").is_in(taking_part) & col("ended_at").is_null() & !missed_its_time()?,
-        Shelf::Past => col("id").is_in(taking_part) & (col("ended_at").is_not_null() | missed_its_time()?),
+        Shelf::Open => col("id").is_in(taking_part) & col("ended_at").is_null(),
+        Shelf::Past => col("id").is_in(taking_part) & col("ended_at").is_not_null(),
         Shelf::Running => {
             let conversations = db::table("chat_members")
                 .select(["conversation_id"])
@@ -114,18 +112,6 @@ pub async fn ringing_for(member: Member) -> laravel::Result<Option<Meeting>> {
         .first()
         .await?;
     row.map(MeetingRow::into_meeting).transpose()
-}
-
-/// A scheduled meeting that never started and whose time is over. Each part is true or false, never unknown, so the
-/// condition can be negated: a meeting without a planned time never misses it.
-fn missed_its_time() -> laravel::Result<Condition> {
-    let now = now()?;
-    Ok(col("kind").eq(MeetingKind::Scheduled)
-        & col("started_at").is_null()
-        & ((col("ends_at").is_not_null() & col("ends_at").lt(now))
-            | (col("ends_at").is_null()
-                & col("starts_at").is_not_null()
-                & col("starts_at").lt(now - UNSTARTED_OPEN_HOURS.hours()))))
 }
 
 /// The meeting `id` as `viewer`, who takes part in it, sees it: four queries, one more for a

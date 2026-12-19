@@ -112,8 +112,11 @@ export function ScheduleMeeting({
                                     id="meeting-starts-at"
                                     type="datetime-local"
                                     value={startsAt}
+                                    aria-invalid={!!error('starts_at')}
+                                    aria-describedby={error('starts_at') ? 'meeting-starts-at-error' : undefined}
                                     onChange={(event) => setStartsAt(event.target.value)}
                                 />
+                                <FieldError id="meeting-starts-at-error">{error('starts_at')}</FieldError>
                             </Field>
                             <Field>
                                 <FieldLabel htmlFor="meeting-ends-at">{t('meetings.schedule.ends_at')}</FieldLabel>

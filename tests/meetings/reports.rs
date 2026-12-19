@@ -251,10 +251,11 @@ async fn a_scheduled_meeting_that_starts_late_runs_an_hour_at_least(app: Applica
     let now = Timestamp::from_second(Timestamp::now().as_second())?;
     app.travel_to(now);
     let ada = User::organizer("Ada").await?;
-    let starts = now - 3.hours();
+    // Half an hour before it would have missed its time, a day after its planned start.
+    let starts = now - (23 * 60 + 30).minutes();
     let id = schedule(
         ada.member(),
-        NewMeeting::titled(Title::parse("Review")?).at(starts, Some(starts + 1.hours())),
+        NewMeeting::titled(Title::parse("Review")?).at(starts, None),
     )
     .await?
     .id;

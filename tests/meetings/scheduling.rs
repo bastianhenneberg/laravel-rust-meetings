@@ -6,8 +6,9 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Context, Member, Title};
 use laravel_rust_meetings::{
-    ENDS_BEFORE_START, Invited, LAST_HOST, MAX_INVITED_AT_ONCE, MeetingAccount, MeetingKind, NewMeeting, Shelf,
-    TOO_MANY_INVITED, TellMediaServer, end, invite, join, meeting, meetings_of, remove, schedule, start_huddle,
+    ENDS_BEFORE_START, Invited, LAST_HOST, LASTS_TOO_LONG, MAX_INVITED_AT_ONCE, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD,
+    MeetingAccount, MeetingKind, NewMeeting, STARTS_TOO_LATE, Shelf, SweepMeetings, TOO_MANY_INVITED, TellMediaServer,
+    end, invite, join, meeting, meetings_of, remove, schedule, start_huddle,
 };
 
 use crate::common::{assert_invalid, count, participant_column};
@@ -76,6 +77,39 @@ async fn a_meeting_ends_after_it_starts_and_invites_at_most_a_hundred(_app: Appl
     assert_invalid(&backwards, "ends_at", ENDS_BEFORE_START);
     assert_invalid(&crowded, "members", TOO_MANY_INVITED);
     assert_eq!(count("meetings").await?, 0);
+    Ok(())
+}
+
+// A slip in the year can't keep guests for decades: a meeting starts at most twelve months ahead and lasts at most a
+// day, and each limit itself is fine.
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_starts_at_most_twelve_months_ahead_and_lasts_at_most_a_day(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let latest = laravel::now().timestamp().plus(MAX_MONTHS_AHEAD.months());
+    let starts = latest - 1.hours();
+
+    let too_late = schedule(ada.member(), review().at(latest + 1.minutes(), None))
+        .await
+        .unwrap_err();
+    let too_long = schedule(
+        ada.member(),
+        review().at(starts, Some(starts + MAX_MEETING_HOURS.hours() + 1.seconds())),
+    )
+    .await
+    .unwrap_err();
+    assert_invalid(&too_late, "starts_at", STARTS_TOO_LATE);
+    assert_invalid(&too_long, "ends_at", LASTS_TOO_LONG);
+    assert_eq!(count("meetings").await?, 0);
+
+    schedule(
+        ada.member(),
+        review().at(latest, Some(latest + MAX_MEETING_HOURS.hours())),
+    )
+    .await?;
+    assert_eq!(count("meetings").await?, 1);
     Ok(())
 }
 
@@ -162,19 +196,20 @@ async fn the_list_shows_only_the_own_meetings_newest_first_in_pages(_app: Applic
     Ok(())
 }
 
-// A scheduled meeting that never started leaves the open ones when its time is over: at its planned end, or a day after
-// its planned start without one. One that started stays open until it ends, and one without a time stays open.
+// A scheduled meeting that never started leaves the open ones when it ends with its time: at its planned end, or a day
+// after its planned start without one. One that started stays open until it ends, and one without a time stays open.
 #[laravel::test(app = web::create_app)]
-async fn a_meeting_that_never_started_is_past_once_its_time_is_over(_app: Application) -> laravel::Result<()> {
+async fn a_meeting_that_never_started_is_past_once_its_time_is_over(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let ada = User::organizer("Ada").await?;
     let now = Timestamp::now();
     let over = schedule(ada.member(), review().at(now - 2.hours(), Some(now - 1.hours()))).await?;
     let a_day_ago = schedule(ada.member(), review().at(now - 25.hours(), None)).await?;
     let today = schedule(ada.member(), review().at(now - 23.hours(), None)).await?;
-    let running_late = schedule(ada.member(), review().at(now - 2.hours(), Some(now - 1.hours()))).await?;
-    join(running_late.id, &ada).await?;
+    let running = schedule(ada.member(), review().at(now - 30.minutes(), Some(now + 30.minutes()))).await?;
+    join(running.id, &ada).await?;
     let untimed = schedule(ada.member(), review()).await?;
+    app.job(SweepMeetings::default()).await.assert_succeeded();
 
     let ids = async |shelf| -> laravel::Result<Vec<_>> {
         Ok(meetings_of(ada.member(), shelf, None)
@@ -183,7 +218,7 @@ async fn a_meeting_that_never_started_is_past_once_its_time_is_over(_app: Applic
             .map(|meeting| meeting.id)
             .collect())
     };
-    assert_eq!(ids(Shelf::Open).await?, [untimed.id, running_late.id, today.id]);
+    assert_eq!(ids(Shelf::Open).await?, [untimed.id, running.id, today.id]);
     assert_eq!(ids(Shelf::Past).await?, [a_day_ago.id, over.id]);
     Ok(())
 }

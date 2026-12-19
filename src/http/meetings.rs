@@ -334,7 +334,7 @@ pub(crate) async fn store_guest_link<U: MeetingUser>(
     Params(id): Params<MeetingId>,
     request: Request,
 ) -> laravel::Result<Json<GuestLink>> {
-    crate::guests::check_guest_link(id, &*user).await?;
+    crate::guests::hand_out_guest_link(id, &*user).await?;
     let GuestLinkInput { valid_for_hours } = request.parse()?;
     Ok(Json(guest_link(id, valid_for_hours)?))
 }

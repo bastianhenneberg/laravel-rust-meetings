@@ -6,10 +6,11 @@ use laravel::db::{self, col};
 use laravel::event;
 use laravel::queue;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     AttendanceExpired, ConsentKind, GuestName, MeetingAccount, MeetingDeleted, MeetingId, NewMeeting, PruneMeetings,
-    PruneRecordings, PruneTranscripts, arrive, end, give_consent, join, schedule,
+    PruneRecordings, PruneTranscripts, SweepMeetings, UNTOUCHED_DAYS, arrive, end, give_consent, join, schedule,
 };
 
 use crate::common::count;
@@ -113,5 +114,85 @@ async fn the_prune_runs_every_day(app: Application) -> laravel::Result<()> {
     let listed = app.command("schedule:list --json").await;
     listed.assert_successful();
     listed.assert_output_contains(r#""expression":"0 0 * * *","command":"meetings.prune_meetings""#);
+    Ok(())
+}
+
+// The guest's name and consent go with a meeting that never started: it ended when it missed its time, and its time is
+// up a year after that.
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_that_never_started_goes_with_its_guest_a_year_after_its_time(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let starts = Timestamp::now() + 1.hours();
+    let never_held = NewMeeting::titled(Title::parse("Never held")?)
+        .at(starts, Some(starts + 1.hours()))
+        .letting_guests_in();
+    let id = schedule(ada.member(), never_held).await?.id;
+    arrive(id, GuestName::parse("Charles")?, &[ConsentKind::Recording]).await?;
+
+    app.travel(48.hours());
+    app.job(SweepMeetings::default()).await.assert_succeeded();
+    app.travel((362 * 24).hours());
+    app.job(PruneMeetings::default()).await.assert_succeeded();
+    assert_eq!(rows_of_people().await?, [1, 1, 1, 1], "a day before the year is up");
+
+    app.travel((2 * 24).hours());
+    app.job(PruneMeetings::default()).await.assert_succeeded();
+
+    assert_eq!(count("meetings").await?, 0);
+    assert_eq!(rows_of_people().await?, [0, 0, 0, 0]);
+    Ok(())
+}
+
+// Without a planned time, it ends thirty days after anything last happened to it, and goes with its guest a year after.
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_without_a_planned_time_goes_with_its_guest_a_year_after_nothing_happened_for_a_month(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let untimed = NewMeeting::titled(Title::parse("Whenever")?).letting_guests_in();
+    let id = schedule(ada.member(), untimed).await?.id;
+    arrive(id, GuestName::parse("Charles")?, &[ConsentKind::Recording]).await?;
+
+    app.travel(((UNTOUCHED_DAYS + 2) * 24).hours());
+    app.job(SweepMeetings::default()).await.assert_succeeded();
+    app.travel((362 * 24).hours());
+    app.job(PruneMeetings::default()).await.assert_succeeded();
+    assert_eq!(rows_of_people().await?, [1, 1, 1, 1], "a day before the year is up");
+
+    app.travel((3 * 24).hours());
+    app.job(PruneMeetings::default()).await.assert_succeeded();
+
+    assert_eq!(count("meetings").await?, 0);
+    assert_eq!(rows_of_people().await?, [0, 0, 0, 0]);
+    Ok(())
+}
+
+// A meeting that missed its time long before the sweep came, as before an update brought it: one sweep and one prune.
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_missed_fifteen_months_ago_goes_at_the_first_sweep_and_prune(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let starts = Timestamp::now() + 1.hours();
+    let never_held = NewMeeting::titled(Title::parse("Never held")?)
+        .at(starts, None)
+        .letting_guests_in();
+    let id = schedule(ada.member(), never_held).await?.id;
+    arrive(id, GuestName::parse("Charles")?, &[ConsentKind::Recording]).await?;
+
+    app.travel((15 * 30 * 24).hours());
+    app.job(SweepMeetings::default()).await.assert_succeeded();
+    app.job(PruneMeetings::default()).await.assert_succeeded();
+
+    assert_eq!(count("meetings").await?, 0);
+    assert_eq!(rows_of_people().await?, [0, 0, 0, 0]);
     Ok(())
 }

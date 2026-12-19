@@ -7,8 +7,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{ConversationId, Title};
 use laravel_rust_meetings::{
-    GuestId, GuestName, MESSAGES, MeetingAbility, MeetingAccount, MeetingId, NewMeeting, ONLY_HOSTS, arrive, call,
-    schedule,
+    GuestId, GuestName, LASTS_TOO_LONG, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, MESSAGES, MeetingAbility, MeetingAccount,
+    MeetingId, NewMeeting, ONLY_HOSTS, STARTS_TOO_LATE, arrive, call, schedule,
 };
 use serde_json::{Value, json};
 
@@ -427,6 +427,36 @@ async fn invalid_arguments_are_refused_by_field(app: Application) -> laravel::Re
     }
 
     assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+// The tool keeps to the limits the page does: a start at most twelve months ahead, an end at most a day after it.
+#[laravel::test(app = create_app)]
+async fn a_meeting_created_by_a_tool_keeps_to_the_limits_of_its_time(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let token = token(&ada).await?;
+    app.freeze_second();
+    let latest = laravel::now().timestamp().plus(MAX_MONTHS_AHEAD.months());
+    let in_2207: Timestamp = "2207-01-01T00:00:00Z".parse()?;
+    let at = |starts_at: Timestamp, ends_at: Timestamp| json!({ "title": "Review", "starts_at": starts_at.to_string(), "ends_at": ends_at.to_string() });
+
+    let too_late = invalid(&app, &token, "meeting_create", at(in_2207, in_2207 + 1.hours())).await;
+    let too_long = invalid(&app, &token, "meeting_create", at(latest, in_2207)).await;
+    assert_eq!(too_late["starts_at"][0], STARTS_TOO_LATE);
+    assert_eq!(too_long["ends_at"][0], LASTS_TOO_LONG);
+    assert_eq!(count("meetings").await?, 0);
+
+    let longest = done(
+        &app,
+        &token,
+        "meeting_create",
+        at(latest, latest + MAX_MEETING_HOURS.hours()),
+    )
+    .await;
+    assert_eq!(longest["kind"], "scheduled");
+    assert_eq!(count("meetings").await?, 1);
     Ok(())
 }
 

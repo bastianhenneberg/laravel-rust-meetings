@@ -8,6 +8,7 @@ use laravel::foundation::ServiceProvider;
 use crate::MeetingDirectory;
 use crate::application::Application;
 use crate::expiring::{MeetingRetention, PruneMeetings};
+use crate::jobs::SweepMeetings;
 use crate::media::{Media, MediaServer, RoomOptions};
 use crate::recordings::SweepRecordings;
 use crate::storing::{PruneRecordings, RecordingStore, RetentionDays};
@@ -84,9 +85,9 @@ impl MeetingsServiceProvider {
         self
     }
 
-    /// Keeps a meeting's guests, when anyone came and left, and the meeting itself with its consents for `days` after it
-    /// ended, rather than [`RetentionDays::YEAR`]; its consents stay longer while a recording or a transcript of it is
-    /// kept ([`PruneMeetings`]).
+    /// Keeps a meeting's guests, when anyone came and left, and the meeting itself with its consents for `days` after
+    /// it ended, rather than [`RetentionDays::YEAR`]; its consents stay longer while a recording or a transcript of it
+    /// is kept ([`PruneMeetings`]).
     pub const fn keeping_meetings_for(mut self, days: RetentionDays) -> Self {
         self.meeting_retention = MeetingRetention(days);
         self
@@ -115,6 +116,7 @@ impl ServiceProvider for MeetingsServiceProvider {
         app.instance(self.meeting_retention);
         app.migrations().add(migrations());
         app.discover(env!("CARGO_CRATE_NAME"));
+        app.schedule().job(SweepMeetings::default()).every_minute();
         app.schedule().job(SweepRecordings::default()).every_five_minutes();
         app.schedule().job(PruneRecordings::default()).daily();
         app.schedule().job(PruneTranscripts::default()).daily();
