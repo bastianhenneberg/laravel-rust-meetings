@@ -11,7 +11,14 @@ All notable changes to this crate are documented here. The format follows
 - `search_transcripts`, and with it `GET /transcripts?q=` and `meeting_transcripts_search`, tells the log that a
   transcript was read (`TranscriptAccessed`), once for each transcript a page has lines of; neither the query nor the
   lines are in it.
-- `TranscribeTrack` no longer looks up words to listen out for: the transcriber gets none.
+- `TranscribeTrack` no longer looks up words to listen out for, three statements for each track that no transcriber
+  used: the transcriber gets none.
+- Built on laravel-rust-chat 0.5.1 (tag `v0.5.1`), so an application that raises the chat keeps one copy of it.
+- The lockfile takes laravel-rust-api-tokens 0.7.2, laravel-rust-mcp-access 0.11.2, laravel-rust-wayfinder 0.4.1,
+  rmcp 3.16, zip 9.10, inventory 0.3.27, cc 1.15 and block-buffer 0.12.3. What the crate asks for stays the same.
+- The agent skills under `.agents/skills` are those of laravel-rust 0.4.0, which find the framework's documentation
+  with `docs-path.mjs`.
+- README.de.md describes the transcripts as README.md does.
 
 ### Deprecated
 
