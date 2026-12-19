@@ -20,6 +20,7 @@ mod measuring;
 mod pages;
 mod recordings;
 mod reports;
+mod restoring;
 mod routes;
 mod scene;
 mod scheduling;

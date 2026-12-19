@@ -796,7 +796,7 @@ pub async fn delete_transcript(
 
 /// Deletes the transcript `transcript` of the meeting `id`, whose row the caller locked, with its lines; `by` is who
 /// did, nobody when its time was up.
-async fn delete(id: MeetingId, transcript: TranscriptId, by: Option<Member>) -> laravel::Result<()> {
+pub(crate) async fn delete(id: MeetingId, transcript: TranscriptId, by: Option<Member>) -> laravel::Result<()> {
     let recording: Option<Option<RecordingId>> = db::table("meeting_transcripts")
         .filter(col("id").eq(transcript))
         .value("recording_id")

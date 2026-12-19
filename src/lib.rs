@@ -61,6 +61,7 @@ mod provider;
 mod recordings;
 mod refused;
 mod reports;
+mod restoring;
 mod rows;
 mod sealing;
 mod storing;
@@ -110,6 +111,7 @@ pub use recordings::{
     Recording, RecordingId, RecordingState, Records, SweepRecordings, SyncRecording, start_recording, stop_recording,
 };
 pub use refused::{NotNow, Refused};
+pub use restoring::{Erased, Erasure, erase_again};
 pub use storing::{PruneRecordings, RecordingStore, RetentionDays, RetentionInvalid, StoreRecordings};
 pub use transcribing::{
     Language, Segment, Segments, TranscribeTrack, Transcriber, TranscriberError, TranscriptionRequest,

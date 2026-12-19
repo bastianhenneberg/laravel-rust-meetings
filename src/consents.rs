@@ -15,6 +15,7 @@ use crate::attending::{hosting, members_of, participant};
 use crate::events::ConsentChanged;
 use crate::locking::{ATTEMPTS, locked, now, still_running};
 use crate::recordings::{self, Records, SyncRecording};
+use crate::restoring::Erased;
 use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
 use crate::storing::StoreRecordings;
 use crate::transcripts;
@@ -297,6 +298,27 @@ pub async fn withdraw_consent_for(
         Ok(())
     })
     .await
+}
+
+/// Withdraws again the consent of `attendee` to `kind` in `meeting`, whose row the caller locked, which the log says
+/// was withdrawn at `logged_at`: unless it is withdrawn or declined already, or was given after that.
+pub(crate) async fn withdraw_again(
+    meeting: &MeetingRow,
+    attendee: Attendee,
+    kind: ConsentKind,
+    logged_at: Timestamp,
+) -> laravel::Result<Erased> {
+    let Some(kept) = consent_of(meeting.id, attendee, kind)?.first::<ConsentRow>().await? else {
+        return Ok(Erased::Already);
+    };
+    if kept.answer() != ConsentAnswer::Given {
+        return Ok(Erased::Already);
+    }
+    if kept.given_at.is_some_and(|given| given > logged_at) {
+        return Ok(Erased::Newer);
+    }
+    withdraw(meeting, &kept, None).await?;
+    Ok(Erased::Again)
 }
 
 /// Withdraws the given consent `kept` in `meeting`, whose row the caller locked; `by` is who did it for the attendee.
