@@ -1098,6 +1098,83 @@ async fn an_agent_with_the_key_of_someone_in_the_room_reads_nothing_of_it(app: A
 }
 
 #[laravel::test(app = crate::web::create_app)]
+async fn an_agent_with_the_key_of_someone_in_the_room_hears_no_recording(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    let (id, grace) = (written.scene.id, &written.scene.grace);
+    let agent = Agent(grace.id);
+    laravel_rust_meetings::invite(id, &written.scene.ada, &[agent.member()]).await?;
+
+    assert_eq!(laravel_rust_meetings::recordings_of(id, &agent).await?.len(), 0);
+    assert_eq!(laravel_rust_meetings::recordings_of(id, grace).await?.len(), 1);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_guest_with_the_key_of_a_person_speaks_under_their_own_name(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    let (id, ada) = (written.scene.id, written.scene.ada.id);
+    let now = Timestamp::now();
+    db::table("meeting_guests")
+        .insert(values! { id: ada, meeting_id: id, name: "Gail", consent_at: now, arrived_at: now, admitted_at: now })
+        .await?;
+    let consent = db::table("meeting_consents")
+        .insert_get_id(
+            values! { meeting_id: id, attendee_kind: "guest", attendee_id: ada, kind: "transcript", given_at: now },
+            "id",
+        )
+        .await?;
+    let grace_consent = db::table("meeting_consents")
+        .filter(col("attendee_kind").eq("person"))
+        .filter(col("attendee_id").eq(written.scene.grace.id))
+        .filter(col("kind").eq("transcript"))
+        .value::<i64>("id");
+    db::table("meeting_recording_tracks")
+        .filter(col("transcript_consent_id").eq(grace_consent.await?.unwrap_or_default()))
+        .update(values! { transcript_consent_id: consent })
+        .await?;
+    let tracks: Vec<i64> = db::table("meeting_recording_tracks")
+        .order_by(col("id").desc())
+        .pluck("id")
+        .await?;
+
+    // The guest first: Ada's lines then look for her among two speakers with her key.
+    for track in tracks {
+        app.job(TranscribeTrack::of(track)).await.assert_succeeded();
+    }
+
+    let names: Vec<String> = lines().await?.into_iter().map(|line| line.1).collect();
+    assert_eq!(names, ["Ada", "Gail", "Ada"]);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn an_agent_with_the_key_of_someone_who_consented_may_not_withdraw_in_their_meeting(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(&app).await.assert_succeeded();
+    let id = written.scene.id;
+    let agent = Attendee::Member(Member::Agent(written.scene.grace.id));
+
+    let refused = withdraw_consent(id, agent, ConsentKind::Transcript).await.unwrap_err();
+
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    let agents: u64 = db::table("meeting_consents")
+        .filter(col("attendee_kind").eq("agent"))
+        .count()
+        .await?;
+    assert_eq!(agents, 0);
+    assert_eq!(lines().await?.len(), 3);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
 async fn the_list_of_a_meeting_says_where_each_transcript_stands(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
@@ -1642,5 +1719,61 @@ async fn the_database_refuses_a_recording_or_track_that_keeps_nothing(app: Appli
     assert!(for_nothing.is_err(), "a track that keeps nothing");
 
     assert_eq!(tracks().await?, [track("pending", true), track("pending", false)]);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn an_agent_with_the_key_of_the_host_reads_nothing_of_their_transcripts(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(&app).await.assert_succeeded();
+    let (id, ada) = (written.scene.id, &written.scene.ada);
+    let agent = Agent(ada.id);
+
+    assert_eq!(all_transcripts(&agent, None).await?.len(), 0);
+    let refused = transcripts_of(id, &agent).await.unwrap_err();
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    if searches_what_the_test_wrote() {
+        assert_eq!(search_transcripts(&agent, "Morgen", None).await?.len(), 0);
+        assert_eq!(search_transcripts(ada, "Morgen", None).await?.len(), 1);
+    }
+    assert_eq!(all_transcripts(ada, None).await?.len(), 1);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_search_through_two_transcripts_logs_each_of_them_once(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(&app).await.assert_succeeded();
+    let manager = User::may_do("Mia", &[MeetingAbility::Use, MeetingAbility::ManageRecordings]).await?;
+    let now = Timestamp::now();
+    let second = db::table("meeting_transcripts")
+        .insert_get_id(
+            values! { meeting_id: written.scene.id, started_at: now, ready_at: now },
+            "id",
+        )
+        .await?;
+    let speaker = db::table("meeting_transcript_speakers")
+        .insert_get_id(
+            values! { transcript_id: second, attendee_kind: "person", attendee_id: written.scene.ada.id, name: "Ada" },
+            "id",
+        )
+        .await?;
+    for start in [0_i64, 1_000] {
+        db::table("meeting_transcript_lines")
+            .insert(values! { transcript_id: second, speaker_id: speaker, start_ms: start, end_ms: start + 500, text: "Morgen wieder" })
+            .await?;
+    }
+
+    if searches_what_the_test_wrote() {
+        assert_eq!(search_transcripts(&manager, "Morgen", None).await?.len(), 3);
+        events.assert_dispatched_times::<TranscriptAccessed>(2);
+        events.assert_dispatched_where::<TranscriptAccessed>(|a| a.transcript_id == written.transcript);
+        events.assert_dispatched_where::<TranscriptAccessed>(|a| a.transcript_id == TranscriptId::new(second));
+    }
     Ok(())
 }
