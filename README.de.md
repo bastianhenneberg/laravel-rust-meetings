@@ -384,8 +384,9 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 - `MeetingUser`: das Konto, das sich anmeldet, `MeetingAccount + Authenticatable<Id = i64>`. Mit dem Feature `ui`
   wollen die Routen einen `MeetingRoutesUser`, der auch ein `ChatUser` des Chats ist: Der Raum zeigt die Unterhaltung
   der Besprechung.
-- `MeetingDirectory`: wen jemand einladen oder anrufen darf, gegeben mit `MeetingsServiceProvider::directory`. Ohne
-  Verzeichnis kann niemand eingeladen oder angerufen werden, und nur Huddles starten.
+- `MeetingDirectory`: wen jemand einladen oder anrufen darf (`reachable`) und wen davon eine Suche nach Namen findet
+  (`search`), gegeben mit `MeetingsServiceProvider::directory`. Ohne Verzeichnis kann niemand eingeladen, angerufen oder
+  gefunden werden, und nur Huddles starten.
 
 ## Routen
 
@@ -403,6 +404,7 @@ unter ihrem Feld, mit einer der `MESSAGES`.
 | `POST /` | `Schedule` | plant eine Besprechung |
 | `POST /huddles` | | startet ein Huddle in einer Unterhaltung oder nimmt am dort laufenden teil |
 | `POST /calls` | | ruft einen Menschen oder Agenten an |
+| `GET /people` | | `?q=` bis zu 20 Menschen und Agenten, deren Namen passen und die das Konto einladen oder anrufen darf, höchstens 120 Suchen in der Minute |
 | `GET /recordings` | `ManageRecordings` | die Aufnahmen aller Besprechungen, 50 je Seite, `?before=` die nächsten |
 | `GET /transcripts` | | `?q=` die Zeilen jeder Mitschrift, die das Konto lesen darf, mit den Worten, 50 je Seite, `?before=` die nächsten; mit dem Feature `ui` die Seite der Mitschriften |
 | `GET /{meeting}` | | die Besprechung mit ihren Teilnehmenden, ihren Einwilligungen und, für Leitende, ihren Gästen; mit dem Feature `ui` nach der Seite die Aufnahmen, die die Person hören darf |
@@ -451,6 +453,7 @@ Konto hinter einem Token ist `MeetingHolder::meeting_account`.
 | `meeting_get` | | zeigt eine Besprechung |
 | `meeting_create` | `Schedule`, außer für ein Huddle | plant eine Besprechung, mit `conversation` ein Huddle |
 | `meeting_call` | | ruft einen Menschen oder Agenten an |
+| `meeting_people` | | findet bis zu 20 Menschen und Agenten nach Namen, die der Inhaber einladen oder anrufen darf, mit ihren Schlüsseln |
 | `meeting_answer` | | nimmt einen Anruf an oder lehnt ihn ab |
 | `meeting_invite` | | lädt ein, als Leitung |
 | `meeting_message` | `Chat` | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |

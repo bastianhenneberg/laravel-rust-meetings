@@ -67,7 +67,7 @@ async fn the_list_shows_the_shelf_with_who_created_each(app: Application) -> lar
             json!({ "member": person(&ada), "name": "Ada", "avatar_url": null }),
         )
         .equals("abilities", json!(["chat"]))
-        .equals("people_url", "http://localhost/chat/people")
+        .equals("people_url", "http://localhost/meetings/people")
         .equals("base", "http://localhost/meetings")
         .etc();
     let reading = taken(&statements);

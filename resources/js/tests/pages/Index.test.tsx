@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { type PageProps } from '@/wayfinder/pages';
 
@@ -135,6 +135,28 @@ describe.each(['de', 'en'])('the list in %s', (locale) => {
             text(locale, 'meetings.errors.lasts_too_long'),
         );
         expect(visits()).not.toHaveBeenCalled();
+    });
+
+    it('offers no time beyond the limits, a day as twenty-four hours, and leaves the refusal to the server', async () => {
+        inLocale(locale);
+        const zone = process.env.TZ;
+        process.env.TZ = 'Europe/Berlin';
+        vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2027-01-15T12:00:00Z') });
+        try {
+            render(<Index {...props()} />);
+            await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.schedule.open') }));
+            const starts = screen.getByLabelText(text(locale, 'meetings.schedule.starts_at'));
+            const ends = screen.getByLabelText(text(locale, 'meetings.schedule.ends_at'));
+
+            expect(starts.getAttribute('max')).toBe('2028-01-15T13:00');
+            expect(starts.closest('form')?.noValidate).toBe(true);
+            await userEvent.type(starts, '2027-10-30T10:00');
+            expect(ends.getAttribute('min')).toBe('2027-10-30T10:00');
+            expect(ends.getAttribute('max')).toBe('2027-10-31T09:00');
+        } finally {
+            vi.useRealTimers();
+            process.env.TZ = zone;
+        }
     });
 
     it('calls the one the reader picks, says it rings and waits in the call’s room; a refusal is told', async () => {

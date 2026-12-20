@@ -141,14 +141,10 @@ impl MeetingRow {
         }
     }
 
-    /// Whether the meeting is over as of `now`, so that nobody comes in any more: it ended, it missed its time, or it
-    /// ran out.
+    /// Whether the meeting is over as of `now`, so that nobody comes in any more: it ended, or it is [over](Self::over_at)
+    /// by itself, before the sweep ends it.
     pub(crate) fn is_over(&self, now: Timestamp) -> bool {
-        self.ended_at.is_some()
-            || self
-                .misses_at()
-                .or_else(|| self.runs_out_at())
-                .is_some_and(|over| over <= now)
+        self.ended_at.is_some() || self.over_at().is_some_and(|over| over <= now)
     }
 
     pub(crate) fn into_meeting(self) -> laravel::Result<Meeting> {

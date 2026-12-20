@@ -308,6 +308,41 @@ async fn a_meeting_that_started_ends_after_its_time_without_its_job(app: Applica
     Ok(())
 }
 
+// From the first second it ran past its time, before its job or a sweep ends it, nobody joins, arrives or is invited.
+#[laravel::test(app = web::create_app)]
+async fn nobody_comes_into_a_started_meeting_once_it_ran_past_its_time(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let now = Timestamp::now();
+    let id = schedule(
+        ada.member(),
+        review()
+            .at(now - 30.minutes(), Some(now + 30.minutes()))
+            .letting_guests_in(),
+    )
+    .await?
+    .id;
+    join(id, &ada).await?;
+
+    app.travel(((30 + KEPT_OPEN_MINUTES) * 60 - 1).seconds());
+    arrive(id, GuestName::parse("Charles")?, &[]).await?;
+
+    app.travel(1.seconds());
+    let joining = join(id, &ada).await.unwrap_err();
+    let arriving = arrive(id, GuestName::parse("Lena")?, &[]).await.unwrap_err();
+    let inviting = invite(id, &ada, &[grace.member()]).await.unwrap_err();
+
+    for refusal in [joining, arriving, inviting] {
+        assert_eq!(refusal.status(), StatusCode::CONFLICT);
+    }
+    assert_eq!(count("meeting_guests").await?, 1);
+    assert_eq!(count("meeting_participants").await?, 1);
+    assert_eq!(ended_at(id).await?, None, "no sweep came by");
+    Ok(())
+}
+
 /// A huddle of Ada's that she joined, so that its room is open; and its room.
 async fn huddle() -> laravel::Result<(MeetingId, String)> {
     huddle_of(&User::using("Ada").await?).await

@@ -56,6 +56,7 @@ impl Scene {
                 json!({ "title": "Planning", "members": [grace.member().to_string()] }),
             ),
             ("meeting_call", json!({ "member": grace.member().to_string() })),
+            ("meeting_people", json!({ "name": "Gra" })),
             (
                 "meeting_answer",
                 json!({ "meeting": self.call.get(), "answer": "accept" }),
@@ -147,17 +148,30 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 23);
+    assert_eq!(names(&all).len(), 24);
     assert_eq!(
         names(&read),
         [
             "meetings_list",
             "meeting_get",
+            "meeting_people",
             "meeting_guests_list",
             "meeting_recordings_list",
             "meeting_transcripts_search",
             "meeting_transcript_read"
         ]
+    );
+    let create = all["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "meeting_create")
+        .unwrap();
+    let time = &create["inputSchema"]["properties"];
+    assert_eq!(time["starts_at"]["description"], "at most 12 months from now");
+    assert_eq!(
+        time["ends_at"]["description"],
+        "after starts_at, at most 24 hours after it"
     );
     for tool in all["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], json!("object"), "{}", tool["name"]);
@@ -379,6 +393,9 @@ async fn invalid_arguments_are_refused_by_field(app: Application) -> laravel::Re
         ),
         ("meeting_create", json!({ "conversation": "first" }), "conversation"),
         ("meeting_call", json!({ "member": "x:1" }), "member"),
+        ("meeting_people", json!({ "name": " " }), "name"),
+        ("meeting_people", json!({ "name": "a".repeat(101) }), "name"),
+        ("meeting_people", json!({ "name": "Ada\u{202E}" }), "name"),
         (
             "meeting_call",
             json!({ "member": barred.member().to_string() }),
@@ -484,6 +501,10 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
     let answer = |name: &str| answers.iter().rev().find(|(tool, _)| *tool == name).unwrap().1.clone();
     assert_eq!(answer("meetings_list")["meetings"].as_array().unwrap().len(), 2);
     assert_eq!(answer("meeting_get")["role"], "host");
+    assert_eq!(
+        answer("meeting_people"),
+        json!({ "people": [{ "key": grace.member().to_string(), "name": "Grace" }] })
+    );
     assert_eq!(answer("meeting_join_token")["url"], "wss://media.test");
     assert!(
         answer("meeting_guest_link")["url"]

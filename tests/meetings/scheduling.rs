@@ -113,6 +113,26 @@ async fn a_meeting_starts_at_most_twelve_months_ahead_and_lasts_at_most_a_day(
     Ok(())
 }
 
+// A day counts in hours, not on the clock: from 10:00 on the Saturday before the clocks go back in Berlin, the 10:00 of
+// the Sunday is 25 hours later and too late; its 09:00 is the latest end.
+#[laravel::test(app = web::create_app)]
+async fn a_day_lasts_twenty_four_hours_also_when_the_clocks_go_back(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let saturday_ten: Timestamp = "2027-10-30T10:00:00+02:00[Europe/Berlin]".parse()?;
+    let sunday = |time: &str| -> laravel::Result<Timestamp> {
+        Ok(format!("2027-10-31T{time}:00+01:00[Europe/Berlin]").parse()?)
+    };
+
+    let too_long = schedule(ada.member(), review().at(saturday_ten, Some(sunday("10:00")?)))
+        .await
+        .unwrap_err();
+    assert_invalid(&too_long, "ends_at", LASTS_TOO_LONG);
+    schedule(ada.member(), review().at(saturday_ten, Some(sunday("09:00")?))).await?;
+    assert_eq!(count("meetings").await?, 1);
+    Ok(())
+}
+
 #[laravel::test(app = web::create_app)]
 async fn a_host_invites_and_takes_out_and_a_participant_leaves(_app: Application) -> laravel::Result<()> {
     let broadcasts = broadcast::fake();

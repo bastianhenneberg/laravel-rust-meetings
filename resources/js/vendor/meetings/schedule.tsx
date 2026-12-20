@@ -25,6 +25,29 @@ function instant(local: string): string | undefined {
     return local ? new Date(local).toISOString() : undefined;
 }
 
+/** `moment` in the reader's own time to the minute, as `datetime-local` shows it. */
+function local(moment: Date): string {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${moment.getFullYear()}-${pad(moment.getMonth() + 1)}-${pad(moment.getDate())}T${pad(moment.getHours())}:${pad(moment.getMinutes())}`;
+}
+
+// The server's limits, MAX_MONTHS_AHEAD and MAX_MEETING_HOURS: the pickers offer nothing beyond them, and a time typed
+// beyond them gets the server's message at its field.
+const MONTHS_AHEAD = 12;
+const MEETING_HOURS = 24;
+
+/** The latest start the server takes: twelve calendar months from now, in UTC as the server counts them. */
+function latestStart(): string {
+    const latest = new Date();
+    latest.setUTCMonth(latest.getUTCMonth() + MONTHS_AHEAD);
+    return local(latest);
+}
+
+/** The latest end the server takes after `startsAt`: twenty-four hours, also on a day the clocks change. */
+function latestEnd(startsAt: string): string | undefined {
+    return startsAt ? local(new Date(new Date(startsAt).getTime() + MEETING_HOURS * 60 * 60 * 1000)) : undefined;
+}
+
 /** The dialog that schedules a meeting the reader hosts, then opens it. */
 export function ScheduleMeeting({
     api,
@@ -86,7 +109,7 @@ export function ScheduleMeeting({
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent>
-                <form onSubmit={(event) => void submit(event)} className="grid gap-4">
+                <form noValidate onSubmit={(event) => void submit(event)} className="grid gap-4">
                     <DialogHeader>
                         <DialogTitle>{t('meetings.schedule.title')}</DialogTitle>
                         <DialogDescription>{t('meetings.schedule.description')}</DialogDescription>
@@ -105,33 +128,34 @@ export function ScheduleMeeting({
                             />
                             <FieldError id="meeting-title-error">{error('title')}</FieldError>
                         </Field>
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <Field>
-                                <FieldLabel htmlFor="meeting-starts-at">{t('meetings.schedule.starts_at')}</FieldLabel>
-                                <Input
-                                    id="meeting-starts-at"
-                                    type="datetime-local"
-                                    value={startsAt}
-                                    aria-invalid={!!error('starts_at')}
-                                    aria-describedby={error('starts_at') ? 'meeting-starts-at-error' : undefined}
-                                    onChange={(event) => setStartsAt(event.target.value)}
-                                />
-                                <FieldError id="meeting-starts-at-error">{error('starts_at')}</FieldError>
-                            </Field>
-                            <Field>
-                                <FieldLabel htmlFor="meeting-ends-at">{t('meetings.schedule.ends_at')}</FieldLabel>
-                                <Input
-                                    id="meeting-ends-at"
-                                    type="datetime-local"
-                                    value={endsAt}
-                                    disabled={!startsAt}
-                                    aria-invalid={!!error('ends_at')}
-                                    aria-describedby={error('ends_at') ? 'meeting-ends-at-error' : undefined}
-                                    onChange={(event) => setEndsAt(event.target.value)}
-                                />
-                                <FieldError id="meeting-ends-at-error">{error('ends_at')}</FieldError>
-                            </Field>
-                        </div>
+                        <Field>
+                            <FieldLabel htmlFor="meeting-starts-at">{t('meetings.schedule.starts_at')}</FieldLabel>
+                            <Input
+                                id="meeting-starts-at"
+                                type="datetime-local"
+                                max={latestStart()}
+                                value={startsAt}
+                                aria-invalid={!!error('starts_at')}
+                                aria-describedby={error('starts_at') ? 'meeting-starts-at-error' : undefined}
+                                onChange={(event) => setStartsAt(event.target.value)}
+                            />
+                            <FieldError id="meeting-starts-at-error">{error('starts_at')}</FieldError>
+                        </Field>
+                        <Field>
+                            <FieldLabel htmlFor="meeting-ends-at">{t('meetings.schedule.ends_at')}</FieldLabel>
+                            <Input
+                                id="meeting-ends-at"
+                                type="datetime-local"
+                                min={startsAt || undefined}
+                                max={latestEnd(startsAt)}
+                                value={endsAt}
+                                disabled={!startsAt}
+                                aria-invalid={!!error('ends_at')}
+                                aria-describedby={error('ends_at') ? 'meeting-ends-at-error' : undefined}
+                                onChange={(event) => setEndsAt(event.target.value)}
+                            />
+                            <FieldError id="meeting-ends-at-error">{error('ends_at')}</FieldError>
+                        </Field>
                         <Field>
                             <MemberPicker peopleUrl={peopleUrl} chosen={members} onChange={setMembers} />
                             <FieldError id="meeting-members-error">{error('members')}</FieldError>

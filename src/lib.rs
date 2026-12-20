@@ -44,6 +44,7 @@ mod conversation;
 mod creating;
 mod events;
 mod expiring;
+mod finding;
 mod forgetting;
 mod guests;
 mod http;
@@ -88,6 +89,7 @@ pub use events::{
     TranscriptLinesDeleted, TranscriptPartFailed, TranscriptReady,
 };
 pub use expiring::PruneMeetings;
+pub use finding::{MAX_NAME_SEARCH_CHARS, NameSearch, NameSearchInvalid, PEOPLE_FOUND, find_people};
 pub use forgetting::ForgetMember;
 pub use guests::{
     GuestName, GuestNameInvalid, MAX_GUEST_NAME_CHARS, admit, arrive, guest_join, guest_state, guests_of,
@@ -150,6 +152,10 @@ impl<U: MeetingUser> MeetingRoutesUser for U {}
 /// How often one address may ask to join as a guest, against a lobby flooded with names.
 const ARRIVALS_PER_MINUTE: u32 = 10;
 
+/// How often a person may search for whom to invite in a minute: the search asks again for each pause of 200 ms in
+/// typing, so a few names typed slowly, with corrections, ask more than 60 times.
+const PEOPLE_SEARCHES_PER_MINUTE: u32 = 120;
+
 /// The meetings' routes for the accounts `U`, answered as JSON, for an application to mount under a prefix of its
 /// choice:
 ///
@@ -183,6 +189,9 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
                 .middleware(Allows::<U>::to(Schedule));
             route.post("/huddles", meetings::store_huddle::<U>);
             route.post("/calls", meetings::store_call::<U>);
+            route
+                .get("/people", meetings::people::<U>)
+                .middleware(Throttle::per_minute(PEOPLE_SEARCHES_PER_MINUTE).bucket("meetings.people"));
             #[cfg(feature = "ui")]
             route.get("/recordings", http::pages::recordings::<U>);
             #[cfg(not(feature = "ui"))]

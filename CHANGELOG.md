@@ -4,6 +4,32 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- `MeetingDirectory::search`, a required method: up to `limit` people and agents whose names match, whom someone may
+  invite or call, as `reachable` would keep them. An application with a directory of its own implements it.
+- `GET /people?q=`, `find_people` and the MCP tool `meeting_people`: up to `PEOPLE_FOUND` (20) people and agents found
+  by the application's directory, with the right to use meetings, not the chat's; nobody finds themselves. The route
+  allows 120 searches a minute. Text that is no `NameSearch` (nothing, more than `MAX_NAME_SEARCH_CHARS` (100)
+  characters, a control character or text that turns around) answers `422` under `q`, or `name` for the tool
+  (`NAME_SEARCH_INVALID`).
+- The MCP schema of `meeting_create` names the limits of `starts_at` and `ends_at`.
+
+### Changed
+
+- The field that invites people on the pages searches with `GET /people` rather than the chat's search: who may use
+  meetings but not the chat finds whom they may invite, and the field shows nobody an invitation would refuse. The
+  pages' `people_url` points there.
+- A meeting that started refuses joins, arriving guests and invitations (`409`) from the moment it is over by itself,
+  `KEPT_OPEN_MINUTES` after its planned end, rather than only once its job or the sweep ended it.
+- The scheduling dialog shows the start and the end one below the other, so that a long date fits, and its pickers
+  offer nothing beyond the limits: the end at most 24 hours after the start, also on a day the clocks change, as the
+  server counts it. A time typed beyond them gets the server's message at its field, never the browser's.
+- A meeting scheduled more than 12 months ahead before 0.7.0 misses its time 12 months and a day after it was
+  scheduled, before the time it names, and nobody is told: its hosts schedule it anew.
+
 ## 0.7.0 – 2026-12-19
 
 ### Added

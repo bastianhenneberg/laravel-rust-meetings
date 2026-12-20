@@ -39,6 +39,9 @@ laravel_rust_support::messages! {
     RECORDS_INVALID = "Choose sound, transcript or both.";
     /// The error under `query` for a search longer than 200 characters.
     QUERY_TOO_LONG = "Search for at most 200 characters.";
+    /// The error under `q` or `query` for a search for a name that shows nothing, is longer than
+    /// [`MAX_NAME_SEARCH_CHARS`](crate::MAX_NAME_SEARCH_CHARS) or has a control character.
+    NAME_SEARCH_INVALID = "Search for a name of at most 100 characters.";
     /// The error under `answer` for an answer to a call that is neither accept nor decline.
     ANSWER_INVALID = "Choose accept or decline.";
 
@@ -82,6 +85,8 @@ laravel_rust_support::messages! {
     TOOL_MEETING_CREATE = "Schedules a meeting with a title, a time and people or agents, or starts a huddle in a conversation.";
     /// The description of the MCP tool `meeting_call`.
     TOOL_MEETING_CALL = "Calls a person or an agent; the call rings for 45 seconds.";
+    /// The description of the MCP tool `meeting_people`.
+    TOOL_MEETING_PEOPLE = "Finds up to twenty people and agents by name whom you may invite or call, with the key to name them, such as p:12.";
     /// The description of the MCP tool `meeting_answer`.
     TOOL_MEETING_ANSWER = "Accepts or declines a call that rings for the token's holder.";
     /// The description of the MCP tool `meeting_invite`.

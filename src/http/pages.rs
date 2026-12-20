@@ -37,7 +37,7 @@ pub(crate) async fn index<U: MeetingRoutesUser>(
         people: laravel_rust_chat::profiled(&named).await?,
         meetings,
         abilities: abilities_of(&*user).await?,
-        people_url: laravel_rust_chat::people_url::<U>()?,
+        people_url: route!(super::meetings::people::<U>)?,
         base: route!(index::<U>)?,
     }
     .render()
@@ -77,7 +77,7 @@ pub(crate) async fn show<U: MeetingRoutesUser>(
         people: people_of(&present).await?,
         present,
         abilities: abilities_of(&*user).await?,
-        people_url: laravel_rust_chat::people_url::<U>()?,
+        people_url: route!(super::meetings::people::<U>)?,
         base: route!(index::<U>)?,
         privacy_notice_url: application().await?.privacy_notice(),
     }

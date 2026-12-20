@@ -18,6 +18,7 @@ mod mcp;
 mod measuring;
 #[cfg(feature = "ui")]
 mod pages;
+mod people;
 mod recordings;
 mod reports;
 mod restoring;

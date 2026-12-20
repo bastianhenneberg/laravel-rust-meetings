@@ -1,4 +1,4 @@
-//! What the application answers for meetings: who may do what, who acts, and whom someone may invite.
+//! What the application answers for meetings: who may do what, who acts, and whom someone may invite and find.
 
 use std::fmt;
 use std::pin::Pin;
@@ -92,17 +92,30 @@ pub trait MeetingDirectory: Send + Sync + 'static {
     /// Which of `members` `by` may invite or call, all in one go: people who are there and not barred, and agents `by`
     /// may use. Whoever it leaves out the route refuses, before anything is written.
     fn reachable(&self, by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
+
+    /// Up to `limit` people and agents whose names contain `name`, in the order to show them, whom `by` may invite or
+    /// call: only those [`reachable`](Self::reachable) would keep. The search of the pages and the MCP tool
+    /// `meeting_people` show what it finds, with the names the chat's directory gives them; a member it finds that the
+    /// chat doesn't know is left out, and so is `by`.
+    fn search(&self, by: Member, name: &str, limit: usize)
+    -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
 }
 
 type Answer<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>>;
 
 trait AnyDirectory: Send + Sync {
     fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>>;
+
+    fn search<'a>(&'a self, by: Member, name: &'a str, limit: usize) -> Answer<'a, Vec<Member>>;
 }
 
 impl<T: MeetingDirectory> AnyDirectory for T {
     fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>> {
         Box::pin(MeetingDirectory::reachable(self, by, members))
+    }
+
+    fn search<'a>(&'a self, by: Member, name: &'a str, limit: usize) -> Answer<'a, Vec<Member>> {
+        Box::pin(MeetingDirectory::search(self, by, name, limit))
     }
 }
 
@@ -135,6 +148,14 @@ impl Application {
     #[cfg(feature = "ui")]
     pub(crate) fn privacy_notice(&self) -> Option<String> {
         self.privacy_notice.as_deref().map(str::to_owned)
+    }
+
+    /// Up to `limit` people and agents whose names contain `name`, whom `by` may invite; none without a directory.
+    pub(crate) async fn find(&self, by: Member, name: &str, limit: usize) -> laravel::Result<Vec<Member>> {
+        match &self.directory {
+            Some(directory) => directory.search(by, name, limit).await,
+            None => Ok(Vec::new()),
+        }
     }
 
     /// A validation error (`422`) under `field` unless `by` may invite every one of `members` but themselves.

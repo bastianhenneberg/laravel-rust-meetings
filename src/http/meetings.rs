@@ -6,7 +6,7 @@ use laravel::db::{self, col};
 use laravel::http::{Created, NoContent};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel_rust_chat::{Body, Context, ConversationId, Member, Message, Title};
+use laravel_rust_chat::{Body, Context, ConversationId, Member, Message, Profiled, Title};
 use serde::Serialize;
 
 use crate::application::Application;
@@ -18,7 +18,7 @@ use crate::refused::invalid;
 use crate::rows::MeetingRow;
 use crate::{
     Attendee, CallAnswer, Guest, GuestId, Joined, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingUser,
-    NewMeeting, Recording, Records, Shelf, Started,
+    NameSearch, NewMeeting, Recording, Records, Shelf, Started,
 };
 
 /// Which meetings of the list: the open ones, the past ones or those that run now, and before which.
@@ -154,6 +154,26 @@ pub(crate) async fn called(account: &impl MeetingAccount, input: CallInput) -> l
     }
     application().await?.check_reachable("member", by, &[callee]).await?;
     crate::call(by, callee).await
+}
+
+/// Whom to find.
+#[laravel::query]
+pub(crate) struct PeopleQuery {
+    #[default]
+    q: String,
+}
+
+/// `GET /people?q=`: up to twenty people and agents whose names match, whom the user may invite or call.
+pub(crate) async fn people<U: MeetingUser>(
+    user: Authenticated<U>,
+    Query(PeopleQuery { q }): Query<PeopleQuery>,
+) -> laravel::Result<Json<Vec<Profiled>>> {
+    Ok(Json(crate::find_people(&*user, &name_search("q", &q)?).await?))
+}
+
+/// The search for `text`; a validation error under `field` for text that is no [`NameSearch`].
+pub(crate) fn name_search(field: &str, text: &str) -> laravel::Result<NameSearch> {
+    NameSearch::parse(text).map_err(|error| invalid(field, &error.to_string()))
 }
 
 /// `GET /{meeting}`: the meeting with its participants, and its guests for a host.

@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 
 use crate::consents::may_withdraw;
 use crate::http::guests::guest_link;
-use crate::http::meetings::{self as routes, GuestLinkInput, ListQuery, hosts, taking_part};
+use crate::http::meetings::{self as routes, GuestLinkInput, ListQuery, hosts, name_search, taking_part};
 use crate::http::{consent_kind_argument, parsed};
 use crate::kept::{manages_recordings, reach};
 use crate::locking::lock_on_sqlite;
@@ -32,9 +32,9 @@ use crate::messages::{
     ATTENDEE_INVALID, TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE, TOOL_MEETING_CONSENT_WITHDRAW,
     TOOL_MEETING_CREATE, TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT, TOOL_MEETING_GUEST_LINK,
     TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE, TOOL_MEETING_JOIN_TOKEN,
-    TOOL_MEETING_MESSAGE, TOOL_MEETING_RECORDING_DELETE, TOOL_MEETING_RECORDING_START, TOOL_MEETING_RECORDING_STOP,
-    TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE, TOOL_MEETING_TRANSCRIPT_DELETE, TOOL_MEETING_TRANSCRIPT_READ,
-    TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
+    TOOL_MEETING_MESSAGE, TOOL_MEETING_PEOPLE, TOOL_MEETING_RECORDING_DELETE, TOOL_MEETING_RECORDING_START,
+    TOOL_MEETING_RECORDING_STOP, TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE, TOOL_MEETING_TRANSCRIPT_DELETE,
+    TOOL_MEETING_TRANSCRIPT_READ, TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
 };
 use crate::refused::invalid;
 use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, RecordingId, TranscriptId};
@@ -74,6 +74,7 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_get` | | shows a meeting with its participants, and its guests to a host |
 /// | `meeting_create` | `Schedule`, but not for a huddle | schedules a meeting, or starts a huddle in a conversation |
 /// | `meeting_call` | | calls a person or an agent |
+/// | `meeting_people` | | finds people and agents by name whom the holder may invite or call, with their keys |
 /// | `meeting_answer` | | accepts or declines a call |
 /// | `meeting_invite` | | invites people and agents, as a host |
 /// | `meeting_message` | `Chat` | writes in the meeting's chat; a call's first message opens it |
@@ -117,6 +118,7 @@ enum Action {
     MeetingGet,
     MeetingCreate,
     MeetingCall,
+    MeetingPeople,
     MeetingAnswer,
     MeetingInvite,
     MeetingMessage,
@@ -139,11 +141,12 @@ enum Action {
 }
 
 impl Action {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 24] = [
         Self::MeetingsList,
         Self::MeetingGet,
         Self::MeetingCreate,
         Self::MeetingCall,
+        Self::MeetingPeople,
         Self::MeetingAnswer,
         Self::MeetingInvite,
         Self::MeetingMessage,
@@ -171,6 +174,7 @@ impl Action {
             Self::MeetingGet => "meeting_get",
             Self::MeetingCreate => "meeting_create",
             Self::MeetingCall => "meeting_call",
+            Self::MeetingPeople => "meeting_people",
             Self::MeetingAnswer => "meeting_answer",
             Self::MeetingInvite => "meeting_invite",
             Self::MeetingMessage => "meeting_message",
@@ -199,6 +203,7 @@ impl Action {
             Self::MeetingGet => TOOL_MEETING_GET,
             Self::MeetingCreate => TOOL_MEETING_CREATE,
             Self::MeetingCall => TOOL_MEETING_CALL,
+            Self::MeetingPeople => TOOL_MEETING_PEOPLE,
             Self::MeetingAnswer => TOOL_MEETING_ANSWER,
             Self::MeetingInvite => TOOL_MEETING_INVITE,
             Self::MeetingMessage => TOOL_MEETING_MESSAGE,
@@ -237,6 +242,7 @@ impl Action {
         match self {
             Self::MeetingsList
             | Self::MeetingGet
+            | Self::MeetingPeople
             | Self::MeetingGuestsList
             | Self::MeetingRecordingsList
             | Self::MeetingTranscriptsSearch
@@ -264,6 +270,7 @@ impl Action {
             Self::MeetingsList
                 | Self::MeetingCreate
                 | Self::MeetingCall
+                | Self::MeetingPeople
                 | Self::MeetingRecordingsList
                 | Self::MeetingTranscriptsSearch
         )
@@ -295,6 +302,7 @@ impl Action {
                 &[],
             ),
             Self::MeetingCall => (&["member"], &["member"]),
+            Self::MeetingPeople => (&["name"], &["name"]),
             Self::MeetingAnswer => (&["meeting", "answer"], &["meeting", "answer"]),
             Self::MeetingInvite => (&["meeting", "members"], &["meeting", "members"]),
             Self::MeetingMessage => (&["meeting", "body"], &["meeting", "body"]),
@@ -360,6 +368,19 @@ impl Action {
                 answer(&routes::scheduled(user, arguments(input).await?).await?)
             }
             Self::MeetingCall => answer(&routes::called(user, arguments(input).await?).await?),
+            Self::MeetingPeople => {
+                let PeopleSearch { name } = arguments(input).await?;
+                let found = crate::find_people(user, &name_search("name", &name)?).await?;
+                answer(&People {
+                    people: found
+                        .into_iter()
+                        .map(|person| Person {
+                            key: person.member().to_string(),
+                            name: person.profile().name.clone(),
+                        })
+                        .collect(),
+                })
+            }
             Self::MeetingRecordingsList if input.get("meeting").is_some() => {
                 let MeetingKey { meeting } = key(&input).await?;
                 answer(&Recordings {
@@ -567,7 +588,16 @@ fn property(field: &str) -> Value {
         }),
         "before" => json!({ "type": "integer", "description": "the page before this meeting" }),
         "title" => json!({ "type": "string", "maxLength": 120 }),
-        "starts_at" | "ends_at" => moment,
+        "starts_at" => with_description(moment, format!("at most {} months from now", crate::MAX_MONTHS_AHEAD)),
+        "ends_at" => with_description(
+            moment,
+            format!("after starts_at, at most {} hours after it", crate::MAX_MEETING_HOURS),
+        ),
+        "name" => json!({
+            "type": "string",
+            "maxLength": crate::MAX_NAME_SEARCH_CHARS,
+            "description": "a part of the name",
+        }),
         "member" => member,
         "members" => json!({ "type": "array", "items": member, "maxItems": crate::MAX_INVITED_AT_ONCE }),
         "context_kind" => json!({ "type": "string", "description": "such as project" }),
@@ -622,6 +652,12 @@ fn property(field: &str) -> Value {
         }),
         _ => json!({}),
     }
+}
+
+/// `schema` with `description`.
+fn with_description(mut schema: Value, description: String) -> Value {
+    schema["description"] = Value::String(description);
+    schema
 }
 
 /// Locks what a change will change before anything else is read: the meeting it names, or the conversation a huddle
@@ -748,6 +784,13 @@ struct RecordsInput {
     records: Option<String>,
 }
 
+/// A part of the names to find.
+#[laravel::input]
+struct PeopleSearch {
+    #[validate(required)]
+    name: String,
+}
+
 /// Words to search every transcript for, and the page.
 #[laravel::input]
 struct Search {
@@ -821,6 +864,18 @@ struct Said {
 #[derive(Serialize)]
 struct Recordings {
     recordings: Vec<crate::KeptRecording>,
+}
+
+#[derive(Serialize)]
+struct People {
+    people: Vec<Person>,
+}
+
+/// Someone found, with the key the other tools name them by, such as `p:12`.
+#[derive(Serialize)]
+struct Person {
+    key: String,
+    name: String,
 }
 
 #[derive(Serialize)]

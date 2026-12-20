@@ -356,8 +356,9 @@ The application gives the package its accounts and its rights:
   and see it beside the room; answer it as whether they may use the chat).
 - `MeetingUser`: the account that signs in, `MeetingAccount + Authenticatable<Id = i64>`. With the feature `ui` the
   routes want a `MeetingRoutesUser`, which is a `ChatUser` of the chat too: the room shows the meeting's conversation.
-- `MeetingDirectory`: whom someone may invite or call, given with `MeetingsServiceProvider::directory`. Without one,
-  nobody can be invited or called, and only huddles start.
+- `MeetingDirectory`: whom someone may invite or call (`reachable`), and whom of them a search by name finds
+  (`search`), given with `MeetingsServiceProvider::directory`. Without one, nobody can be invited, called or found, and
+  only huddles start.
 
 ## Routes
 
@@ -374,6 +375,7 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `POST /` | `Schedule` | schedules a meeting |
 | `POST /huddles` | | starts a huddle in a conversation, or takes part in the one running there |
 | `POST /calls` | | calls a person or an agent |
+| `GET /people` | | `?q=` up to 20 people and agents whose names match, whom the account may invite or call, at most 120 searches a minute |
 | `GET /recordings` | `ManageRecordings` | the recordings of every meeting, 50 a page, `?before=` the next |
 | `GET /transcripts` | | `?q=` the lines of every transcript the account may read that have the words, 50 a page, `?before=` the next; with the feature `ui`, the page of the transcripts |
 | `GET /{meeting}` | | the meeting with its participants, its consents and, to a host, its guests; with the feature `ui`, after the page, the recordings the reader may hear |
@@ -422,6 +424,7 @@ behind a token is `MeetingHolder::meeting_account`.
 | `meeting_get` | | shows a meeting |
 | `meeting_create` | `Schedule`, but not for a huddle | schedules a meeting, or starts a huddle with `conversation` |
 | `meeting_call` | | calls a person or an agent |
+| `meeting_people` | | finds up to 20 people and agents by name whom the holder may invite or call, with their keys |
 | `meeting_answer` | | accepts or declines a call |
 | `meeting_invite` | | invites, as a host |
 | `meeting_message` | `Chat` | writes in the meeting's chat; a call's first message opens it |

@@ -190,6 +190,16 @@ impl User {
         Self::may_do(name, &[MeetingAbility::Use, MeetingAbility::Chat]).await
     }
 
+    /// An account that may schedule meetings, but not use the chat.
+    pub async fn organizer_without_chat(name: &str) -> laravel::Result<Self> {
+        create!(User {
+            name: name,
+            password: "secret",
+            abilities: "Use,Schedule,NoChat"
+        })
+        .await
+    }
+
     /// An account that may schedule meetings and hand out guest links.
     pub async fn organizer(name: &str) -> laravel::Result<Self> {
         use MeetingAbility::{Chat, InviteGuests, Schedule, Use};
@@ -234,14 +244,15 @@ impl MeetingAccount for User {
 
 impl MeetingUser for User {}
 
-/// In the chat, every account may do everything: the meetings' tests are about meetings.
+/// In the chat, every account may do everything, but one whose abilities name `NoChat`, which may do nothing there: the
+/// meetings' tests are about meetings.
 impl ChatAccount for User {
     fn member(&self) -> Member {
         MeetingAccount::member(self)
     }
 
     fn may(&self, _ability: ChatAbility) -> impl Future<Output = laravel::Result<bool>> + Send {
-        std::future::ready(Ok(true))
+        std::future::ready(Ok(!self.abilities.split(',').any(|granted| granted == "NoChat")))
     }
 }
 
@@ -310,6 +321,22 @@ impl MeetingDirectory for Directory {
                 .chain(assistant.then_some(ASSISTANT))
                 .collect())
         }
+    }
+
+    /// The accounts whose names contain `name`, by name, as far as [`reachable`](Self::reachable) keeps them.
+    async fn search(&self, by: Member, name: &str, limit: usize) -> laravel::Result<Vec<Member>> {
+        let users = User::query()
+            .filter(col("name").contains(name))
+            .order_by("name")
+            .get()
+            .await?;
+        let named: Vec<Member> = users.iter().map(MeetingAccount::member).collect();
+        let reachable = self.reachable(by, &named).await?;
+        Ok(named
+            .into_iter()
+            .filter(|member| reachable.contains(member))
+            .take(limit)
+            .collect())
     }
 }
 

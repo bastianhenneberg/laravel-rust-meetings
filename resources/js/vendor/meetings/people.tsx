@@ -13,7 +13,7 @@ import { CloseIcon } from './icons';
 import { RecordedBadge, TranscribedBadge } from './recording';
 import { nameOf, useRefusalToast } from './shown';
 
-/** People and agents the reader may invite whose names start with what they typed, from the chat's search. */
+/** People and agents the reader may invite whose names contain what they typed, from the meetings' own search. */
 export function MemberPicker({
     label,
     peopleUrl,
