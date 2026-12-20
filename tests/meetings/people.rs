@@ -103,10 +103,12 @@ async fn text_that_is_no_name_is_refused_at_q(app: Application) -> laravel::Resu
 }
 
 // The search asks again for each pause in typing; a hundred and twenty a minute are enough for that, not for more.
+// The clock stands still: the limit gives a search back every half second, so a slow run would find one more.
 #[laravel::test(app = web::create_app)]
 async fn searching_is_limited_to_a_hundred_and_twenty_a_minute(app: Application) -> laravel::Result<()> {
     let ada = User::organizer_without_chat("Ada").await?;
 
+    app.freeze_time();
     for _ in 0..120 {
         found(&app, &ada, "Gr").await;
     }
