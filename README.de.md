@@ -438,7 +438,6 @@ Ohne Anmeldung und ohne CSRF-Token: Die signierte Adresse lässt eine Anfrage he
 Anwendung läuft trotzdem mit, wie auf jeder Seite: Die Lobby setzt das Sitzungs-Cookie, und Sitzungen in der Datenbank
 speichern IP-Adresse und User-Agent des Gastes, bis die Sitzung abläuft.
 
-
 | Route | Öffnet mit | Tut |
 |---|---|---|
 | `GET /guests/{meeting}` | dem Gastlink | den Titel der Besprechung; mit dem Feature `ui` die Lobby, die nach dem Ende (`409`) oder nach Ablauf des Links (`410`) das sagt |
@@ -483,7 +482,9 @@ Ein Werkzeug, das etwas ändert, sperrt zuerst die genannte Besprechung, fragt d
 Inhaber teilnimmt und, wo es um Leitende geht, leitet, und liest erst danach seine Argumente. Ein Token, das nur liest,
 bekommt `meetings_list`, `meeting_get`, `meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search`
 und `meeting_transcript_read`. Die Beschreibungen stehen in `MESSAGES` als `meetings_tool_<name>`, damit die Anwendung
-sie übersetzt (`MeetingHolder::translate_tool`).
+sie übersetzt (`MeetingHolder::translate_tool`). Weist ein Werkzeug den Inhaber ab (`403`), nennt es den Grund mit einer
+Meldung aus `MESSAGES`, die `MeetingHolder::translate_message` über ihren Namen übersetzt; ohne Übersetzung der
+Anwendung bleibt beides Englisch.
 
 ## Echtzeit
 

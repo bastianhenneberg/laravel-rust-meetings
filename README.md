@@ -409,7 +409,6 @@ Without signing in and without CSRF tokens: the signed address is what lets a re
 middleware runs on them all the same, as on every page: the lobby sets the session cookie, and sessions kept in the
 database store the guest's IP address and user agent until the session expires.
 
-
 | Route | Opens with | Does |
 |---|---|---|
 | `GET /guests/{meeting}` | the guest link | the meeting's title; with the feature `ui`, the lobby, which after the end (`409`) or once the link ran out (`410`) says so |
@@ -454,7 +453,9 @@ A tool that changes something locks the meeting it names first, then asks for th
 part and hosts where it is for hosts, and only then reads its arguments. A token that only reads gets `meetings_list`,
 `meeting_get`, `meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search` and
 `meeting_transcript_read`. The descriptions are in `MESSAGES` as
-`meetings_tool_<name>`, for the application to translate (`MeetingHolder::translate_tool`).
+`meetings_tool_<name>`, for the application to translate (`MeetingHolder::translate_tool`). A tool that turns the
+holder away (`403`) says why in a message of `MESSAGES`, which `MeetingHolder::translate_message` translates by its
+name; both keep the English unless the application translates.
 
 ## Real time
 

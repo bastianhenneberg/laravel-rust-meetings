@@ -6,6 +6,12 @@ All notable changes to this crate are documented here. The format follows
 
 ## 0.8.1 – 2026-12-21
 
+### Added
+
+- `MeetingHolder::translate_message`, with a default that keeps the English: the tools translate a refusal (`403`)
+  by its name in `MESSAGES` before the client shows it, as `translate_tool` does for their descriptions. Before, a
+  holder who reads German got the reason in English, such as “This meeting was scheduled without recording.”
+
 ### Changed
 
 - The German wording addresses everyone as “Sie”, as a privacy notice does: the pages, the messages, the toasts and the

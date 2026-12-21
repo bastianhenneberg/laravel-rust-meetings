@@ -696,6 +696,32 @@ async fn scheduling_a_meeting_to_record_takes_the_right_and_an_agent_consents_fo
 }
 
 #[laravel::test(app = create_app)]
+async fn a_tool_turns_the_holder_away_in_their_language(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let hilde = User::using("Hilde").await?;
+    let grace = User::using("Grace").await?;
+    let plain = json!({ "title": "Plain", "members": [format!("p:{}", hilde.id), format!("p:{}", grace.id)] });
+    let plain = done(&app, &token(&ada).await?, "meeting_create", plain).await;
+    let meeting = json!({ "meeting": plain["id"] });
+    let consent = json!({ "meeting": plain["id"], "kind": "recording" });
+    let german = token(&hilde).await?;
+    let english = token(&grace).await?;
+
+    let not_kept = refused(&app, &german, "meeting_consent_give", consent.clone()).await;
+    let not_hers = refused(&app, &german, "meeting_end", meeting.clone()).await;
+    let not_kept_in_english = refused(&app, &english, "meeting_consent_give", consent).await;
+    let not_hers_in_english = refused(&app, &english, "meeting_end", meeting).await;
+
+    assert_eq!(not_kept, "Dieses Meeting wurde ohne Aufnahme geplant.");
+    assert_eq!(not_hers, "Das kann nur die Leitung dieses Meetings.");
+    assert_eq!(not_kept_in_english, RECORDING_NOT_ALLOWED);
+    assert_eq!(not_hers_in_english, ONLY_HOSTS);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
 async fn recordings_are_listed_and_deleted_and_a_consent_withdrawn_on_request_by_tool(
     app: Application,
 ) -> laravel::Result<()> {

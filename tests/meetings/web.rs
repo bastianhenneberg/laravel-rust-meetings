@@ -691,10 +691,19 @@ pub mod mcp {
         }
     }
 
-    /// The account called `Robot` stands for a holder meetings don't know, though it may do everything.
+    /// The account called `Robot` stands for a holder meetings don't know, though it may do everything; the account
+    /// called `Hilde` reads German.
     impl MeetingHolder for User {
         fn meeting_account(&self) -> Option<impl MeetingAccount + '_> {
             (self.name != "Robot").then_some(self)
+        }
+
+        fn translate_message(&self, name: &str, english: &'static str) -> String {
+            match (self.name.as_str(), name) {
+                ("Hilde", "meetings_only_hosts") => "Das kann nur die Leitung dieses Meetings.".to_owned(),
+                ("Hilde", "meetings_recording_not_allowed") => "Dieses Meeting wurde ohne Aufnahme geplant.".to_owned(),
+                _ => english.to_owned(),
+            }
         }
     }
 
