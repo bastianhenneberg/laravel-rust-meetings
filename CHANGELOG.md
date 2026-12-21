@@ -4,6 +4,24 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.8.1 – 2026-12-21
+
+### Changed
+
+- The German wording addresses everyone as “Sie”, as a privacy notice does: the pages, the messages, the toasts and the
+  labels for screen readers. The English stays as it was.
+- The room asks for consent only while it is recorded, and only in a meeting that allows recording. Before, it asked
+  about the transcript in a room that wasn't recorded at all, a member as well as a guest.
+- A meeting scheduled without recording keeps no consent to one. `give_consent`, and with it the routes and the tool
+  `meeting_consent_give`, refuses it (`403`, `RECORDING_NOT_ALLOWED`); a guest's arrival that consents ahead answers
+  `422` under `recording` or `transcript` and keeps no guest. Declining and withdrawing still always go.
+- The dialog that deletes a recording is called “Delete recording” (`meetings.kept.delete_title`), as the one of a
+  transcript is.
+- The README says that the guests' routes run the application's session middleware: the lobby sets the session cookie,
+  and database sessions keep the guest's IP address and user agent. It said they had none.
+- `EndScheduled` says that for a meeting deleted in between, as when its last member's account went, it succeeds
+  without doing anything, as it did already; a test holds it.
+
 ## 0.8.0 – 2026-12-20
 
 ### Added
