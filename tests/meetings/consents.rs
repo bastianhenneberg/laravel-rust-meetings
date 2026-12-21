@@ -5,8 +5,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    Attendee, ConsentChanged, ConsentKind, MeetingAccount, NewMeeting, end, give_consent, meeting, schedule,
-    withdraw_consent,
+    Attendee, ConsentChanged, ConsentKind, MeetingAccount, NewMeeting, RECORDING_NOT_ALLOWED, end, give_consent,
+    meeting, schedule, withdraw_consent,
 };
 
 use crate::common::count;
@@ -19,7 +19,9 @@ async fn a_consent_is_given_once_withdrawn_and_given_again(_app: Application) ->
     let grace = User::using("Grace").await?;
     let review = schedule(
         ada.member(),
-        NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]),
+        NewMeeting::titled(Title::parse("Review")?)
+            .with_members([grace.member()])
+            .allowing_recording(),
     )
     .await?;
     let grace_attending = Attendee::Member(grace.member());
@@ -55,7 +57,8 @@ async fn only_who_takes_part_consents_and_not_after_the_end(_app: Application) -
     let _queue = laravel::queue::fake();
     let ada = User::organizer("Ada").await?;
     let outsider = User::using("Outsider").await?;
-    let review = schedule(ada.member(), NewMeeting::titled(Title::parse("Review")?)).await?;
+    let review = NewMeeting::titled(Title::parse("Review")?).allowing_recording();
+    let review = schedule(ada.member(), review).await?;
     let ada_attending = Attendee::Member(ada.member());
     give_consent(review.id, ada_attending, ConsentKind::Recording).await?;
 
@@ -89,7 +92,8 @@ async fn only_who_takes_part_consents_and_not_after_the_end(_app: Application) -
 async fn the_routes_take_the_kind_from_the_path(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let ada = User::organizer("Ada").await?;
-    let review = schedule(ada.member(), NewMeeting::titled(Title::parse("Review")?)).await?;
+    let review = NewMeeting::titled(Title::parse("Review")?).allowing_recording();
+    let review = schedule(ada.member(), review).await?;
     let path = |kind: &str| format!("/meetings/{}/consents/{kind}", review.id);
 
     send(&app, "PUT", &path("recording"), Some(&ada), None)
@@ -107,5 +111,38 @@ async fn the_routes_take_the_kind_from_the_path(app: Application) -> laravel::Re
         meeting(review.id, &ada).await?.consents,
         [] as [laravel_rust_meetings::Consent; 0]
     );
+    Ok(())
+}
+
+// A meeting scheduled without recording keeps no consent to one, from the routes or the package's API alike; saying no
+// is never refused.
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_without_recording_keeps_no_consent_to_one(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let events = laravel::event::fake();
+    let ada = User::organizer("Ada").await?;
+    let review = schedule(ada.member(), NewMeeting::titled(Title::parse("Review")?)).await?;
+    let path = |kind: &str| format!("/meetings/{}/consents/{kind}", review.id);
+
+    for kind in ["recording", "transcript"] {
+        send(&app, "PUT", &path(kind), Some(&ada), None)
+            .await
+            .assert_forbidden()
+            .assert_json_path("message", RECORDING_NOT_ALLOWED);
+        send(&app, "DELETE", &path(kind), Some(&ada), None)
+            .await
+            .assert_no_content();
+    }
+    let refused = give_consent(review.id, Attendee::Member(ada.member()), ConsentKind::Recording)
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let given = laravel::db::table("meeting_consents")
+        .filter(laravel::db::col("given_at").is_not_null())
+        .count()
+        .await?;
+    assert_eq!(given, 0);
+    events.assert_not_dispatched_where::<ConsentChanged>(|changed| changed.given);
     Ok(())
 }

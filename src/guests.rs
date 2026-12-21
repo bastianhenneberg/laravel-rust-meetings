@@ -14,7 +14,9 @@ use crate::events::{GuestAnswered, GuestWaiting};
 use crate::jobs::TellMediaServer;
 use crate::locking::{ATTEMPTS, locked, now, still_running, touched};
 use crate::media::{Grants, Media};
-use crate::messages::{GUEST_NAME_INVALID, GUEST_TURNED_AWAY, GUEST_WAITING, GUESTS_NOT_ALLOWED};
+use crate::messages::{
+    GUEST_NAME_INVALID, GUEST_TURNED_AWAY, GUEST_WAITING, GUESTS_NOT_ALLOWED, RECORDING_NOT_ALLOWED,
+};
 use crate::recordings;
 use crate::refused::{invalid, not_now, refused};
 use crate::rows::{GuestRow, MeetingRow};
@@ -142,12 +144,18 @@ pub async fn hand_out_guest_link(id: MeetingId, by: &impl MeetingAccount) -> lar
 ///
 /// - `404` when the meeting isn't there or doesn't let guests in.
 /// - [`NotNow`](crate::NotNow) (`409`) once it has ended.
+/// - `422` under `recording` or `transcript` for a consent to a meeting scheduled without recording: nothing is kept.
 /// - The database's error.
 pub async fn arrive(id: MeetingId, name: GuestName, consents: &[ConsentKind]) -> laravel::Result<Guest> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
         laravel::abort_unless(meeting.allows_guests, 404)?;
         still_running(&meeting)?;
+        if !meeting.allows_recording
+            && let Some(kind) = consents.first()
+        {
+            return Err(invalid(consent_field(*kind), RECORDING_NOT_ALLOWED));
+        }
         let now = now()?;
         let guest_id = GuestId::new(
             db::table("meeting_guests")
@@ -175,6 +183,14 @@ pub async fn arrive(id: MeetingId, name: GuestName, consents: &[ConsentKind]) ->
         Ok(guest)
     })
     .await
+}
+
+/// The field of the arrival that asks for a consent of `kind`.
+const fn consent_field(kind: ConsentKind) -> &'static str {
+    match kind {
+        ConsentKind::Recording => "recording",
+        ConsentKind::Transcript => "transcript",
+    }
 }
 
 /// Lets the waiting guest `guest` into the meeting `id`, as `by`, who hosts it. Letting them in again changes nothing.

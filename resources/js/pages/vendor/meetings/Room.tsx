@@ -271,20 +271,24 @@ export default function Room({
                 names={names}
                 onLeft={toMeeting}
                 waiting={waiting}
-                consents={[
-                    {
-                        kind: 'recording',
-                        answer: present.recording_answer,
-                        onAnswer: answers(api, present, 'recording', reload),
-                        privacyNoticeUrl: privacy_notice_url,
-                    },
-                    {
-                        kind: 'transcript',
-                        answer: present.transcript_answer,
-                        onAnswer: answers(api, present, 'transcript', reload),
-                        privacyNoticeUrl: privacy_notice_url,
-                    },
-                ]}
+                consents={
+                    meeting.allows_recording
+                        ? [
+                              {
+                                  kind: 'recording',
+                                  answer: present.recording_answer,
+                                  onAnswer: answers(api, present, 'recording', reload),
+                                  privacyNoticeUrl: privacy_notice_url,
+                              },
+                              {
+                                  kind: 'transcript',
+                                  answer: present.transcript_answer,
+                                  onAnswer: answers(api, present, 'transcript', reload),
+                                  privacyNoticeUrl: privacy_notice_url,
+                              },
+                          ]
+                        : []
+                }
                 panels={{
                     chat: !abilities.includes('chat') ? undefined : chat === undefined ? (
                         <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>

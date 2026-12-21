@@ -100,6 +100,10 @@ oder widerruft, wenn die Person eingewilligt hatte. Das Paket hält je Person, B
 letzten Antwort (`ConsentAnswer`) und ihrer Zeit; ein Widerruf setzt eine Zeit und löscht nichts. Ein KI-Agent
 antwortet für sich selbst, über die MCP-Werkzeuge, wie alle anderen.
 
+Eine Besprechung, die ohne Aufnahme geplant wurde, hält keine Einwilligung in eine: `give_consent` lehnt sie ab (`403`,
+`RECORDING_NOT_ALLOWED`), ebenso die Ankunft eines Gastes, der vorab einwilligt (`422` unter `recording` oder
+`transcript`), was immer der Browser schickt. Nein sagen wird nie abgelehnt.
+
 Die Abfrage nennt, was aufgenommen wird. Ihren Datenschutzhinweis verlinkt eine Anwendung dort und in der Lobby mit
 `MeetingsServiceProvider::privacy_notice(url)`; ohne ihn zeigen die Seiten keinen Link.
 
@@ -430,7 +434,10 @@ unter ihrem Feld, mit einer der `MESSAGES`.
 | `GET /{meeting}/transcripts/{transcript}/text` | | den Text zum Herunterladen |
 | `DELETE /{meeting}/transcripts/{transcript}` | | löscht eine Mitschrift, deren Aufnahme beendet ist, als Leitung oder mit `ManageRecordings` |
 
-Ohne Sitzung und ohne CSRF-Token:
+Ohne Anmeldung und ohne CSRF-Token: Die signierte Adresse lässt eine Anfrage herein. Die Sitzungs-Middleware der
+Anwendung läuft trotzdem mit, wie auf jeder Seite: Die Lobby setzt das Sitzungs-Cookie, und Sitzungen in der Datenbank
+speichern IP-Adresse und User-Agent des Gastes, bis die Sitzung abläuft.
+
 
 | Route | Öffnet mit | Tut |
 |---|---|---|

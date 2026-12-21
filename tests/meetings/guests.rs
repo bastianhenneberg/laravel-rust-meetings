@@ -2,13 +2,14 @@
 //! host lets them in or turns them away.
 
 use laravel::broadcast;
+use laravel::event;
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    GUEST_CONSENT_REQUIRED, GUEST_LINK_DURATION, GUEST_LINK_EXPIRED, GUEST_NAME_INVALID, GuestAnswered, GuestName,
-    GuestWaiting, MEETING_ENDED, MeetingAccount, MeetingId, NewMeeting, TellMediaServer, admit, end, schedule,
-    turn_away,
+    ConsentChanged, GUEST_CONSENT_REQUIRED, GUEST_LINK_DURATION, GUEST_LINK_EXPIRED, GUEST_NAME_INVALID, GuestAnswered,
+    GuestId, GuestName, GuestWaiting, MEETING_ENDED, MeetingAccount, MeetingId, NewMeeting, RECORDING_NOT_ALLOWED,
+    TellMediaServer, admit, end, schedule, turn_away,
 };
 use serde_json::{Value, json};
 
@@ -23,6 +24,16 @@ pub async fn open_to_guests() -> laravel::Result<(User, MeetingId)> {
         NewMeeting::titled(Title::parse("Office hour")?).letting_guests_in(),
     )
     .await?;
+    Ok((ada, meeting.id))
+}
+
+/// A meeting Ada hosts that lets guests in and may be recorded.
+pub async fn open_to_guests_and_recording() -> laravel::Result<(User, MeetingId)> {
+    let ada = User::organizer("Ada").await?;
+    let office_hour = NewMeeting::titled(Title::parse("Office hour")?)
+        .letting_guests_in()
+        .allowing_recording();
+    let meeting = schedule(ada.member(), office_hour).await?;
     Ok((ada, meeting.id))
 }
 
@@ -305,7 +316,7 @@ async fn a_guests_own_addresses_hold_only_for_them_and_only_for_their_time(app: 
 #[laravel::test(app = web::create_app)]
 async fn a_guest_gives_and_withdraws_a_consent_through_their_own_address(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
-    let (ada, id) = open_to_guests().await?;
+    let (ada, id) = open_to_guests_and_recording().await?;
     let link = link(&app, &ada, id, None).await;
     let arrived = arrive(&app, &link, "Charles").await;
     let guest = arrived["guest"]["id"].as_i64().unwrap();
@@ -345,6 +356,60 @@ async fn a_guest_gives_and_withdraws_a_consent_through_their_own_address(app: Ap
     let withdrawn: Option<laravel::time::Timestamp> = recording().value("withdrawn_at").await?;
     assert!(withdrawn.is_some());
     assert_eq!(count("meeting_consents").await?, 1);
+    Ok(())
+}
+
+// A meeting scheduled without recording keeps no consent to one: what the lobby sends is checked, not trusted. Saying
+// no stays open.
+#[laravel::test(app = web::create_app)]
+async fn a_guest_consents_to_nothing_a_meeting_without_recording_could_keep(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let events = event::fake();
+    let (ada, id) = open_to_guests().await?;
+    let link = link(&app, &ada, id, None).await;
+    let given = || {
+        laravel::db::table("meeting_consents")
+            .filter(laravel::db::col("given_at").is_not_null())
+            .count()
+    };
+
+    for field in ["recording", "transcript"] {
+        let mut body = json!({ "name": "Eve", "consent": true });
+        body[field] = json!(true);
+        app.post(&link)
+            .header("accept", "application/json")
+            .json(body)
+            .await
+            .assert_unprocessable()
+            .assert_json_path(&format!("errors.{field}.0"), RECORDING_NOT_ALLOWED);
+    }
+    assert_eq!(count("meeting_guests").await?, 0);
+    assert_eq!(count("meeting_consents").await?, 0);
+    events.assert_not_dispatched::<GuestWaiting>();
+
+    let arrived = app
+        .post(&link)
+        .header("accept", "application/json")
+        .json(json!({ "name": "Eve", "consent": true, "recording": false, "transcript": false }))
+        .await;
+    arrived.assert_created();
+    let arrived = arrived.json();
+    admit(id, &ada, GuestId::new(arrived["guest"]["id"].as_i64().unwrap())).await?;
+    let consents = path_of(arrived["consents_url"].as_str().unwrap());
+    let put = |kind: &str, given: bool| {
+        app.put(&consents)
+            .header("accept", "application/json")
+            .json(json!({ "kind": kind, "given": given }))
+    };
+    for kind in ["recording", "transcript"] {
+        put(kind, true)
+            .await
+            .assert_forbidden()
+            .assert_json_path("message", RECORDING_NOT_ALLOWED);
+        put(kind, false).await.assert_no_content();
+    }
+    assert_eq!(given().await?, 0);
+    events.assert_not_dispatched_where::<ConsentChanged>(|changed| changed.given);
     Ok(())
 }
 

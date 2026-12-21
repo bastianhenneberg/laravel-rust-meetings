@@ -122,17 +122,18 @@ export default function Guest({ meeting, arrive_url, closed, privacy_notice_url 
         );
     };
 
-    const consents: RecordingConsent[] = arrived
-        ? (['recording', 'transcript'] as const).map((kind) => ({
-              kind,
-              answer: answers[kind],
-              onAnswer: async (given: boolean) => {
-                  await guestApi.consentTo(arrived.consents_url, kind, given);
-                  setAnswers((before) => ({ ...before, [kind]: answerAfter(before[kind], given) }));
-              },
-              privacyNoticeUrl: privacy_notice_url,
-          }))
-        : [];
+    const consents: RecordingConsent[] =
+        arrived && meeting?.allows_recording
+            ? (['recording', 'transcript'] as const).map((kind) => ({
+                  kind,
+                  answer: answers[kind],
+                  onAnswer: async (given: boolean) => {
+                      await guestApi.consentTo(arrived.consents_url, kind, given);
+                      setAnswers((before) => ({ ...before, [kind]: answerAfter(before[kind], given) }));
+                  },
+                  privacyNoticeUrl: privacy_notice_url,
+              }))
+            : [];
     // Withdrawing stays as easy as agreeing was, also for who isn't in the room any more.
     const withdrawable = consents.filter((each) => each.answer === 'given' || each.answer === 'withdrawn');
 

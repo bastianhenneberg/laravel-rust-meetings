@@ -143,9 +143,9 @@ describe.each(['de', 'en'])('the recordings of a meeting in %s', (locale) => {
         render(<Show {...showProps([ready])} />);
 
         await userEvent.click(button('meetings.kept.delete'));
-        const dialog = screen.getByRole('dialog');
+        const dialog = screen.getByRole('dialog', { name: text(locale, 'meetings.kept.delete_title') });
         expect(asked).toEqual([]);
-        await userEvent.click(button('meetings.kept.delete', dialog));
+        await userEvent.click(button('meetings.kept.delete_title', dialog));
 
         expect(asked).toEqual([{ method: 'delete', url: '/meetings/5/recordings/3', data: undefined }]);
         expect(toasts()).toHaveBeenCalledWith('toast', {
@@ -186,7 +186,7 @@ describe.each(['de', 'en'])('the recordings of a meeting in %s', (locale) => {
         render(<Show {...showProps([ready])} />);
 
         await userEvent.click(button('meetings.kept.delete'));
-        await userEvent.click(button('meetings.kept.delete', screen.getByRole('dialog')));
+        await userEvent.click(button('meetings.kept.delete_title', screen.getByRole('dialog')));
 
         expect(toasts()).toHaveBeenCalledWith('toast', {
             type: 'error',

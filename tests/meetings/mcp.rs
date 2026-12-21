@@ -8,7 +8,7 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::{ConversationId, Title};
 use laravel_rust_meetings::{
     GuestId, GuestName, LASTS_TOO_LONG, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, MESSAGES, MeetingAbility, MeetingAccount,
-    MeetingId, NewMeeting, ONLY_HOSTS, STARTS_TOO_LATE, arrive, call, schedule,
+    MeetingId, NewMeeting, ONLY_HOSTS, RECORDING_NOT_ALLOWED, STARTS_TOO_LATE, arrive, call, schedule,
 };
 use serde_json::{Value, json};
 
@@ -660,7 +660,7 @@ async fn the_list_tool_shows_the_huddles_that_run_in_the_holders_conversations(
 }
 
 #[laravel::test(app = create_app)]
-async fn scheduling_a_meeting_to_record_takes_the_right_and_an_agent_consents_for_itself(
+async fn scheduling_a_meeting_to_record_takes_the_right_and_an_agent_consents_for_itself_only_there(
     app: Application,
 ) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
@@ -680,12 +680,18 @@ async fn scheduling_a_meeting_to_record_takes_the_right_and_an_agent_consents_fo
     let declined = done(&app, &own, "meeting_get", meeting.clone()).await;
     done(&app, &own, "meeting_consent_give", answer).await;
     let given = done(&app, &own, "meeting_get", meeting).await;
+    let plain = json!({ "title": "Plain", "members": ["a:1"] });
+    let plain = done(&app, &token(&grace).await?, "meeting_create", plain).await;
+    let plain_answer = json!({ "meeting": plain["id"], "kind": "transcript" });
+    let not_kept = refused(&app, &own, "meeting_consent_give", plain_answer.clone()).await;
+    done(&app, &own, "meeting_consent_withdraw", plain_answer).await;
 
     assert_eq!(without, FORBIDDEN);
     assert_eq!(created["allows_recording"], true);
     assert_eq!(asked["recording_answer"], Value::Null);
     assert_eq!(declined["recording_answer"], "declined");
     assert_eq!(given["recording_answer"], "given");
+    assert!(not_kept.contains(RECORDING_NOT_ALLOWED), "{not_kept}");
     Ok(())
 }
 

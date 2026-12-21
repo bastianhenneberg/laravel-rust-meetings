@@ -183,7 +183,7 @@ export function KeptRecordings({
                     <DialogHeader>
                         <DialogTitle>
                             {confirming && 'recording' in confirming
-                                ? t('meetings.kept.delete')
+                                ? t('meetings.kept.delete_title')
                                 : t('meetings.kept.withdraw_for')}
                         </DialogTitle>
                         <DialogDescription>
@@ -199,7 +199,7 @@ export function KeptRecordings({
                         </Button>
                         <Button type="button" variant="destructive" onClick={() => void confirm()}>
                             {confirming && 'recording' in confirming
-                                ? t('meetings.kept.delete')
+                                ? t('meetings.kept.delete_title')
                                 : t('meetings.kept.withdraw_for')}
                         </Button>
                     </DialogFooter>

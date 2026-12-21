@@ -74,7 +74,8 @@ pub const KEPT_OPEN_MINUTES: i64 = 60;
 /// Ends a scheduled meeting at its time: [`KEPT_OPEN_MINUTES`] past its planned end, or a day after its planned start
 /// without one, and closes its room.
 ///
-/// The package dispatches it when the meeting starts; an application runs it on its queue worker.
+/// The package dispatches it when the meeting starts; an application runs it on its queue worker. A meeting deleted
+/// in between, as when its last member's account went, leaves it nothing to end: it succeeds without doing anything.
 #[derive(Debug, Queueable)]
 pub struct EndScheduled {
     meeting_id: MeetingId,

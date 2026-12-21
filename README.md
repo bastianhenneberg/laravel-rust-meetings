@@ -95,6 +95,10 @@ consented, withdraws. The package keeps one row per attendee, meeting and kind w
 and its time; withdrawing sets a time and deletes nothing. An AI agent answers for itself, through the MCP tools, like
 anyone else.
 
+A meeting scheduled without recording keeps no consent to one: `give_consent` refuses it (`403`,
+`RECORDING_NOT_ALLOWED`), and so does a guest's arrival that consents ahead (`422` under `recording` or `transcript`),
+whatever the browser sends. Saying no is never refused.
+
 The question names what is recorded. An application links its privacy notice to it and to the lobby with
 `MeetingsServiceProvider::privacy_notice(url)`; without one the pages show no link.
 
@@ -401,7 +405,10 @@ Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
 | `GET /{meeting}/transcripts/{transcript}/text` | | the text to download |
 | `DELETE /{meeting}/transcripts/{transcript}` | | deletes a transcript whose recording stopped, as a host or with `ManageRecordings` |
 
-Without a session, and without CSRF tokens:
+Without signing in and without CSRF tokens: the signed address is what lets a request in. The application's session
+middleware runs on them all the same, as on every page: the lobby sets the session cookie, and sessions kept in the
+database store the guest's IP address and user agent until the session expires.
+
 
 | Route | Opens with | Does |
 |---|---|---|

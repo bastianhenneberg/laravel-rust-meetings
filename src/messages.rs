@@ -39,8 +39,8 @@ laravel_rust_support::messages! {
     RECORDS_INVALID = "Choose sound, transcript or both.";
     /// The error under `query` for a search longer than 200 characters.
     QUERY_TOO_LONG = "Search for at most 200 characters.";
-    /// The error under `q` or `query` for a search for a name that shows nothing, is longer than
-    /// [`MAX_NAME_SEARCH_CHARS`](crate::MAX_NAME_SEARCH_CHARS) or has a control character.
+    /// The error under `q`, or under `name` of the tool `meeting_people`, for a search for a name that shows nothing,
+    /// is longer than [`MAX_NAME_SEARCH_CHARS`](crate::MAX_NAME_SEARCH_CHARS) or has a control character.
     NAME_SEARCH_INVALID = "Search for a name of at most 100 characters.";
     /// The error under `answer` for an answer to a call that is neither accept nor decline.
     ANSWER_INVALID = "Choose accept or decline.";

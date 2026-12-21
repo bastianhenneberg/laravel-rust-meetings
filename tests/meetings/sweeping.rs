@@ -537,12 +537,18 @@ async fn a_meeting_planned_beyond_the_limits_misses_its_time_within_them(app: Ap
     let _queue = queue::fake();
     let ada = User::organizer("Ada").await?;
     let starts = Timestamp::now() + 1.hours();
-    let far_end = schedule(ada.member(), review().letting_guests_in().at(starts, None))
-        .await?
-        .id;
-    let far_start = schedule(ada.member(), review().letting_guests_in().at(starts, None))
-        .await?
-        .id;
+    let far_end = schedule(
+        ada.member(),
+        review().letting_guests_in().allowing_recording().at(starts, None),
+    )
+    .await?
+    .id;
+    let far_start = schedule(
+        ada.member(),
+        review().letting_guests_in().allowing_recording().at(starts, None),
+    )
+    .await?
+    .id;
     let in_2207: Timestamp = "2207-01-01T00:00:00Z".parse()?;
     db::table("meetings")
         .filter(col("id").eq(far_end))

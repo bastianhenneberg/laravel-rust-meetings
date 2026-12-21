@@ -53,6 +53,14 @@ describe('the wording', () => {
         }
     });
 
+    it('addresses the reader as “Sie” in German, never as “du”', () => {
+        const informal = /\b(du|dich|dir|dein\w*)\b/i;
+
+        for (const [key, text] of Object.entries(messages.de)) {
+            expect(text, key).not.toMatch(informal);
+        }
+    });
+
     it('shows each error the server answers with in the reader’s language', () => {
         const de = translate('de');
 

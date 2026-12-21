@@ -91,7 +91,11 @@ describe('what the room says it records', () => {
         expect(recordsIn('not json')).toBeNull();
         expect([asks('sound', 'recording'), asks('sound', 'transcript')]).toEqual([true, false]);
         expect([asks('transcript', 'recording'), asks('transcript', 'transcript')]).toEqual([false, true]);
-        expect([asks('sound_and_transcript', 'recording'), asks(null, 'recording')]).toEqual([true, false]);
+        expect([asks('sound_and_transcript', 'transcript'), asks('sound_and_transcript', 'recording')]).toEqual([
+            true,
+            true,
+        ]);
+        expect([asks(null, 'recording'), asks(null, 'transcript')]).toEqual([false, false]);
     });
 
     it('writes the time of a line from the start of its recording', () => {

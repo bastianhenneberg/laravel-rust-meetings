@@ -11,9 +11,9 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
-    Attendee, CallState, ConsentAnswer, ConsentChanged, ConsentKind, ForgetMember, GuestName, HostReplaced,
-    MeetingAccount, MeetingDeleted, MeetingEnded, MeetingId, NewMeeting, ParticipantRemoved, SyncRecording,
-    TellMediaServer, arrive, call, end, give_consent, remove, schedule, stop_recording,
+    Attendee, CallState, ConsentAnswer, ConsentChanged, ConsentKind, EndScheduled, ForgetMember, GuestName,
+    HostReplaced, MeetingAccount, MeetingDeleted, MeetingEnded, MeetingId, NewMeeting, ParticipantRemoved,
+    SyncRecording, TellMediaServer, arrive, call, end, give_consent, join, remove, schedule, stop_recording,
 };
 
 use crate::common::{count, meeting_column, participant_column, room_of};
@@ -110,7 +110,10 @@ async fn every_meeting_is_left_once_those_that_are_over_too(app: Application) ->
     let events = event::fake();
     let _queue = queue::fake();
     let scene = Scene::new().await?;
-    let planned = plain(&scene.ada, &[&scene.grace]).await?;
+    let planned = NewMeeting::titled(Title::parse("Planned")?)
+        .with_members([scene.grace.member()])
+        .allowing_recording();
+    let planned = schedule(scene.ada.member(), planned).await?.id;
     let past = plain(&scene.ada, &[&scene.grace]).await?;
     end(past, &scene.ada).await?;
     scene.consents(attending(&scene.grace)).await?;
@@ -282,7 +285,9 @@ async fn a_meeting_nobody_is_left_in_goes_with_its_guests_unless_it_was_recorded
     let recorded = scene.id;
     scene.starts(&app).await?;
     arrive(recorded, GuestName::parse("Charles")?, &[]).await?;
-    let alone = NewMeeting::titled(Title::parse("Alone")?).letting_guests_in();
+    let alone = NewMeeting::titled(Title::parse("Alone")?)
+        .letting_guests_in()
+        .allowing_recording();
     let alone = schedule(scene.ada.member(), alone).await?.id;
     arrive(alone, GuestName::parse("Dora")?, &[ConsentKind::Recording]).await?;
 
@@ -374,5 +379,26 @@ async fn a_consent_given_while_the_account_goes_is_withdrawn_too(app: Applicatio
         .await?;
     assert_eq!(given, 0);
     assert_eq!(withdrawn_tracks().await?, 1);
+    Ok(())
+}
+
+// The job that ends a scheduled meeting at its time finds nothing to end once the meeting went with its last member: it
+// ends quietly, and nothing lands among the failed jobs.
+#[laravel::test(app = web::create_app)]
+async fn the_end_of_a_meeting_that_went_with_its_last_member_passes_quietly(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let starts = Timestamp::now();
+    let review = NewMeeting::titled(Title::parse("Review")?).at(starts, Some(starts + 1.hours()));
+    let id = schedule(ada.member(), review).await?.id;
+    join(id, &ada).await?;
+    queue.assert_pushed_where::<EndScheduled>(|job| job.job().meeting_id() == id);
+
+    forget(&app, &ada).await;
+    app.travel(3.hours());
+
+    assert_eq!(count("meetings").await?, 0);
+    app.job(EndScheduled::of(id)).await.assert_succeeded();
     Ok(())
 }

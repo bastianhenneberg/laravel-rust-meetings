@@ -81,9 +81,18 @@ export function recordsIn(metadata: string | undefined): MeetingRecords | null {
     }
 }
 
-/** Whether a recording that keeps `records` asks for consent of `kind`. */
+/** Whether a recording that keeps `records` asks for consent of `kind`; without a recording, nothing is asked. */
 export function asks(records: MeetingRecords | null, kind: ConsentKind): boolean {
-    return records === 'sound_and_transcript' || (records === 'sound' ? kind === 'recording' : kind === 'transcript');
+    switch (records) {
+        case 'sound':
+            return kind === 'recording';
+        case 'transcript':
+            return kind === 'transcript';
+        case 'sound_and_transcript':
+            return true;
+        case null:
+            return false;
+    }
 }
 
 /** Whether the server wrote into the room that its recording is interrupted, such as while the media server is down. */

@@ -129,7 +129,8 @@ async fn a_meeting_that_never_started_goes_with_its_guest_a_year_after_its_time(
     let starts = Timestamp::now() + 1.hours();
     let never_held = NewMeeting::titled(Title::parse("Never held")?)
         .at(starts, Some(starts + 1.hours()))
-        .letting_guests_in();
+        .letting_guests_in()
+        .allowing_recording();
     let id = schedule(ada.member(), never_held).await?.id;
     arrive(id, GuestName::parse("Charles")?, &[ConsentKind::Recording]).await?;
 
@@ -155,7 +156,9 @@ async fn a_meeting_without_a_planned_time_goes_with_its_guest_a_year_after_nothi
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
     let ada = User::using("Ada").await?;
-    let untimed = NewMeeting::titled(Title::parse("Whenever")?).letting_guests_in();
+    let untimed = NewMeeting::titled(Title::parse("Whenever")?)
+        .letting_guests_in()
+        .allowing_recording();
     let id = schedule(ada.member(), untimed).await?.id;
     arrive(id, GuestName::parse("Charles")?, &[ConsentKind::Recording]).await?;
 
@@ -184,7 +187,8 @@ async fn a_meeting_missed_fifteen_months_ago_goes_at_the_first_sweep_and_prune(
     let starts = Timestamp::now() + 1.hours();
     let never_held = NewMeeting::titled(Title::parse("Never held")?)
         .at(starts, None)
-        .letting_guests_in();
+        .letting_guests_in()
+        .allowing_recording();
     let id = schedule(ada.member(), never_held).await?.id;
     arrive(id, GuestName::parse("Charles")?, &[ConsentKind::Recording]).await?;
 

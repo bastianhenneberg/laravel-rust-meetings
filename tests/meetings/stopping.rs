@@ -425,6 +425,11 @@ async fn what_runs_is_stopped_though_recording_isnt_set_up_any_more(app: Applica
     let ada = User::using("Ada").await?;
     let review = NewMeeting::titled(Title::parse("Review")?);
     let id = schedule(ada.member(), review).await?.id;
+    // Scheduled while recording was set up.
+    db::table("meetings")
+        .filter(col("id").eq(id))
+        .update(values! { allows_recording: true })
+        .await?;
     join(id, &ada).await?;
     let room = room_of(id).await?;
     give_consent(id, attending(&ada), ConsentKind::Recording).await?;

@@ -56,7 +56,7 @@ pub(crate) async fn touched(id: MeetingId) -> laravel::Result<()> {
         .map(drop)
 }
 
-/// `409` once the meeting has ended, or missed its time without starting.
+/// `409` once the meeting is over: it ended, ran past its time by itself, or missed its time without starting.
 pub(crate) fn still_running(meeting: &MeetingRow) -> laravel::Result<()> {
     if meeting.is_over(now()?) {
         return Err(not_now(MEETING_ENDED));

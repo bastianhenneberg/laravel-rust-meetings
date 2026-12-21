@@ -71,6 +71,10 @@ async function connected() {
 describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
     const button = (key: MessageKey) => screen.getByRole('button', { name: text(locale, key) });
     const noButton = (key: MessageKey) => expect(screen.queryByRole('button', { name: text(locale, key) })).toBeNull();
+    const questions = () =>
+        (['meetings.recording.question', 'meetings.transcript.question'] as const)
+            .map((key) => text(locale, key))
+            .filter((question) => screen.queryByRole('group', { name: question }));
 
     it('asks the reader once the room is recorded, sends their answer, and says when it is over', async () => {
         inLocale(locale);
@@ -337,6 +341,54 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         expect(asked.at(-1)?.data).toEqual({ kind: 'recording', given: false });
         expect(screen.getByText(text(locale, 'meetings.recording.withdrawn'))).toBeTruthy();
     });
+
+    it('asks a member nothing while the room isn’t recorded, nor ever in a meeting without recording', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        const { rerender } = render(<Room {...roomProps({}, 'member')} />);
+        await connected();
+        expect(questions()).toEqual([]);
+
+        act(() => FakeRoom.last.record([], false, 'transcript'));
+        expect(questions()).toEqual([text(locale, 'meetings.transcript.question')]);
+
+        rerender(<Room {...roomProps({ meeting: meeting(5) }, 'member')} />);
+        expect(questions()).toEqual([]);
+    });
+
+    it.each([true, false])(
+        'asks a guest in the room nothing while it isn’t recorded, in a meeting that allows recording: %s',
+        async (allows_recording) => {
+            inLocale(locale);
+            const own = { state_url: '/state?s', token_url: '/token?s', consents_url: '/consents?s' };
+            serve((request) => {
+                if (request.url === '/link') {
+                    return { status: 201, body: { guest: { id: 7, name: 'Charles', state: 'admitted' }, ...own } };
+                }
+                return { status: 200, body: { ...joined, attendee: 'g:7' } };
+            });
+            render(
+                <Guest
+                    meeting={{ title: 'Review', allows_recording, can_transcribe: allows_recording }}
+                    arrive_url="/link"
+                    closed={null}
+                    privacy_notice_url={null}
+                />,
+            );
+            await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
+            await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent_without_notice')));
+            await userEvent.click(button('meetings.lobby.ask'));
+            await connected();
+            expect(questions()).toEqual([]);
+
+            act(() => FakeRoom.last.record([], false, 'sound_and_transcript'));
+            expect(questions()).toEqual(
+                allows_recording
+                    ? [text(locale, 'meetings.recording.question'), text(locale, 'meetings.transcript.question')]
+                    : [],
+            );
+        },
+    );
 
     it('asks a guest nothing about a recording in a meeting without one', () => {
         inLocale(locale);

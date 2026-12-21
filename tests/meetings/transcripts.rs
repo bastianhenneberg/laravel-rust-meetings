@@ -1517,7 +1517,7 @@ async fn a_guest_consents_to_the_transcript_in_the_lobby_apart_from_the_recordin
     app: Application,
 ) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
-    let (ada, id) = crate::guests::open_to_guests().await?;
+    let (ada, id) = crate::guests::open_to_guests_and_recording().await?;
     let link = crate::guests::link(&app, &ada, id, None).await;
 
     app.post(&link)

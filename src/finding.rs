@@ -6,6 +6,7 @@ use std::fmt;
 use laravel_rust_chat::Profiled;
 
 use crate::MeetingAccount;
+use crate::application::Application;
 use crate::messages::NAME_SEARCH_INVALID;
 
 /// How many people and agents a search finds at most.
@@ -73,7 +74,7 @@ impl std::error::Error for NameSearchInvalid {}
 /// The application's error.
 pub async fn find_people(by: &impl MeetingAccount, name: &NameSearch) -> laravel::Result<Vec<Profiled>> {
     let me = by.member();
-    let mut found = crate::http::meetings::application()
+    let mut found = laravel::resolve::<Application>()
         .await?
         .find(me, name.as_str(), PEOPLE_FOUND)
         .await?;
