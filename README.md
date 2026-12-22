@@ -521,7 +521,8 @@ translations it shares with its pages.
 - Who doesn't take part gets `404`, so a meeting's existence stays hidden. A participant who may not do something gets
   `Refused` (`403`), and a change that comes too late `NotNow` (`409`), each with one of `MESSAGES`.
 - Reading takes the same statements however many meetings and participants there are: the list one, a meeting four, a
-  fifth for a host's guests, and one more for the recording of a meeting that allows one. Its recordings take three
+  fifth for a host's guests, one more for the recording of a meeting that allows one, and one more for what the
+  recordings asked the reader when it was recorded. Its recordings take three
   more, with their tracks and whose they are, and the list of every recording four, with the meetings' titles. Its
   transcripts take three, with their speakers and what is still waiting.
 

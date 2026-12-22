@@ -553,8 +553,9 @@ Die Texte gibt es auf Deutsch und Englisch, und eine Anwendung überschreibt jed
   darf, bekommt `Refused` (`403`), und eine Änderung, die zu spät kommt, `NotNow` (`409`), jeweils mit einer der
   `MESSAGES`.
 - Das Lesen braucht dieselben Abfragen, wie viele Besprechungen und Teilnehmende es auch gibt: die Liste eine, eine
-  Besprechung vier, eine fünfte für die Gäste, wenn eine Leitung fragt, und eine weitere für die Aufnahme, wenn
-  die Besprechung eine erlaubt. Ihre Aufnahmen brauchen drei mehr, mit ihren Spuren und wessen sie sind, und die Liste
+  Besprechung vier, eine fünfte für die Gäste, wenn eine Leitung fragt, eine weitere für die Aufnahme, wenn die
+  Besprechung eine erlaubt, und noch eine dafür, was die Aufnahmen den Lesenden gefragt haben, wenn aufgenommen
+  wurde. Ihre Aufnahmen brauchen drei mehr, mit ihren Spuren und wessen sie sind, und die Liste
   aller Aufnahmen vier, mit den Titeln der Besprechungen. Ihre Mitschriften brauchen drei, mit ihren Sprechenden und
   dem, was noch wartet.
 

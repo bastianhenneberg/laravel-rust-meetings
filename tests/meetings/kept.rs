@@ -9,9 +9,10 @@ use laravel::queue;
 use laravel::storage::{self, FakeDisk};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    ConsentKind, MeetingAbility, MeetingAccount, PruneRecordings, RecordingAccessed, RecordingDeleted, RecordingId,
-    StoreRecordings, SweepRecordings, TrackLost, stop_recording, withdraw_consent,
+    ConsentKind, MeetingAbility, MeetingAccount, NewMeeting, PruneRecordings, RecordingAccessed, RecordingDeleted,
+    RecordingId, StoreRecordings, SweepRecordings, TrackLost, meeting, schedule, stop_recording, withdraw_consent,
 };
 use serde_json::json;
 
@@ -256,6 +257,38 @@ async fn the_meeting_says_whom_its_recording_asked(app: Application) -> laravel:
     kept.deletes(&app, Some(&kept.scene.ada)).await.assert_no_content();
 
     assert_eq!(asked(&kept.scene.ada).await?, (false, false));
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_recording_asks_nothing_in_another_meeting(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let ada = &kept.scene.ada;
+    let next = NewMeeting::titled(Title::parse("Next")?)
+        .with_members([kept.scene.grace.member()])
+        .allowing_recording();
+    let next = schedule(ada.member(), next).await?.id;
+    db::table("meeting_recordings")
+        .insert(values! {
+            meeting_id: next,
+            state: "ended",
+            asks_sound: true,
+            started_by_kind: "person",
+            started_by_id: ada.id,
+            started_at: laravel::time::Timestamp::now(),
+            ended_at: laravel::time::Timestamp::now(),
+        })
+        .await?;
+
+    let present = meeting(next, ada).await?;
+
+    assert_eq!(
+        (present.asked_recording, present.asked_transcript),
+        (false, false),
+        "Ada was in the room of the first"
+    );
     Ok(())
 }
 

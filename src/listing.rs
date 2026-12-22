@@ -121,7 +121,7 @@ pub async fn ringing_for(member: Member) -> laravel::Result<Option<Meeting>> {
 }
 
 /// The meeting `id` as `viewer`, who takes part in it, sees it: four queries, one more for a
-/// host's guests, and two for the recordings of a meeting that allows them.
+/// host's guests, one for the recording of a meeting that allows one, and one more when it was recorded.
 ///
 /// # Errors
 ///
@@ -141,10 +141,15 @@ pub async fn meeting(id: MeetingId, viewer: &impl MeetingAccount) -> laravel::Re
         .await?;
     let hosts = own.role == Role::Host || viewer.may(MeetingAbility::Moderate).await?;
     let guests = if hosts { Some(guests_in(&row).await?) } else { None };
-    let (recording, asked) = if row.allows_recording {
-        (latest_in(id).await?, asked_of(id, viewer.member()).await?)
+    let recording = if row.allows_recording {
+        latest_in(id).await?
     } else {
-        (None, Vec::new())
+        None
+    };
+    let asked = if recording.is_some() {
+        asked_of(id, viewer.member()).await?
+    } else {
+        Vec::new()
     };
     let was_asked = |kind| asked.iter().any(|records| records.asks(kind));
     let answers = answers_in(id).await?;

@@ -4,8 +4,9 @@
 use std::sync::{Arc, Mutex};
 
 use laravel::broadcast;
-use laravel::db;
+use laravel::db::{self, values};
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{MeetingAccount, NewMeeting, Shelf, join, meeting, meetings_of, schedule};
 
@@ -49,23 +50,39 @@ async fn reading_takes_the_same_statements_for_many_meetings_and_participants(
         last = Some(schedule(ada.member(), review).await?.id);
     }
     let last = last.unwrap();
+    let review = NewMeeting::titled(Title::parse("Recordable")?).allowing_recording();
+    let recordable = schedule(ada.member(), review).await?.id;
     let review = NewMeeting::titled(Title::parse("Recorded")?).allowing_recording();
     let recorded = schedule(ada.member(), review).await?.id;
+    db::table("meeting_recordings")
+        .insert(values! {
+            meeting_id: recorded,
+            state: "ended",
+            asks_sound: true,
+            started_by_kind: "person",
+            started_by_id: ada.id,
+            started_at: Timestamp::now(),
+            ended_at: Timestamp::now(),
+        })
+        .await?;
     let statements = recording();
 
     let listed = meetings_of(ada.member(), Shelf::Open, None).await?;
     let listing = taken(&statements);
     let present = meeting(last, &ada).await?;
     let showing = taken(&statements);
+    meeting(recordable, &ada).await?;
+    let showing_a_recordable_one = taken(&statements);
     meeting(recorded, &ada).await?;
     let showing_a_recorded_one = taken(&statements);
     join(last, &ada).await?;
     let joining = taken(&statements);
 
-    assert_eq!(listed.len(), 31);
+    assert_eq!(listed.len(), 32);
     assert_eq!(present.participants.len(), 51);
     assert_eq!(listing, 1);
     assert_eq!(showing, 5);
+    assert_eq!(showing_a_recordable_one, 6);
     assert_eq!(showing_a_recorded_one, 7);
     assert!(
         joining <= 6,
