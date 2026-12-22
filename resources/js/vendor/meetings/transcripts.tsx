@@ -114,10 +114,6 @@ export function KeptTranscripts({
         new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(at));
     const day = (at: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(new Date(at));
 
-    if (transcripts.length === 0) {
-        return <p className="text-sm text-muted-foreground">{t('meetings.transcript.none_to_read')}</p>;
-    }
-
     const remove = async () => {
         const transcript = deleting;
         setDeleting(null);

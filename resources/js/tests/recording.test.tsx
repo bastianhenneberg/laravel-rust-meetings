@@ -2,7 +2,12 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { type MeetingPresent, type MeetingTranscript, type PageProps } from '@/wayfinder/pages';
+import {
+    type MeetingKeptRecording,
+    type MeetingPresent,
+    type MeetingTranscript,
+    type PageProps,
+} from '@/wayfinder/pages';
 
 import Guest from '../pages/vendor/meetings/Guest';
 import Index from '../pages/vendor/meetings/Index';
@@ -474,7 +479,7 @@ describe.each(['de', 'en'])('what a meeting says of the reader’s answers in %s
             can_transcribe: true,
             ...more,
         }) as PageProps<'vendor/meetings/Show'>;
-    const shown = (key: MessageKey) => screen.queryByText(text(locale, key)) !== null;
+    const shown = (key: MessageKey) => screen.queryAllByText(text(locale, key)).length > 0;
     const said = () =>
         (
             [
@@ -490,6 +495,8 @@ describe.each(['de', 'en'])('what a meeting says of the reader’s answers in %s
                 'meetings.transcript.withdrawn',
                 'meetings.transcript.unanswered',
                 'meetings.transcript.title',
+                'meetings.kept.title',
+                'meetings.loading',
             ] as const
         ).filter(shown);
 
@@ -500,7 +507,6 @@ describe.each(['de', 'en'])('what a meeting says of the reader’s answers in %s
             'meetings.show.recording',
             'meetings.recording.question',
             'meetings.transcript.question',
-            'meetings.transcript.title',
         ]);
 
         rerender(<Show {...page({}, { can_transcribe: false })} />);
@@ -524,18 +530,10 @@ describe.each(['de', 'en'])('what a meeting says of the reader’s answers in %s
 
     it.each([
         [{ asked_recording: true }, ['meetings.show.recording', 'meetings.recording.unanswered']],
-        [
-            { asked_transcript: true },
-            ['meetings.show.recording', 'meetings.transcript.unanswered', 'meetings.transcript.title'],
-        ],
+        [{ asked_transcript: true }, ['meetings.show.recording', 'meetings.transcript.unanswered']],
         [
             { asked_recording: true, asked_transcript: true },
-            [
-                'meetings.show.recording',
-                'meetings.recording.unanswered',
-                'meetings.transcript.unanswered',
-                'meetings.transcript.title',
-            ],
+            ['meetings.show.recording', 'meetings.recording.unanswered', 'meetings.transcript.unanswered'],
         ],
     ])('says what was asked in the room and left open: %o', (asked, expected) => {
         inLocale(locale);
@@ -554,7 +552,6 @@ describe.each(['de', 'en'])('what a meeting says of the reader’s answers in %s
                 'meetings.show.recording',
                 `meetings.recording.${answer}`,
                 `meetings.transcript.${answer}`,
-                'meetings.transcript.title',
             ]);
         },
     );
@@ -565,6 +562,53 @@ describe.each(['de', 'en'])('what a meeting says of the reader’s answers in %s
 
         expect(said()).toEqual(['meetings.transcript.title']);
     });
+
+    const recorded = {
+        id: 3,
+        state: 'ended',
+        records: 'sound_and_transcript',
+        started_by: ada,
+        started_at: '2026-12-16T09:05:00Z',
+        ended_at: '2026-12-16T09:47:12Z',
+    } as MeetingPresent['recording'];
+    const kept: MeetingKeptRecording = {
+        id: 3,
+        meeting_id: 5,
+        started_at: '2026-12-16T09:05:00Z',
+        ended_at: '2026-12-16T09:47:12Z',
+        duration_ms: 2_532_000,
+        state: 'ready',
+        missing_parts: false,
+        recorded: ['p:1'],
+        deleted_at: '2027-01-15T09:47:12Z',
+        can_manage: false,
+    };
+
+    it.each(['host', 'member'] as const)(
+        'shows the lists of recordings and transcripts to a %s only with something in them',
+        (role) => {
+            inLocale(locale);
+            const shows = (recording: MeetingPresent['recording'], lists: Partial<PageProps<'vendor/meetings/Show'>>) =>
+                ({
+                    ...page({}, lists),
+                    present: recordable(role, { meeting: over, recording }),
+                }) as PageProps<'vendor/meetings/Show'>;
+            const { rerender } = render(<Show {...shows(null, { recordings: undefined, transcripts: undefined })} />);
+            expect(said()).toEqual([]);
+
+            rerender(<Show {...shows(recorded, { recordings: undefined, transcripts: undefined })} />);
+            expect(said()).toEqual(['meetings.transcript.title', 'meetings.kept.title', 'meetings.loading']);
+
+            rerender(<Show {...shows(recorded, { recordings: [], transcripts: [] })} />);
+            expect(said()).toEqual([]);
+
+            rerender(<Show {...shows(recorded, { recordings: [kept], transcripts: [] })} />);
+            expect(said()).toEqual(['meetings.kept.title']);
+
+            rerender(<Show {...shows(null, { recordings: [], transcripts: [transcript] })} />);
+            expect(said()).toEqual(['meetings.transcript.title']);
+        },
+    );
 
     it.each(['decline', 'leave open'])(
         'says nothing to a guest after the room of a recording they did not agree to: %s',

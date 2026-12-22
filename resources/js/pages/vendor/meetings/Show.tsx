@@ -73,6 +73,10 @@ export default function Show({
     const showsRecording = !ended || present.recording_answer !== null || present.asked_recording;
     const showsTranscript =
         (!ended && can_transcribe) || present.transcript_answer !== null || present.asked_transcript;
+    // The lists come after the page: while they load, a meeting that was recorded keeps their place; once here, an
+    // empty one goes.
+    const showsList = (kept: unknown[] | undefined) =>
+        kept === undefined ? present.recording !== null : kept.length > 0;
     const attendeeName = (attendee: string) =>
         attendee.startsWith('g:')
             ? (guests?.find((guest) => `g:${guest.id}` === attendee)?.name ?? t('meetings.guest'))
@@ -184,7 +188,7 @@ export default function Show({
                     </div>
                 </Section>
             )}
-            {meeting.allows_recording && (
+            {meeting.allows_recording && showsList(recordings) && (
                 <Section title={t('meetings.kept.title')} description={t('meetings.kept.description')}>
                     {recordings === undefined ? (
                         <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>
@@ -199,7 +203,7 @@ export default function Show({
                     )}
                 </Section>
             )}
-            {meeting.allows_recording && (showsTranscript || (transcripts?.length ?? 0) > 0) && (
+            {meeting.allows_recording && showsList(transcripts) && (
                 <Section title={t('meetings.transcript.title')} description={t('meetings.transcript.description')}>
                     {transcripts === undefined ? (
                         <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>

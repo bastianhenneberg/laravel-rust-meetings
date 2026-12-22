@@ -46,6 +46,14 @@ const ready: MeetingKeptRecording = {
 function showProps(recordings: MeetingKeptRecording[] | undefined, role: 'host' | 'member' = 'host') {
     const change: Partial<MeetingPresent> = {
         meeting: meeting(5, { allows_recording: true }),
+        recording: {
+            id: 3,
+            state: 'ended',
+            records: 'sound',
+            started_by: ada,
+            started_at: '2026-12-16T09:05:00Z',
+            ended_at: '2026-12-16T09:47:12Z',
+        } as MeetingPresent['recording'],
         guests:
             role === 'host'
                 ? [
@@ -114,10 +122,10 @@ describe.each(['de', 'en'])('the recordings of a meeting in %s', (locale) => {
     it('says what is still running, being processed, kept of nobody, or lost in part, and waits for the list', () => {
         inLocale(locale);
         const { rerender } = render(<Show {...showProps(undefined)} />);
-        expect(screen.getByText(text(locale, 'meetings.loading'))).toBeTruthy();
+        expect(screen.getAllByText(text(locale, 'meetings.loading'))).not.toHaveLength(0);
 
         rerender(<Show {...showProps([])} />);
-        expect(screen.getByText(text(locale, 'meetings.kept.none_to_hear'))).toBeTruthy();
+        expect(screen.queryByRole('heading', { name: text(locale, 'meetings.kept.title') })).toBeNull();
 
         rerender(
             <Show

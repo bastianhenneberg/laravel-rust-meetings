@@ -195,7 +195,6 @@ const en = {
     'meetings.transcript.search_all': 'Search all transcripts',
     'meetings.transcript.nothing_found': 'No line has these words.',
     'meetings.transcript.no_lines': 'Nothing has been written down yet.',
-    'meetings.transcript.none_to_read': 'There is no transcript here that you may read.',
     'meetings.transcript.none': 'There are no transcripts that you may read.',
     'meetings.transcript.delete': 'Delete transcript',
     'meetings.transcript.delete_confirm': 'The transcript of :when and all its lines are deleted for good.',
@@ -208,7 +207,6 @@ const en = {
     'meetings.kept.description':
         'The sound of each recording, mixed from everyone who agreed. Who was in the room while it ran may listen to it; hosts download and delete it.',
     'meetings.kept.none': 'Nothing has been recorded yet.',
-    'meetings.kept.none_to_hear': 'There is no recording here that you may listen to.',
     'meetings.kept.states.recording': 'Running',
     'meetings.kept.states.processing': 'Being processed',
     'meetings.kept.states.ready': 'Ready',
@@ -490,7 +488,6 @@ const de: Record<MessageKey, string> = {
     'meetings.transcript.search_all': 'Alle Mitschriften durchsuchen',
     'meetings.transcript.nothing_found': 'Keine Zeile enthält diese Wörter.',
     'meetings.transcript.no_lines': 'Noch ist nichts aufgeschrieben.',
-    'meetings.transcript.none_to_read': 'Hier gibt es keine Mitschrift, die Sie lesen dürfen.',
     'meetings.transcript.none': 'Es gibt keine Mitschriften, die Sie lesen dürfen.',
     'meetings.transcript.delete': 'Mitschrift löschen',
     'meetings.transcript.delete_confirm': 'Die Mitschrift vom :when wird mit allen Zeilen endgültig gelöscht.',
@@ -503,7 +500,6 @@ const de: Record<MessageKey, string> = {
     'meetings.kept.description':
         'Der Ton jeder Aufnahme, gemischt aus allen, die zugestimmt haben. Wer während der Aufnahme im Raum war, darf sie anhören; die Leitung lädt sie herunter und löscht sie.',
     'meetings.kept.none': 'Noch nichts aufgenommen.',
-    'meetings.kept.none_to_hear': 'Hier gibt es keine Aufnahme, die Sie anhören dürfen.',
     'meetings.kept.states.recording': 'Läuft',
     'meetings.kept.states.processing': 'Wird verarbeitet',
     'meetings.kept.states.ready': 'Bereit',
