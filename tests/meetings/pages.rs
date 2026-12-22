@@ -472,7 +472,7 @@ async fn the_meeting_page_lists_what_the_reader_may_hear_after_the_page(app: App
         .etc();
     assert_eq!(
         listing,
-        6 + 3 + 1,
+        7 + 3 + 1,
         "the page's own, the recordings with their tracks and consents, and the transcripts"
     );
     Ok(())

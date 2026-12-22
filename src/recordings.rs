@@ -28,7 +28,7 @@ use crate::locking::{ATTEMPTS, locked, now, still_running};
 use crate::media::{Capture, CaptureId, CaptureState, Media, Microphone, Recorded, RoomName, RoomNotice};
 use crate::messages::{MEETING_NOT_STARTED, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, TRANSCRIPTS_NOT_SET_UP};
 use crate::refused::{not_now, refused};
-use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
+use crate::rows::{MeetingRow, MemberKind, columns_of, is_member, member_from};
 use crate::storing::{StoreRecordings, TRACK_TOKEN, meetings_with_late_files, to_forget};
 use crate::transcribing::{self, TranscriptState};
 use crate::transcripts;
@@ -472,6 +472,29 @@ pub(crate) async fn latest_in(id: MeetingId) -> laravel::Result<Option<Recording
         .first()
         .await?;
     Ok(row.map(RecordingRow::into_recording))
+}
+
+/// What each recording of the meeting `id` that `member` was in the room for asked them: they were asked whether they
+/// may be recorded, or written down, only while such a recording ran.
+pub(crate) async fn asked_of(id: MeetingId, member: Member) -> laravel::Result<Vec<Records>> {
+    #[derive(FromRow)]
+    struct AsksRow {
+        asks_sound: bool,
+        asks_transcript: bool,
+    }
+    let listened = db::table("meeting_recording_listeners")
+        .select(["recording_id"])
+        .filter(is_member(member, "member")?);
+    let rows: Vec<AsksRow> = db::table("meeting_recordings")
+        .select(["asks_sound", "asks_transcript"])
+        .filter(col("meeting_id").eq(id))
+        .filter(col("id").is_in(listened))
+        .get()
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| Records::from_columns(row.asks_sound, row.asks_transcript))
+        .collect())
 }
 
 async fn running_in(id: MeetingId) -> laravel::Result<Option<RecordingRow>> {

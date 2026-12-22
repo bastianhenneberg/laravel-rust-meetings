@@ -11,7 +11,7 @@ use crate::consents::{answer_of, answers_in, given};
 use crate::creating::RING_SECONDS;
 use crate::guests::guests_in;
 use crate::locking::now;
-use crate::recordings::latest_in;
+use crate::recordings::{asked_of, latest_in};
 use crate::rows::{MeetingRow, ParticipantRow, is_member};
 use crate::{
     Attendee, CallState, Consent, ConsentAnswer, ConsentKind, Guest, Meeting, MeetingAbility, MeetingAccount,
@@ -58,6 +58,12 @@ pub struct Present {
     pub recording_answer: Option<ConsentAnswer>,
     /// What the viewer answered when asked whether their words may be written down; nothing while they haven't.
     pub transcript_answer: Option<ConsentAnswer>,
+    /// Whether the viewer was asked whether they may be recorded: they were in the room while a recording of the sound
+    /// ran. Who wasn't, was never asked, and the meeting says nothing to them of an answer they didn't give.
+    pub asked_recording: bool,
+    /// Whether the viewer was asked whether their words may be written down: they were in the room while a recording
+    /// that writes them down ran.
+    pub asked_transcript: bool,
     /// The meeting's latest recording, running or over, when it allows recording.
     pub recording: Option<Recording>,
 }
@@ -115,7 +121,7 @@ pub async fn ringing_for(member: Member) -> laravel::Result<Option<Meeting>> {
 }
 
 /// The meeting `id` as `viewer`, who takes part in it, sees it: four queries, one more for a
-/// host's guests, and one for the recording of a meeting that allows it.
+/// host's guests, and two for the recordings of a meeting that allows them.
 ///
 /// # Errors
 ///
@@ -135,11 +141,12 @@ pub async fn meeting(id: MeetingId, viewer: &impl MeetingAccount) -> laravel::Re
         .await?;
     let hosts = own.role == Role::Host || viewer.may(MeetingAbility::Moderate).await?;
     let guests = if hosts { Some(guests_in(&row).await?) } else { None };
-    let recording = if row.allows_recording {
-        latest_in(id).await?
+    let (recording, asked) = if row.allows_recording {
+        (latest_in(id).await?, asked_of(id, viewer.member()).await?)
     } else {
-        None
+        (None, Vec::new())
     };
+    let was_asked = |kind| asked.iter().any(|records| records.asks(kind));
     let answers = answers_in(id).await?;
     Ok(Present {
         role: own.role,
@@ -147,6 +154,8 @@ pub async fn meeting(id: MeetingId, viewer: &impl MeetingAccount) -> laravel::Re
         guests,
         recording_answer: answer_of(&answers, Attendee::Member(viewer.member()), ConsentKind::Recording),
         transcript_answer: answer_of(&answers, Attendee::Member(viewer.member()), ConsentKind::Transcript),
+        asked_recording: was_asked(ConsentKind::Recording),
+        asked_transcript: was_asked(ConsentKind::Transcript),
         consents: given(&answers),
         recording,
         meeting: row.into_meeting()?,

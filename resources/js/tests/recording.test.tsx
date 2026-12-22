@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { type MeetingPresent, type PageProps } from '@/wayfinder/pages';
+import { type MeetingPresent, type MeetingTranscript, type PageProps } from '@/wayfinder/pages';
 
 import Guest from '../pages/vendor/meetings/Guest';
 import Index from '../pages/vendor/meetings/Index';
@@ -447,4 +447,164 @@ describe('what the server writes into the room', () => {
     ])('reads %s as %j', (metadata, recorded) => {
         expect(recordedIn(metadata)).toEqual(recorded);
     });
+});
+
+// What the meeting says afterwards of the reader's answers: only what they answered, or were asked in the room and left
+// open; of what nobody asked them, nothing.
+describe.each(['de', 'en'])('what a meeting says of the reader’s answers in %s', (locale) => {
+    const over = meeting(5, { allows_recording: true, ended_at: '2026-12-16T10:00:00Z' });
+    const transcript: MeetingTranscript = {
+        id: 9,
+        meeting_id: 5,
+        started_at: '2026-12-16T09:05:00Z',
+        ended_at: '2026-12-16T09:47:12Z',
+        state: 'ready',
+        waiting_parts: 0,
+        missing_parts: 0,
+        speakers: [{ id: 1, name: 'Ada' }],
+        deleted_at: '2027-12-16T09:47:12Z',
+        can_manage: true,
+    };
+    const button = (key: MessageKey) => screen.getByRole('button', { name: text(locale, key) });
+    const page = (change: Partial<MeetingPresent>, more: Partial<PageProps<'vendor/meetings/Show'>> = {}) =>
+        ({
+            ...showProps(change),
+            recordings: [],
+            transcripts: [],
+            can_transcribe: true,
+            ...more,
+        }) as PageProps<'vendor/meetings/Show'>;
+    const shown = (key: MessageKey) => screen.queryByText(text(locale, key)) !== null;
+    const said = () =>
+        (
+            [
+                'meetings.show.recording',
+                'meetings.recording.question',
+                'meetings.recording.given',
+                'meetings.recording.declined',
+                'meetings.recording.withdrawn',
+                'meetings.recording.unanswered',
+                'meetings.transcript.question',
+                'meetings.transcript.given',
+                'meetings.transcript.declined',
+                'meetings.transcript.withdrawn',
+                'meetings.transcript.unanswered',
+                'meetings.transcript.title',
+            ] as const
+        ).filter(shown);
+
+    it('asks ahead before the end, about the transcript only where the application writes down', () => {
+        inLocale(locale);
+        const { rerender } = render(<Show {...page({})} />);
+        expect(said()).toEqual([
+            'meetings.show.recording',
+            'meetings.recording.question',
+            'meetings.transcript.question',
+            'meetings.transcript.title',
+        ]);
+
+        rerender(<Show {...page({}, { can_transcribe: false })} />);
+        expect(said()).toEqual(['meetings.show.recording', 'meetings.recording.question']);
+    });
+
+    it('says nothing after the end of what nobody asked, and leaves out the sections then empty', () => {
+        inLocale(locale);
+        render(<Show {...page({ meeting: over })} />);
+
+        expect(said()).toEqual([]);
+    });
+
+    it('says nothing of a transcript after a recording of the sound alone', () => {
+        inLocale(locale);
+        render(<Show {...page({ meeting: over, recording_answer: 'given', asked_recording: true })} />);
+
+        expect(said()).toEqual(['meetings.show.recording', 'meetings.recording.given']);
+        expect(button('meetings.recording.withdraw')).toBeTruthy();
+    });
+
+    it.each([
+        [{ asked_recording: true }, ['meetings.show.recording', 'meetings.recording.unanswered']],
+        [
+            { asked_transcript: true },
+            ['meetings.show.recording', 'meetings.transcript.unanswered', 'meetings.transcript.title'],
+        ],
+        [
+            { asked_recording: true, asked_transcript: true },
+            [
+                'meetings.show.recording',
+                'meetings.recording.unanswered',
+                'meetings.transcript.unanswered',
+                'meetings.transcript.title',
+            ],
+        ],
+    ])('says what was asked in the room and left open: %o', (asked, expected) => {
+        inLocale(locale);
+        render(<Show {...page({ meeting: over, ...asked })} />);
+
+        expect(said()).toEqual(expected);
+    });
+
+    it.each(['given', 'declined', 'withdrawn'] as const)(
+        'says what the reader answered ahead, %s, whether or not anything ran',
+        (answer) => {
+            inLocale(locale);
+            render(<Show {...page({ meeting: over, recording_answer: answer, transcript_answer: answer })} />);
+
+            expect(said()).toEqual([
+                'meetings.show.recording',
+                `meetings.recording.${answer}`,
+                `meetings.transcript.${answer}`,
+                'meetings.transcript.title',
+            ]);
+        },
+    );
+
+    it('lists the transcripts the reader may read, even when nothing is said of an answer', () => {
+        inLocale(locale);
+        render(<Show {...page({ meeting: over }, { transcripts: [transcript] })} />);
+
+        expect(said()).toEqual(['meetings.transcript.title']);
+    });
+
+    it.each(['decline', 'leave open'])(
+        'says nothing to a guest after the room of a recording they did not agree to: %s',
+        async (how) => {
+            inLocale(locale);
+            const own = { state_url: '/state?s', token_url: '/token?s', consents_url: '/consents?s' };
+            serve((request) => {
+                if (request.url === '/link') {
+                    return { status: 201, body: { guest: { id: 7, name: 'Charles', state: 'admitted' }, ...own } };
+                }
+                return request.url === own.state_url
+                    ? { status: 200, body: { state: 'ended' } }
+                    : { status: 200, body: { ...joined, attendee: 'g:7' } };
+            });
+            render(
+                <Guest
+                    meeting={{ title: 'Review', allows_recording: true, can_transcribe: true }}
+                    arrive_url="/link"
+                    closed={null}
+                    privacy_notice_url={null}
+                />,
+            );
+            await userEvent.type(screen.getByLabelText(text(locale, 'meetings.lobby.name')), 'Charles');
+            await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent_without_notice')));
+            await userEvent.click(button('meetings.lobby.ask'));
+            await connected();
+            act(() => FakeRoom.last.record([], false, 'sound_and_transcript'));
+            if (how === 'decline') {
+                for (const group of screen.getAllByRole('group')) {
+                    await userEvent.click(
+                        within(group).getByRole('button', { name: text(locale, 'meetings.recording.decline') }),
+                    );
+                }
+                expect(shown('meetings.recording.declined')).toBe(true);
+            }
+
+            await act(async () => FakeRoom.last.emit('disconnected', DisconnectReason.ROOM_DELETED));
+            await screen.findByText(text(locale, 'meetings.lobby.ended'));
+
+            expect(said()).toEqual([]);
+        },
+    );
 });

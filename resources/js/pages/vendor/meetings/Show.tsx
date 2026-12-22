@@ -68,8 +68,11 @@ export default function Show({
     const reload = () => router.reload({ only: ['present', 'people'] });
     const reloadRecordings = () => router.reload({ only: ['recordings', 'present'] });
     const reloadTranscripts = () => router.reload({ only: ['transcripts', 'present'] });
-    // Who was asked about a transcript keeps the answer here, also once the application has no transcriber any more.
-    const asksTranscript = can_transcribe || present.transcript_answer !== null;
+    // Before the end the reader may answer ahead; after it, the meeting speaks only of what they answered or were asked
+    // in the room, also once the application has no transcriber any more.
+    const showsRecording = !ended || present.recording_answer !== null || present.asked_recording;
+    const showsTranscript =
+        (!ended && can_transcribe) || present.transcript_answer !== null || present.asked_transcript;
     const attendeeName = (attendee: string) =>
         attendee.startsWith('g:')
             ? (guests?.find((guest) => `g:${guest.id}` === attendee)?.name ?? t('meetings.guest'))
@@ -153,19 +156,21 @@ export default function Show({
                     onChanged={reload}
                 />
             </Section>
-            {meeting.allows_recording && (
+            {meeting.allows_recording && (showsRecording || showsTranscript) && (
                 <Section title={t('meetings.show.recording')} description={t('meetings.show.recording_description')}>
                     <div className="grid gap-4">
-                        <RecordingAnswer
-                            over={ended}
-                            consent={{
-                                kind: 'recording',
-                                answer: present.recording_answer,
-                                onAnswer: answers(api, present, 'recording', reload),
-                                privacyNoticeUrl: privacy_notice_url,
-                            }}
-                        />
-                        {asksTranscript && (
+                        {showsRecording && (
+                            <RecordingAnswer
+                                over={ended}
+                                consent={{
+                                    kind: 'recording',
+                                    answer: present.recording_answer,
+                                    onAnswer: answers(api, present, 'recording', reload),
+                                    privacyNoticeUrl: privacy_notice_url,
+                                }}
+                            />
+                        )}
+                        {showsTranscript && (
                             <RecordingAnswer
                                 over={ended}
                                 consent={{
@@ -194,7 +199,7 @@ export default function Show({
                     )}
                 </Section>
             )}
-            {meeting.allows_recording && (asksTranscript || (transcripts?.length ?? 0) > 0) && (
+            {meeting.allows_recording && (showsTranscript || (transcripts?.length ?? 0) > 0) && (
                 <Section title={t('meetings.transcript.title')} description={t('meetings.transcript.description')}>
                     {transcripts === undefined ? (
                         <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>

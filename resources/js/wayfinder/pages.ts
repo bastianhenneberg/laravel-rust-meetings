@@ -847,6 +847,16 @@ recording_answer: MeetingConsentAnswer | null,
  */
 transcript_answer: MeetingConsentAnswer | null, 
 /**
+ * Whether the viewer was asked whether they may be recorded: they were in the room while a recording of the sound
+ * ran. Who wasn't, was never asked, and the meeting says nothing to them of an answer they didn't give.
+ */
+asked_recording: boolean, 
+/**
+ * Whether the viewer was asked whether their words may be written down: they were in the room while a recording
+ * that writes them down ran.
+ */
+asked_transcript: boolean, 
+/**
  * The meeting's latest recording, running or over, when it allows recording.
  */
 recording: MeetingRecording | null, };

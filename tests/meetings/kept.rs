@@ -227,6 +227,38 @@ async fn who_was_in_the_room_while_it_ran_listens_and_nobody_else(app: Applicati
     Ok(())
 }
 
+// A recording asks only who is in the room while it runs, and only for what it keeps; the meeting says so to each, and
+// once the recording is deleted, nothing of it is left to say anything about.
+#[laravel::test(app = crate::web::create_app)]
+async fn the_meeting_says_whom_its_recording_asked(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let asked = async |user: &User| -> laravel::Result<(bool, bool)> {
+        let json = app
+            .get(format!("/meetings/{}", kept.scene.id))
+            .acting_as(user)
+            .header("accept", "application/json")
+            .await
+            .assert_ok()
+            .json();
+        Ok((
+            json["asked_recording"].as_bool().unwrap(),
+            json["asked_transcript"].as_bool().unwrap(),
+        ))
+    };
+
+    assert_eq!(asked(&kept.scene.ada).await?, (true, false));
+    assert_eq!(asked(&kept.scene.grace).await?, (true, false));
+    assert_eq!(asked(&kept.scene.alan).await?, (false, false), "left before it ran");
+    assert_eq!(asked(&kept.lin).await?, (false, false), "never came");
+
+    kept.deletes(&app, Some(&kept.scene.ada)).await.assert_no_content();
+
+    assert_eq!(asked(&kept.scene.ada).await?, (false, false));
+    Ok(())
+}
+
 #[laravel::test(app = crate::web::create_app)]
 async fn who_comes_in_while_it_runs_listens_too(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();

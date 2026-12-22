@@ -14,8 +14,8 @@ use laravel_rust_meetings::{
     Attendee, ConsentKind, ForgetMember, GuestId, MeetingAbility, MeetingAccount, PruneTranscripts, RecordingStarted,
     RecordingUnavailable, Records, StoreRecordings, SweepRecordings, TranscribeTrack, TranscriptAccessed,
     TranscriptDeleted, TranscriptId, TranscriptLinesDeleted, TranscriptPartFailed, TranscriptReady, all_transcripts,
-    give_consent, read_transcript, remove, search_transcripts, start_recording, stop_recording, transcript_text,
-    transcripts_of, withdraw_consent,
+    give_consent, meeting, read_transcript, remove, search_transcripts, start_recording, stop_recording,
+    transcript_text, transcripts_of, withdraw_consent,
 };
 use serde_json::json;
 
@@ -1531,6 +1531,35 @@ async fn a_guest_consents_to_the_transcript_in_the_lobby_apart_from_the_recordin
         .pluck("kind")
         .await?;
     assert_eq!(kinds, ["transcript"]);
+    Ok(())
+}
+
+// A recording that only writes down asks who is in the room about the transcript and nothing about the sound; who
+// comes in later is asked too, and who never comes isn't.
+#[laravel::test(app = crate::web::create_app)]
+async fn the_meeting_says_whom_a_transcript_asked(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let asked = async |user: &User| -> laravel::Result<(bool, bool)> {
+        let present = meeting(scene.id, user).await?;
+        Ok((present.asked_recording, present.asked_transcript))
+    };
+    let comes = async |user: &User| {
+        report(&app, &format!("joined {} p:{}", scene.room, user.id))
+            .await
+            .assert_no_content();
+    };
+    comes(&scene.ada).await;
+    assert_eq!(asked(&scene.ada).await?, (false, false), "nothing ran yet");
+
+    start_recording(scene.id, &scene.ada, Records::Transcript).await?;
+    comes(&scene.grace).await;
+    stop_recording(scene.id, &scene.ada).await?;
+
+    assert_eq!(asked(&scene.ada).await?, (false, true));
+    assert_eq!(asked(&scene.grace).await?, (false, true), "came in while it ran");
+    assert_eq!(asked(&scene.alan).await?, (false, false), "never came");
     Ok(())
 }
 
