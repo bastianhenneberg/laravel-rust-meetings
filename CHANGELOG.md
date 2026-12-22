@@ -4,6 +4,24 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.8.2 – 2026-12-22
+
+### Added
+
+- `MeetingPresent::asked_recording` and `asked_transcript`: whether the viewer was in the room while a recording asked
+  them whether they may be recorded, or their words written down. One more query for a meeting that was recorded.
+
+### Fixed
+
+- After a meeting ended, its page speaks of the reader's answer about the sound or the transcript only when they gave
+  one or were asked in the room and left it open, and leaves out the sections that would then be empty. Before, after a
+  recording of the sound alone it said “Nothing you said was written down: you didn’t agree to it.”, and of a meeting
+  that was never recorded “You weren’t recorded: you didn’t agree to it.”, though nobody had asked them.
+- A meeting's page shows its lists of recordings and transcripts only with something in them; while they load, a
+  meeting that was recorded keeps their place. Before, a meeting that allowed recording showed both empty, with “There
+  is no recording here that you may listen to.” and “There is no transcript here that you may read.”; the two texts
+  (`meetings.kept.none_to_hear`, `meetings.transcript.none_to_read`) are gone with them.
+
 ## 0.8.1 – 2026-12-21
 
 ### Added
