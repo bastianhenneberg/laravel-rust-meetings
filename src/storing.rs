@@ -285,10 +285,7 @@ async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
         .filter(col("meeting_id").eq(id));
     db::table("meeting_recording_tracks")
         .filter(col("recording_id").is_in(recordings))
-        .filter(
-            col("state").is_in(TAKEN_FROM)
-                | (to_forget() & col("state").is_in([TrackState::Stored, TrackState::Failed, TrackState::Lost])),
-        )
+        .filter(col("state").is_in(TAKEN_FROM) | (to_forget() & col("state").is_in(TrackState::CLOSED)))
         .order_by(col("id").asc())
         .get()
         .await

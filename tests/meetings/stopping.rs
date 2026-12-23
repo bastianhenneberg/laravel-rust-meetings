@@ -543,3 +543,62 @@ async fn draining_fails_while_the_media_server_records_on(app: Application) -> l
     assert_eq!(scene.recorded(), ["grace"]);
     Ok(())
 }
+
+/// Grace is recorded, the worker died before it kept the media server's answer, and `after` that the recording stops.
+/// What records her.
+async fn stopped_unanswered(app: &Application, scene: &Scene, after: laravel::time::Span) -> laravel::Result<Capture> {
+    app.freeze_time();
+    let grace = attending(&scene.grace);
+    scene.microphone(grace, "grace");
+    scene.consents(grace).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
+    scene.sync(app).await;
+    db::table("meeting_recording_tracks")
+        .filter(col("open_track_id").is_not_null())
+        .update(values! { state: "starting", capture_id: None::<String>, started_at: None::<Timestamp> })
+        .await?;
+    app.travel(after);
+    stop_recording(scene.id, &scene.ada).await?;
+    Ok(in_room(&scene.room, |room| room.captures[0].clone()))
+}
+
+async fn broken_off(app: &Application, scene: &Scene, capture: &Capture) {
+    let (id, track) = (capture.id.as_str(), capture.track.as_str());
+    report(app, &format!("broken {} {id} {track}", scene.room))
+        .await
+        .assert_no_content();
+}
+
+/// Nobody knew for three minutes that it was recorded: broken off after the stop, those three minutes are missing.
+#[laravel::test(app = web::create_app)]
+async fn a_track_whose_answer_got_lost_and_that_ran_for_minutes_is_missing(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let capture = stopped_unanswered(&app, &scene, 3.minutes()).await?;
+    scene.sync(&app).await;
+    assert_eq!(states().await?, ["ended"]);
+
+    broken_off(&app, &scene, &capture).await;
+
+    assert_eq!(states().await?, ["failed"]);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_track_reported_broken_off_before_its_answer_counts_from_its_request(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let soon = Scene::new().await?;
+    let capture = stopped_unanswered(&app, &soon, 200.milliseconds()).await?;
+    broken_off(&app, &soon, &capture).await;
+    assert_eq!(states().await?, ["empty"]);
+
+    let late = Scene::new().await?;
+    let capture = stopped_unanswered(&app, &late, 3.minutes()).await?;
+    broken_off(&app, &late, &capture).await;
+    assert_eq!(states().await?, ["empty", "failed"]);
+    Ok(())
+}

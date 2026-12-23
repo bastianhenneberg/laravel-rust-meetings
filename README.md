@@ -124,6 +124,10 @@ own consent. A transcript takes a transcriber; without one, asking for it answer
 - **Leaving, being taken out or turned away, the end of the meeting and an empty room** stop what they concern. So does
   [an account that is deleted](#deleted-accounts).
 - **Stopping waits for nothing.** A notice the room can't be shown keeps a track from starting, never from stopping.
+  A track stopped less than a second after it started, as when a consent to the transcript follows the one to the
+  recording within moments, ends empty: the media server had written nothing of it yet, so no part of the recording
+  is missing. A track the media server breaks off by itself is missing however short it ran, and so is one it
+  recorded on because stopping it failed or it was wanted again.
 
 What should be recorded is in the database, and the job `SyncRecording` brings the media server in line with it after
 every change. The job `SweepRecordings` does the same every five minutes for each running recording and open track, so a

@@ -170,10 +170,14 @@ pub(crate) enum TrackState {
     Failed,
     /// Its file never came from the media server, came empty, or holds no sound that can be read.
     Lost,
+    /// Stopped here before the media server wrote any of it: nothing to keep, nothing missing.
+    Empty,
 }
 
 impl TrackState {
     pub(crate) const OPEN: [Self; 3] = [Self::Starting, Self::Waiting, Self::Recording];
+    /// Closed for good: kept, or nothing left to keep.
+    pub(crate) const CLOSED: [Self; 4] = [Self::Stored, Self::Failed, Self::Lost, Self::Empty];
 }
 
 #[derive(FromRow)]
@@ -192,6 +196,8 @@ struct TrackRow {
     retry_at: Option<Timestamp>,
     requested_at: Option<Timestamp>,
     created_at: Timestamp,
+    started_at: Option<Timestamp>,
+    stopped_at: Option<Timestamp>,
     ended_at: Option<Timestamp>,
     withdrawn_at: Option<Timestamp>,
 }
@@ -227,6 +233,29 @@ impl TrackRow {
     /// Whether the media server took it on and broke it off after `then`.
     fn broke_off_after(&self, then: Timestamp) -> bool {
         self.state == TrackState::Failed && self.capture_id.is_some() && self.ended_at.is_some_and(|ended| ended > then)
+    }
+
+    /// Whether it was recorded for less than a second until it was to stop, or ended, or until `now` while it is open:
+    /// too short for the media server to have written anything. One whose answer never came counts from its request.
+    fn ran_too_short_to_hear(&self, now: Timestamp) -> bool {
+        // A busy media server takes longer than that to answer the stop alone.
+        let ended = self.stopped_at.or(self.ended_at).unwrap_or(now);
+        self.started_at
+            .or(self.requested_at)
+            .is_some_and(|started| ended.as_millisecond() - started.as_millisecond() < UNHEARD_UNDER_MS)
+    }
+
+    /// When it was asked to stop, now that the media server still records it: never while it is wanted, and anew
+    /// once the media server records it longer after the last request than it takes to stop a track, as when that
+    /// request failed.
+    fn stop_asked_at(&self, still_wanted: bool, now: Timestamp) -> Option<Timestamp> {
+        if still_wanted {
+            return None;
+        }
+        match self.stopped_at {
+            Some(asked) if asked >= now - STOP_SECONDS.seconds() => Some(asked),
+            _ => Some(now),
+        }
     }
 
     /// Whether its request was sent before `then` and never answered.
@@ -521,6 +550,13 @@ async fn open_tracks(id: MeetingId) -> laravel::Result<Vec<TrackRow>> {
 /// died: longer than the media server may take to answer.
 const REQUEST_SECONDS: i64 = 60;
 
+/// How long a track stopped here must have run for its broken-off file to count as a missing part: a shorter one
+/// held nothing the media server had written yet.
+const UNHEARD_UNDER_MS: i64 = 1000;
+
+/// How long the media server may take to stop a track: longer than it may take to answer.
+const STOP_SECONDS: i64 = 15;
+
 /// How long a track isn't asked for again after the media server broke its recording off.
 const PAUSE_AFTER_FAILURE_MINUTES: i64 = 5;
 
@@ -701,17 +737,26 @@ async fn settle(id: MeetingId, known: &[i64], captures: &[Capture]) -> laravel::
         .filter(col("capture_id").is_in(&ids))
         .pluck("capture_id")
         .await?;
-    let lost = now()? - REQUEST_SECONDS.seconds();
+    let now = now()?;
+    let lost = now - REQUEST_SECONDS.seconds();
     let mut wanted: Vec<&Capture> = Vec::new();
     for track in open_tracks(id).await? {
         let still_wanted = track.wanted_by(running, &consents);
         match captures.iter().find(|capture| track.is_of(capture, &kept)) {
             Some(capture) => {
                 if track.capture_id.is_none() {
-                    recording(id, &track, &capture.id, None).await?;
+                    // Its answer got lost: it may have been recorded ever since it was asked for.
+                    recording(id, &track, &capture.id, track.requested_at).await?;
                 }
                 if still_wanted {
                     wanted.push(capture);
+                }
+                let stop_asked_at = track.stop_asked_at(still_wanted, now);
+                if stop_asked_at != track.stopped_at {
+                    db::table("meeting_recording_tracks")
+                        .filter(col("id").eq(track.id))
+                        .update(values! { stopped_at: stop_asked_at })
+                        .await?;
                 }
             }
             None if known.contains(&track.id) => over(id, &track, TrackState::Ended).await?,
@@ -977,15 +1022,19 @@ pub(crate) async fn captured(id: MeetingId, capture: Capture, state: CaptureStat
                     .map(drop)
             }
             (CaptureState::Ended | CaptureState::Failed, TrackState::Starting | TrackState::Recording) => {
-                let failed = state == CaptureState::Failed;
                 if track.capture_id.is_none() {
-                    recording(id, &track, &capture.id, None).await?;
+                    recording(id, &track, &capture.id, track.requested_at).await?;
                 }
-                over(id, &track, if failed { TrackState::Failed } else { TrackState::Ended }).await?;
-                // A track stopped here ends as broken off when its stop overtakes its start: no failure of the media
-                // server.
-                if failed && wanted(id, &track).await? {
+                if state == CaptureState::Ended {
+                    over(id, &track, TrackState::Ended).await?;
+                } else if wanted(id, &track).await? {
+                    over(id, &track, TrackState::Failed).await?;
                     unavailable(id).await?;
+                } else if track.ran_too_short_to_hear(now()?) {
+                    // Stopped here, and the report of it came before the stop was kept.
+                    over(id, &track, TrackState::Empty).await?;
+                } else {
+                    over(id, &track, TrackState::Failed).await?;
                 }
                 SyncRecording::of(id).dispatch().await.map(drop)
             }
@@ -996,6 +1045,11 @@ pub(crate) async fn captured(id: MeetingId, capture: Capture, state: CaptureStat
             // Its answer got lost, and the media server had taken it on: its file is there.
             (CaptureState::Ended, TrackState::Failed) if track.capture_id.is_none() => {
                 closed_as(id, &track, TrackState::Ended, &capture.id).await
+            }
+            // Stopped here so soon that the media server had nothing to write, as when a consent to the transcript
+            // follows the one to the recording within moments and a track of both replaces it.
+            (CaptureState::Failed, TrackState::Ended) if track.ran_too_short_to_hear(now()?) => {
+                closed_as(id, &track, TrackState::Empty, &capture.id).await
             }
             // Never taken on, or stopped here first, and its file broke off after that.
             (CaptureState::Failed, TrackState::Ended | TrackState::Failed) => {
@@ -1017,6 +1071,10 @@ async fn closed_as(id: MeetingId, track: &TrackRow, state: TrackState, capture: 
         // A failed track is never stored, so nothing else would write it down: its part of the transcript is missing.
         (TrackState::Failed, Some(TranscriptState::Pending)) => {
             transcribing::not_transcribed(id, track.id, track.recording_id, true).await
+        }
+        // Nothing was said on it, so the transcript misses nothing.
+        (TrackState::Empty, Some(TranscriptState::Pending)) => {
+            transcribing::not_transcribed(id, track.id, track.recording_id, false).await
         }
         // Given up for its lost answer, and recorded after all: once its file is kept, it is written down.
         (TrackState::Ended, Some(TranscriptState::Failed)) => {
@@ -1085,14 +1143,17 @@ async fn recording(
     Ok(())
 }
 
-/// Closes `track` as `state`, ended or failed.
+/// Closes `track` as `state`: ended, failed or empty.
 async fn over(id: MeetingId, track: &TrackRow, state: TrackState) -> laravel::Result<()> {
     db::table("meeting_recording_tracks")
         .filter(col("id").eq(track.id))
         .update(values! { state: state, open_track_id: None::<String>, retry_at: None::<Timestamp>, ended_at: now()? })
         .await?;
-    if state == TrackState::Failed && track.transcript_state == Some(TranscriptState::Pending) {
-        transcribing::not_transcribed(id, track.id, track.recording_id, track.capture_id.is_some()).await?;
+    if matches!(state, TrackState::Failed | TrackState::Empty)
+        && track.transcript_state == Some(TranscriptState::Pending)
+    {
+        let missing = state == TrackState::Failed && track.capture_id.is_some();
+        transcribing::not_transcribed(id, track.id, track.recording_id, missing).await?;
     }
     StoreRecordings::of(id).dispatch().await?;
     if let Some(attendee) = attendee_of(track).await? {
@@ -1245,10 +1306,9 @@ pub async fn drain(
 
 /// The meetings with a track whose file waits to be kept or deleted, or a recording that waits to be mixed.
 async fn meetings_with_files_to_keep() -> laravel::Result<Vec<MeetingId>> {
-    let pending = db::table("meeting_recording_tracks").select(["recording_id"]).filter(
-        col("state").eq(TrackState::Ended)
-            | (to_forget() & col("state").is_in([TrackState::Stored, TrackState::Failed, TrackState::Lost])),
-    );
+    let pending = db::table("meeting_recording_tracks")
+        .select(["recording_id"])
+        .filter(col("state").eq(TrackState::Ended) | (to_forget() & col("state").is_in(TrackState::CLOSED)));
     db::table("meeting_recordings")
         .select(["meeting_id"])
         .distinct()

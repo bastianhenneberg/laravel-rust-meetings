@@ -303,10 +303,36 @@ async fn consenting_to_the_transcript_after_the_sound_records_both_at_once(app: 
         .order_by("id")
         .pluck("state")
         .await?;
-    assert_eq!(recorded, ["failed", "recording"]);
+    assert_eq!(recorded, ["empty", "recording"]);
     assert!(!scene.interrupted());
     broadcasts.assert_not_broadcasted::<RecordingUnavailable>();
     Ok(())
+}
+
+/// Ada consents to the transcript, and after `ran` to the sound: her track of the words alone is stopped for one of
+/// both, and the media server reports it broken off. How many parts the transcript misses then.
+async fn words_replaced_after(app: &Application, ran: laravel::time::Span) -> laravel::Result<i32> {
+    app.freeze_time();
+    let scene = Scene::new().await?;
+    let ada = attending(&scene.ada);
+    scene.microphone(ada, "ada");
+    start_recording(scene.id, &scene.ada, Records::SoundAndTranscript).await?;
+    give_consent(scene.id, ada, ConsentKind::Transcript).await?;
+    scene.sync(app).await;
+    assert_eq!(tracks().await?, [track("pending", false)]);
+    let words = in_room(&scene.room, |room| room.captures[0].clone());
+    app.travel(ran);
+
+    give_consent(scene.id, ada, ConsentKind::Recording).await?;
+    scene.sync(app).await;
+    let aborted = format!("broken {} {} {}", scene.room, words.id.as_str(), words.track.as_str());
+    report(app, &aborted).await.assert_no_content();
+
+    assert_eq!(tracks().await?, [track("failed", false), track("pending", true)]);
+    Ok(db::table("meeting_transcripts")
+        .value("missing_parts")
+        .await?
+        .unwrap_or_default())
 }
 
 #[laravel::test(app = crate::web::create_app)]
@@ -315,26 +341,44 @@ async fn a_transcript_track_replaced_by_the_sound_doesnt_keep_its_transcript_wai
 ) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
+
+    assert_eq!(words_replaced_after(&app, 3.seconds()).await?, 1);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_transcript_track_replaced_at_once_misses_no_part(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+
+    assert_eq!(words_replaced_after(&app, 200.milliseconds()).await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_transcript_track_replaced_at_once_misses_no_part_when_the_report_overtakes_its_stop(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_time();
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
     let scene = Scene::new().await?;
     let ada = attending(&scene.ada);
     scene.microphone(ada, "ada");
     start_recording(scene.id, &scene.ada, Records::SoundAndTranscript).await?;
     give_consent(scene.id, ada, ConsentKind::Transcript).await?;
     scene.sync(&app).await;
-    assert_eq!(tracks().await?, [track("pending", false)]);
-    let words = in_room(&scene.room, |room| room.captures[0].clone());
-
+    let words = in_room(&scene.room, |room| room.captures.remove(0));
+    app.travel(200.milliseconds());
     give_consent(scene.id, ada, ConsentKind::Recording).await?;
-    scene.sync(&app).await;
+
     let aborted = format!("broken {} {} {}", scene.room, words.id.as_str(), words.track.as_str());
     report(&app, &aborted).await.assert_no_content();
+    scene.sync(&app).await;
 
     assert_eq!(tracks().await?, [track("failed", false), track("pending", true)]);
-    let missing: i32 = db::table("meeting_transcripts")
-        .value("missing_parts")
-        .await?
-        .unwrap_or_default();
-    assert_eq!(missing, 1);
+    let missing: Option<i32> = db::table("meeting_transcripts").value("missing_parts").await?;
+    assert_eq!(missing, Some(0));
     Ok(())
 }
 

@@ -9,11 +9,11 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
-    Attendee, ConsentAnswer, ConsentChanged, ConsentKind, ForgetMember, GuestName, MEETING_NOT_STARTED, MeetingAccount,
-    MeetingId, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded, RecordingResumed,
-    RecordingStarted, RecordingState, RecordingUnavailable, Records, SweepRecordings, SyncRecording,
-    TrackRecordingEnded, TrackRecordingStarted, admit, arrive, end, join, meeting, remove, schedule, start_huddle,
-    start_recording, stop_recording, turn_away, withdraw_consent,
+    Attendee, Capture, ConsentAnswer, ConsentChanged, ConsentKind, ForgetMember, GuestName, MEETING_NOT_STARTED,
+    MeetingAccount, MeetingId, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded,
+    RecordingResumed, RecordingStarted, RecordingState, RecordingUnavailable, Records, StoreRecordings,
+    SweepRecordings, SyncRecording, TrackRecordingEnded, TrackRecordingStarted, admit, arrive, end, give_consent, join,
+    meeting, remove, schedule, start_huddle, start_recording, stop_recording, turn_away, withdraw_consent,
 };
 use serde_json::{Value, json};
 
@@ -268,6 +268,8 @@ async fn a_report_is_kept_once_and_before_the_answer_too(app: Application) -> la
         report(&app, &report_line).await.assert_no_content();
     }
     assert_eq!(states().await?, ["recording"]);
+    // Long enough for the media server to have written some of it.
+    app.travel(2.seconds());
     for report_line in [line("over"), line("over"), line("active")] {
         report(&app, &report_line).await.assert_no_content();
     }
@@ -696,5 +698,299 @@ async fn the_worker_records_and_the_scheduler_sweeps(app: Application) -> larave
     app.command("schedule:run").await.assert_successful();
     app.command("queue:work --stop-when-empty").await.assert_successful();
     assert_eq!(states().await?, ["ended"]);
+    Ok(())
+}
+
+/// Ada consents to the sound, and a moment later to the transcript: her track of the sound alone is stopped for one of
+/// both. The media server had written nothing of it yet and reports it broken off after the stop.
+async fn replaced_after(app: &Application, scene: &Scene, ran: laravel::time::Span) -> laravel::Result<()> {
+    app.freeze_time();
+    let ada = attending(&scene.ada);
+    scene.microphone(ada, "ada");
+    start_recording(scene.id, &scene.ada, Records::SoundAndTranscript).await?;
+    scene.consents(ada).await?;
+    scene.sync(app).await;
+    let sound = in_room(&scene.room, |room| room.captures[0].clone());
+    app.travel(ran);
+    give_consent(scene.id, ada, ConsentKind::Transcript).await?;
+    scene.sync(app).await;
+    let broken = format!("broken {} {} {}", scene.room, sound.id.as_str(), sound.track.as_str());
+    report(app, &broken).await.assert_no_content();
+    Ok(())
+}
+
+/// Whether the recording of the scene is listed with a missing part, and how many parts its transcript misses.
+async fn missing(app: &Application, scene: &Scene) -> laravel::Result<(Value, i32)> {
+    let listed = send(
+        app,
+        "GET",
+        &format!("/meetings/{}/recordings", scene.id),
+        Some(&scene.ada),
+        None,
+    )
+    .await;
+    let transcript: Option<i32> = db::table("meeting_transcripts").value("missing_parts").await?;
+    Ok((
+        listed.json()[0]["missing_parts"].clone(),
+        transcript.unwrap_or_default(),
+    ))
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_track_replaced_before_the_media_server_wrote_any_of_it_ends_empty_and_misses_nothing(
+    app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+
+    replaced_after(&app, &scene, 200.milliseconds()).await?;
+
+    assert_eq!(states().await?, ["empty", "recording"]);
+    assert_eq!(missing(&app, &scene).await?, (json!(false), 0));
+    assert!(!scene.interrupted());
+    broadcasts.assert_not_broadcasted::<RecordingUnavailable>();
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_track_replaced_after_it_ran_a_while_and_then_broken_off_is_missing(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+
+    replaced_after(&app, &scene, 3.seconds()).await?;
+
+    assert_eq!(states().await?, ["failed", "recording"]);
+    assert_eq!(missing(&app, &scene).await?, (json!(true), 0));
+    Ok(())
+}
+
+/// The media server breaks off a track the package never stopped, however soon: a part is missing, and the room shows
+/// the recording as interrupted.
+#[laravel::test(app = web::create_app)]
+async fn a_track_the_media_server_breaks_off_by_itself_is_missing_however_short(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_time();
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let ada = attending(&scene.ada);
+    scene.microphone(ada, "ada");
+    scene.consents(ada).await?;
+    scene.starts(&app).await?;
+    let sound = in_room(&scene.room, |room| room.captures.remove(0));
+    app.travel(200.milliseconds());
+
+    let broken = format!("broken {} {} {}", scene.room, sound.id.as_str(), sound.track.as_str());
+    report(&app, &broken).await.assert_no_content();
+
+    assert_eq!(states().await?[0], "failed");
+    assert_eq!(missing(&app, &scene).await?.0, json!(true));
+    broadcasts.assert_broadcasted::<RecordingUnavailable>();
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn an_empty_track_is_neither_kept_nor_waited_for_and_goes_with_its_recording(
+    app: Application,
+) -> laravel::Result<()> {
+    let _disks = web::fake_disks();
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    replaced_after(&app, &scene, 200.milliseconds()).await?;
+    stop_recording(scene.id, &scene.ada).await?;
+    scene.sync(&app).await;
+
+    app.job(StoreRecordings::of(scene.id)).await.assert_succeeded();
+    app.travel(10.minutes());
+    app.job(SweepRecordings::default()).await.assert_succeeded();
+    app.job(StoreRecordings::of(scene.id)).await.assert_succeeded();
+
+    assert_eq!(states().await?, ["empty", "lost"]);
+    let recording: i64 = db::table("meeting_recordings").value("id").await?.unwrap_or_default();
+    send(
+        &app,
+        "DELETE",
+        &format!("/meetings/{}/recordings/{recording}", scene.id),
+        Some(&scene.ada),
+        None,
+    )
+    .await
+    .assert_successful();
+    assert_eq!(count("meeting_recording_tracks").await?, 0);
+    assert_eq!(count("meeting_recordings").await?, 0);
+    Ok(())
+}
+
+/// Ada's track is replaced as in [`replaced_after`], and the media server's report that it broke off comes before the
+/// package kept that it stopped it.
+async fn overtaken_after(app: &Application, scene: &Scene, ran: laravel::time::Span) -> laravel::Result<()> {
+    app.freeze_time();
+    let ada = attending(&scene.ada);
+    scene.microphone(ada, "ada");
+    start_recording(scene.id, &scene.ada, Records::SoundAndTranscript).await?;
+    scene.consents(ada).await?;
+    scene.sync(app).await;
+    let sound = in_room(&scene.room, |room| room.captures.remove(0));
+    app.travel(ran);
+    give_consent(scene.id, ada, ConsentKind::Transcript).await?;
+    let broken = format!("broken {} {} {}", scene.room, sound.id.as_str(), sound.track.as_str());
+    report(app, &broken).await.assert_no_content();
+    scene.sync(app).await;
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_track_replaced_at_once_ends_empty_when_the_report_overtakes_its_stop(
+    app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+
+    overtaken_after(&app, &scene, 200.milliseconds()).await?;
+
+    assert_eq!(states().await?, ["empty", "recording"]);
+    assert_eq!(missing(&app, &scene).await?, (json!(false), 0));
+    assert!(!scene.interrupted());
+    broadcasts.assert_not_broadcasted::<RecordingUnavailable>();
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_track_replaced_after_it_ran_a_while_is_missing_when_the_report_overtakes_its_stop(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+
+    overtaken_after(&app, &scene, 3.seconds()).await?;
+
+    assert_eq!(states().await?, ["failed", "recording"]);
+    assert_eq!(missing(&app, &scene).await?, (json!(true), 0));
+    Ok(())
+}
+
+/// Ada's track is to be replaced after 200 ms, and the media server takes three seconds to stop it. What records her.
+async fn slowly_stopped(app: &Application, scene: &Scene) -> laravel::Result<Capture> {
+    app.freeze_time();
+    let ada = attending(&scene.ada);
+    scene.microphone(ada, "ada");
+    start_recording(scene.id, &scene.ada, Records::SoundAndTranscript).await?;
+    scene.consents(ada).await?;
+    scene.sync(app).await;
+    let sound = in_room(&scene.room, |room| {
+        room.keeps = Some(room.captures[0].id.clone());
+        room.captures[0].clone()
+    });
+    app.travel(200.milliseconds());
+    give_consent(scene.id, ada, ConsentKind::Transcript).await?;
+    app.job(SyncRecording::of(scene.id)).await.assert_failed();
+    app.travel(3.seconds());
+    in_room(&scene.room, |room| room.keeps = None);
+    Ok(sound)
+}
+
+#[laravel::test(app = web::create_app)]
+async fn how_long_the_media_server_takes_to_stop_a_track_doesnt_make_it_missing(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    for report_overtakes in [true, false] {
+        let scene = Scene::new().await?;
+        let sound = slowly_stopped(&app, &scene).await?;
+        let broken = format!("broken {} {} {}", scene.room, sound.id.as_str(), sound.track.as_str());
+
+        if report_overtakes {
+            in_room(&scene.room, |room| room.captures.clear());
+            report(&app, &broken).await.assert_no_content();
+            scene.sync(&app).await;
+        } else {
+            scene.sync(&app).await;
+            report(&app, &broken).await.assert_no_content();
+        }
+
+        let ended: Vec<String> = db::table("meeting_recording_tracks")
+            .order_by(col("id").desc())
+            .limit(2)
+            .pluck("state")
+            .await?;
+        assert_eq!(
+            ended,
+            ["recording", "empty"],
+            "the report overtakes the stop: {report_overtakes}"
+        );
+    }
+    Ok(())
+}
+
+/// Ada's consent to the transcript replaces her track after 200 ms, the stop fails, and she takes the transcript back:
+/// the same track is wanted again and records on until the recording stops.
+#[laravel::test(app = web::create_app)]
+async fn a_track_wanted_again_after_its_stop_failed_counts_until_it_is_stopped_again(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let last_state = async || -> laravel::Result<Option<String>> {
+        db::table("meeting_recording_tracks")
+            .order_by(col("id").desc())
+            .value("state")
+            .await
+    };
+    for ran_on in [30.minutes(), 5.seconds()] {
+        let scene = Scene::new().await?;
+        let sound = slowly_stopped(&app, &scene).await?;
+        withdraw_consent(scene.id, attending(&scene.ada), ConsentKind::Transcript).await?;
+        scene.sync(&app).await;
+        assert_eq!(last_state().await?.as_deref(), Some("recording"));
+
+        app.travel(ran_on);
+        stop_recording(scene.id, &scene.ada).await?;
+        scene.sync(&app).await;
+        let broken = format!("broken {} {} {}", scene.room, sound.id.as_str(), sound.track.as_str());
+        report(&app, &broken).await.assert_no_content();
+
+        assert_eq!(last_state().await?.as_deref(), Some("failed"), "ran on for {ran_on:?}");
+    }
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_track_the_media_server_refuses_to_stop_for_minutes_is_missing_when_it_breaks_off(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_time();
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    let ada = attending(&scene.ada);
+    scene.microphone(ada, "ada");
+    start_recording(scene.id, &scene.ada, Records::SoundAndTranscript).await?;
+    scene.consents(ada).await?;
+    scene.sync(&app).await;
+    let sound = in_room(&scene.room, |room| {
+        room.keeps = Some(room.captures[0].id.clone());
+        room.captures[0].clone()
+    });
+    app.travel(200.milliseconds());
+    give_consent(scene.id, ada, ConsentKind::Transcript).await?;
+    for _ in 0..5 {
+        app.job(SyncRecording::of(scene.id)).await.assert_failed();
+        assert_eq!(states().await?, ["recording"], "no track replaces it before it stopped");
+        app.travel(1.minutes());
+    }
+
+    in_room(&scene.room, |room| room.keeps = None);
+    scene.sync(&app).await;
+    let broken = format!("broken {} {} {}", scene.room, sound.id.as_str(), sound.track.as_str());
+    report(&app, &broken).await.assert_no_content();
+
+    assert_eq!(states().await?, ["failed", "recording"]);
     Ok(())
 }

@@ -129,7 +129,11 @@ eigene Einwilligung. Eine Mitschrift braucht einen Transcriber; ohne ihn antwort
 - **Gehen, herausgenommen oder abgewiesen werden, das Ende der Besprechung und ein leerer Raum** stoppen, was sie
   betrifft, ebenso [ein gelöschtes Konto](#gelöschte-konten).
 - **Stoppen wartet auf nichts.** Ein Hinweis, der sich im Raum nicht zeigen lässt, verhindert, dass eine Spur startet,
-  nie, dass sie stoppt.
+  nie, dass sie stoppt. Eine Spur, die weniger als eine Sekunde nach ihrem Start gestoppt wird, etwa weil die
+  Einwilligung in die Mitschrift Augenblicke nach der in die Aufnahme kommt, endet leer: Der Medienserver hatte noch
+  nichts von ihr geschrieben, also fehlt der Aufnahme kein Teil. Eine Spur, die der Medienserver von sich aus abbricht,
+  fehlt, wie kurz sie auch lief, ebenso eine, die er weiter aufnahm, weil ihr Stopp scheiterte oder sie wieder gewollt
+  war.
 
 Was aufgenommen werden soll, steht in der Datenbank, und der Job `SyncRecording` gleicht den Medienserver nach jeder
 Änderung daran an. Der Job `SweepRecordings` tut dasselbe alle fünf Minuten für jede laufende Aufnahme und offene Spur,
