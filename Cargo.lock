@@ -2353,9 +2353,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-mcp-access"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcb6a83675da8a21ad1c5ecf093e7f666a8d4b76a3272adc9459c28a494cce5a"
+checksum = "8b7c4cd3c988b0289774701fdb228d6b24640f2c799e2fa183c21f84cf13a9da"
 dependencies = [
  "base64 0.23.1",
  "laravel-rust",
