@@ -4,6 +4,32 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.9.0 – 2026-12-23
+
+### Changed
+
+- Built on laravel-rust 0.5, laravel-rust-wayfinder 0.5 with `ui`, laravel-rust-mcp-access 0.12 with `mcp` and
+  laravel-rust-chat 0.6; the lockfile takes laravel-rust-support 0.1.4. An application moves to laravel-rust 0.5
+  together with the packages; meetings for 0.4 don't fit beside them.
+- A meeting that is over and that nobody takes part in any more goes with its recordings, their files, its transcripts,
+  its consents and its guests, as when its time is up: nobody who took part is left. Until then, whoever may manage
+  recordings can still listen to them and read them. Before, a recorded meeting whose last participant's account was
+  deleted stayed until the end of its retention. `PruneRecordings`, `PruneTranscripts` and `PruneMeetings` take such a
+  meeting as due, and `ForgetMember` chains the three at once when it leaves one behind. A track the media server still
+  writes, or one that still waits to be written down, holds it up until a later daily prune. Its `MeetingDeleted` says
+  `expired: false`, as for one that was never recorded.
+- When the media server answered but no way for sound and picture came about, as in a network that lets only port 443
+  through, the room says so and that another network may work, instead of only that it couldn't be joined.
+
+### Fixed
+
+- A browser without a microphone, such as WebKit without devices, joins without an unhandled error in the console:
+  livekit-client reserved the microphone's place on the media server before asking the browser for one, and left the
+  cancelled reservation's rejection unhandled. The room now turns the microphone on only where the browser lists one,
+  on joining and with its button.
+- Firefox shows no empty strip above the player of a recording: it stretched the player in its grid to the height of a
+  video.
+
 ## 0.8.3 – 2026-12-23
 
 ### Added
