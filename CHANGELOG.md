@@ -4,6 +4,29 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.8.3 – 2026-12-23
+
+### Added
+
+- The README says what an application's security headers must allow the room: `connect-src` for the media server, and
+  `camera`, `microphone`, `display-capture` and `screen-wake-lock` for `(self)`. Without `screen-wake-lock` the browser
+  refuses the wake lock without an error, and a phone's screen goes dark in a long meeting.
+
+### Fixed
+
+- A track stopped less than a second after it started ends `empty`: the media server had written nothing of it yet.
+  Before, it failed, and the recording listed a missing part and its transcript a gap, as when a consent to the
+  transcript followed the one to the recording within moments and a track of both replaced it. An empty track is
+  neither kept nor waited for and goes with its recording. A track the media server breaks off by itself is missing
+  however short it ran. A migration lets `meeting_recording_tracks.state` hold `empty` and adds `stopped_at`, when the
+  media server was asked to stop the track: how long it takes to answer doesn't count. A stop that failed, or a track
+  wanted again before it stopped, doesn't count either: the track records on and is missing if it breaks off later.
+- Who is in the room when a host ends the meeting for everyone lands on the meeting's page, without the error page in
+  between. Before, the end, the media server closing the room and a reload of the room came at the same moment: the
+  second visit cancelled the first, and the reload got `404`. The room goes to the meeting's page once and asks for
+  nothing after; `GET /{meeting}/room` of a meeting that ended sends its participants to the meeting's page (`302`),
+  Inertia's requests included, where it answered `404` before. Who doesn't take part still hears `404`.
+
 ## 0.8.2 – 2026-12-22
 
 ### Added
