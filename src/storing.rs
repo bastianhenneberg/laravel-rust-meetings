@@ -25,7 +25,8 @@ use laravel_rust_chat::Member;
 
 use crate::MeetingId;
 use crate::events::{RecordingDeleted, TrackLost};
-use crate::locking::{ATTEMPTS, locked, now};
+use crate::expiring::abandoned;
+use crate::locking::{ATTEMPTS, locked, locked_if_there, now};
 use crate::recordings::{RecordingId, TrackState};
 use crate::sealing::{Damaged, FileKey, Sealed, seal};
 use crate::transcribing::{self, TranscriptState};
@@ -864,6 +865,8 @@ const PRUNED_AT_ONCE: u64 = 100;
 
 /// Deletes every recording whose time is up, once a day: its files, their keys and its rows.
 ///
+/// The time of one of a meeting that is over and that nobody takes part in any more is up at once.
+///
 /// The consents and their history stay, as the proof of what was recorded and why. Then it deletes what no row keeps
 /// any more.
 #[derive(Clone, Debug, Default, Queueable)]
@@ -887,7 +890,8 @@ impl PruneRecordings {
         loop {
             let recordings: Vec<DueRecording> = db::table("meeting_recordings")
                 .select(["id", "meeting_id"])
-                .filter(col("ended_at").lt(due))
+                .filter(col("ended_at").is_not_null())
+                .filter(col("ended_at").lt(due) | col("meeting_id").is_in(abandoned()))
                 .filter(col("id").is_not_in(open.clone()))
                 .order_by(col("id").asc())
                 .limit(PRUNED_AT_ONCE)
@@ -897,14 +901,16 @@ impl PruneRecordings {
                 return remove_left_files(store).await;
             }
             for recording in recordings {
-                delete(recording.meeting_id, recording.id, None, store).await?;
+                // Another prune may have taken the meeting since the list was read: nothing is left to delete.
+                delete_if_there(recording.meeting_id, recording.id, None, store).await?;
             }
         }
     }
 }
 
 /// Deletes the recording `recording` of the meeting `id` with all its files, keys and rows; `by` is the host who did,
-/// nobody when its time was up. A track still waiting to be written down is missing from the transcript, which stays.
+/// nobody when its time was up; `404` when the meeting isn't there. A track still waiting to be written down is missing
+/// from the transcript, which stays.
 ///
 /// The files go once the rows are gone: a mix that finishes meanwhile finds its recording gone and deletes its own
 /// file.
@@ -914,13 +920,25 @@ pub(crate) async fn delete(
     by: Option<Member>,
     store: &RecordingStore,
 ) -> laravel::Result<()> {
+    delete_if_there(id, recording, by, store).await?.or_abort(404)
+}
+
+/// Deletes the recording as [`delete`] does, for a job that may run after its meeting was deleted; nothing then.
+async fn delete_if_there(
+    id: MeetingId,
+    recording: RecordingId,
+    by: Option<Member>,
+    store: &RecordingStore,
+) -> laravel::Result<Option<()>> {
     #[derive(FromRow)]
     struct FileRow {
         file: String,
         sealed_file: Option<String>,
     }
-    let (tracks, mix) = db::transaction_with_attempts(ATTEMPTS, async move |_| {
-        locked(id).await?;
+    let deleted = db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        if locked_if_there(id).await?.is_none() {
+            return Ok(None);
+        }
         let waiting: Vec<i64> = db::table("meeting_recording_tracks")
             .filter(col("recording_id").eq(recording))
             .filter(col("transcript_state").eq(TranscriptState::Pending))
@@ -956,9 +974,12 @@ pub(crate) async fn delete(
             .dispatch()
             .await?;
         }
-        Ok((tracks, mix.and_then(|mix| mix.mix_file)))
+        Ok(Some((tracks, mix.and_then(|mix| mix.mix_file))))
     })
     .await?;
+    let Some((tracks, mix)) = deleted else {
+        return Ok(None);
+    };
     for track in &tracks {
         remove(&store.inbox_path(&track.file)?).await?;
         if let Some(sealed) = &track.sealed_file {
@@ -968,7 +989,8 @@ pub(crate) async fn delete(
     if let Some(file) = mix {
         remove(&store.store_path(&file)?).await?;
     }
-    remove_folder(store.store_path(&recording.get().to_string())?).await
+    remove_folder(store.store_path(&recording.get().to_string())?).await?;
+    Ok(Some(()))
 }
 
 /// Deletes the folder at `path` when it is empty; one with a file a run still writes, the daily prune deletes later.

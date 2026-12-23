@@ -17,8 +17,9 @@ use laravel_rust_chat::Member;
 use serde::{Deserialize, Serialize};
 
 use crate::events::{TranscriptAccessed, TranscriptDeleted, TranscriptLinesDeleted, TranscriptReady};
+use crate::expiring::abandoned;
 use crate::kept::{Reach, reach};
-use crate::locking::{ATTEMPTS, locked, now};
+use crate::locking::{ATTEMPTS, locked, locked_if_there, now};
 use crate::messages::{ONLY_HOSTS, QUERY_TOO_LONG, TRANSCRIPT_RUNNING};
 use crate::recordings::RecordingId;
 use crate::refused::{invalid, not_now, refused};
@@ -844,6 +845,8 @@ const PRUNED_AT_ONCE: u64 = 100;
 
 /// Deletes every transcript whose time is up, once a day, with all its lines.
 ///
+/// The time of one of a meeting that is over and that nobody takes part in any more is up at once.
+///
 /// The consents and their history stay, as the proof of what was written down and why.
 #[derive(Clone, Debug, Default, Queueable)]
 #[non_exhaustive]
@@ -857,7 +860,8 @@ impl PruneTranscripts {
         loop {
             let transcripts: Vec<DueTranscript> = db::table("meeting_transcripts")
                 .select(["id", "meeting_id"])
-                .filter(col("ended_at").lt(due))
+                .filter(col("ended_at").is_not_null())
+                .filter(col("ended_at").lt(due) | col("meeting_id").is_in(abandoned()))
                 .order_by(col("id").asc())
                 .limit(PRUNED_AT_ONCE)
                 .get()
@@ -867,7 +871,10 @@ impl PruneTranscripts {
             }
             for DueTranscript { id, meeting_id } in transcripts {
                 db::transaction_with_attempts(ATTEMPTS, async move |_| {
-                    locked(meeting_id).await?;
+                    // Another prune may have taken the meeting since the list was read: nothing is left to delete.
+                    if locked_if_there(meeting_id).await?.is_none() {
+                        return Ok(());
+                    }
                     delete(meeting_id, id, None).await
                 })
                 .await?;

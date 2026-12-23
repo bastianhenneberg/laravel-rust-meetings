@@ -224,19 +224,24 @@ laravel_rust_meetings::ForgetMember::new(Member::Person(user.id)).dispatch().awa
 ```
 
 Das zählt wie ein Widerruf jeder Einwilligung: Die Spuren des Mitglieds stoppen, keine startet neu, und alles, was von
-ihm aufgenommen wurde, wird gelöscht, auch in beendeten Besprechungen. Das kommt in jeder Besprechung
-zuerst und bleibt bestehen, auch wenn das Weitere scheitert. Es verlässt jede Besprechung, und der Medienserver nimmt es
-aus einem Raum, in dem es gerade ist. War es die letzte Leitung, übernimmt der zuerst eingeladene Mensch, ein Agent nur,
-wenn kein Mensch mehr übrig ist (`HostReplaced`). Eine Besprechung, in der niemand mehr übrig ist, endet und wird mit
-ihren Gästen gelöscht, außer sie wurde aufgenommen (`MeetingDeleted`). Die Zeilen der Einwilligungen bleiben als
-Nachweis, wann sie gegeben und widerrufen wurden, mit dem Schlüssel eines Kontos, das es nicht mehr gibt, und ohne
-Namen.
+ihm aufgenommen wurde, wird gelöscht, auch in beendeten Besprechungen. Das kommt in jeder Besprechung zuerst und bleibt
+bestehen, auch wenn das Weitere scheitert. Es verlässt jede Besprechung, und der Medienserver nimmt es aus einem Raum,
+in dem es gerade ist. War es die letzte Leitung, übernimmt der zuerst eingeladene Mensch, ein Agent nur, wenn kein
+Mensch mehr übrig ist (`HostReplaced`). Eine Besprechung, in der niemand mehr übrig ist, endet und wird mit ihren Gästen
+gelöscht (`MeetingDeleted`). Eine aufgenommene geht mit ihren Aufnahmen, deren Dateien, ihren Mitschriften und
+Einwilligungen beim nächsten Aufräumen, das `ForgetMember` gleich anstößt: Niemand, der teilnahm, ist mehr da. Bis dahin
+kann sie noch hören und lesen, wer Aufnahmen verwalten darf. Eine Spur, die der Medienserver noch schreibt oder die noch
+auf ihre Mitschrift wartet, hält das bis zu einem späteren täglichen Aufräumen auf. In einer Besprechung, in der noch
+jemand ist, bleiben die Zeilen der Einwilligungen als Nachweis, wann sie gegeben und widerrufen wurden, mit dem
+Schlüssel eines Kontos, das es nicht mehr gibt, und ohne Namen.
 
 ## Die Frist einer Besprechung
 
 `keeping_meetings_for(RetentionDays)`, von sich aus ein Jahr nach dem Ende einer Besprechung, vergisst der tägliche Job
 `PruneMeetings` sie. Eine geplante Besprechung, die nie begann, endete, als ihre Zeit verstrich, ein Huddle oder Anruf
-spätestens einen Tag nach seinem Beginn ([`SweepMeetings`](#der-medienserver)):
+spätestens einen Tag nach seinem Beginn ([`SweepMeetings`](#der-medienserver)). Die Frist einer beendeten Besprechung,
+an der niemand mehr teilnimmt, ist sofort um, und mit ihr die ihrer Aufnahmen und Mitschriften: `PruneRecordings`,
+`PruneTranscripts` und `PruneMeetings` löschen sie bei ihrem nächsten Lauf:
 
 - Ihre Gäste gehen, mit ihren Namen, und wann jemand in ihren Raum kam und ihn verließ (`AttendanceExpired`).
 - Die Besprechung geht mit allen, die teilnahmen, und jeder Einwilligung und Antwort, sobald keine ihrer Aufnahmen und

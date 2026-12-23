@@ -1,7 +1,7 @@
 //! Forgetting a member whose account is gone: they leave every meeting, and their consents go with them.
 
 use laravel::db::{self, col, values};
-use laravel::queue::{Queueable, job};
+use laravel::queue::{self, Queueable, job};
 use laravel_rust_chat::Member;
 
 use crate::attending::{Ending, end_now, hosts_of, members_of, participant, take_out};
@@ -9,7 +9,7 @@ use crate::consents;
 use crate::events::{HostReplaced, MeetingDeleted};
 use crate::locking::{ATTEMPTS, locked_if_there};
 use crate::rows::{MeetingRow, is_member};
-use crate::{MeetingId, MeetingKind, Role};
+use crate::{MeetingId, MeetingKind, PruneMeetings, PruneRecordings, PruneTranscripts, Role};
 
 /// Forgets a member whose account the application deleted, in every meeting: for wherever it deletes one, in the same
 /// transaction.
@@ -23,8 +23,11 @@ use crate::{MeetingId, MeetingKind, Role};
 /// - They leave every meeting, and the media server takes them out of a room they are in. When they were the last host
 ///   of a meeting that isn't over, the person invited first takes over ([`HostReplaced`]); an agent only where no
 ///   person is left.
-/// - A meeting nobody is left in ends, and so does a call with one person left. It is deleted with its guests, unless
-///   it was recorded: its recordings say whose the files are, and stay ([`MeetingDeleted`]).
+/// - A meeting nobody is left in ends, and so does a call with one person left. It is deleted with its guests
+///   ([`MeetingDeleted`]). One that was recorded goes with its recordings, their files and its transcripts, too: nobody
+///   who took part is left. That is up to the prunes, which this job starts at once ([`PruneRecordings`],
+///   [`PruneTranscripts`], [`PruneMeetings`]); a track the media server still writes, or one that still waits to be
+///   written down, holds them up until a later daily prune.
 ///
 /// In each meeting the consents go first and by themselves: whatever fails afterwards, such as a listener of the
 /// application, they are recorded no more.
@@ -52,11 +55,21 @@ impl ForgetMember {
 impl ForgetMember {
     async fn handle(self) -> laravel::Result<()> {
         let mut result = Ok(());
+        let mut abandoned_records = false;
         for id in meetings_with(self.member).await? {
             let withdrawn = withdraw_in(id, self.member).await;
             let left = leave(id, self.member).await;
+            abandoned_records |= matches!(left, Ok(Left::KeepingRecords));
             // One meeting that fails keeps none of the others recording them.
-            result = result.and(withdrawn).and(left);
+            result = result.and(withdrawn).and(left.map(drop));
+        }
+        if abandoned_records {
+            queue::chain((
+                PruneRecordings::default(),
+                PruneTranscripts::default(),
+                PruneMeetings::default(),
+            ))
+            .await?;
         }
         result
     }
@@ -85,10 +98,18 @@ async fn withdraw_in(id: MeetingId, member: Member) -> laravel::Result<()> {
     .await
 }
 
-async fn leave(id: MeetingId, member: Member) -> laravel::Result<()> {
+/// What became of a meeting after a member left it.
+enum Left {
+    /// Someone still takes part in it, or it is gone.
+    Done,
+    /// Nobody takes part in it any more, and a recording or a transcript of it is still kept.
+    KeepingRecords,
+}
+
+async fn leave(id: MeetingId, member: Member) -> laravel::Result<Left> {
     Box::pin(db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let Some(meeting) = locked_if_there(id).await? else {
-            return Ok(());
+            return Ok(Left::Done);
         };
         // A consent given between the withdrawal and this lock would outlive the account.
         consents::withdraw_all(&meeting, member).await?;
@@ -109,8 +130,8 @@ async fn leave(id: MeetingId, member: Member) -> laravel::Result<()> {
 }
 
 /// Gives `meeting` a host again after `gone` left it, or ends it when that leaves nobody to meet, and deletes it once
-/// nobody is left.
-async fn go_on_without(meeting: &MeetingRow, gone: Member) -> laravel::Result<()> {
+/// nobody is left and nothing of it is kept.
+async fn go_on_without(meeting: &MeetingRow, gone: Member) -> laravel::Result<Left> {
     let left = members_of(meeting.id).await?;
     if meeting.ended_at.is_none() {
         if left.is_empty() || (meeting.kind == MeetingKind::Call && left.len() == 1) {
@@ -132,16 +153,20 @@ async fn go_on_without(meeting: &MeetingRow, gone: Member) -> laravel::Result<()
             .await?;
         }
     }
+    if !left.is_empty() {
+        return Ok(Left::Done);
+    }
     let recordings = db::table("meeting_recordings").filter(col("meeting_id").eq(meeting.id));
     let transcripts = db::table("meeting_transcripts").filter(col("meeting_id").eq(meeting.id));
-    if left.is_empty() && !recordings.exists().await? && !transcripts.exists().await? {
-        db::table("meetings").filter(col("id").eq(meeting.id)).delete().await?;
-        MeetingDeleted {
-            meeting_id: meeting.id,
-            expired: false,
-        }
-        .dispatch()
-        .await?;
+    if recordings.exists().await? || transcripts.exists().await? {
+        return Ok(Left::KeepingRecords);
     }
-    Ok(())
+    db::table("meetings").filter(col("id").eq(meeting.id)).delete().await?;
+    MeetingDeleted {
+        meeting_id: meeting.id,
+        expired: false,
+    }
+    .dispatch()
+    .await?;
+    Ok(Left::Done)
 }

@@ -26,6 +26,9 @@ const PRUNED_AT_ONCE: u64 = 100;
 
 /// Forgets every meeting whose time is up, once a day.
 ///
+/// The time of a meeting that is over and that nobody takes part in any more is up at once: nobody who took part
+/// is left to listen to or read what is kept of it. Until it goes, whoever may manage recordings still can.
+///
 /// - Its guests, their names included, and when anyone came into its room and left go when its time is up
 ///   ([`AttendanceExpired`]).
 /// - The meeting itself goes with whoever took part and every consent and answer, once its time is up and none of its
@@ -46,7 +49,7 @@ impl PruneMeetings {
         let mut after = MeetingId::new(0);
         loop {
             let meetings: Vec<MeetingId> = db::table("meetings")
-                .filter(col("ended_at").lt(due))
+                .filter(col("ended_at").lt(due) | col("id").is_in(abandoned()))
                 .filter(col("id").gt(after))
                 .order_by(col("id").asc())
                 .limit(PRUNED_AT_ONCE)
@@ -67,7 +70,8 @@ async fn expire(id: MeetingId, due: Timestamp) -> laravel::Result<()> {
     let Some(meeting) = locked_if_there(id).await? else {
         return Ok(());
     };
-    if meeting.ended_at.is_none_or(|ended| ended >= due) {
+    let expired = meeting.ended_at.is_some_and(|ended| ended < due);
+    if !expired && !is_abandoned(id).await? {
         return Ok(());
     }
     if keeps_records(id).await? {
@@ -76,11 +80,24 @@ async fn expire(id: MeetingId, due: Timestamp) -> laravel::Result<()> {
         db::table("meetings").filter(col("id").eq(id)).delete().await?;
         MeetingDeleted {
             meeting_id: id,
-            expired: true,
+            expired,
         }
         .dispatch()
         .await
     }
+}
+
+/// The meetings that are over and that nobody takes part in any more, such as when the account of the last one who did
+/// is gone: what is kept of them goes at the next prune, not when its time is up.
+pub(crate) fn abandoned() -> db::Builder {
+    db::table("meetings")
+        .select(["id"])
+        .filter(col("ended_at").is_not_null())
+        .filter(col("id").is_not_in(db::table("meeting_participants").select(["meeting_id"])))
+}
+
+async fn is_abandoned(id: MeetingId) -> laravel::Result<bool> {
+    abandoned().filter(col("id").eq(id)).exists().await
 }
 
 /// Whether a recording or a transcript of the meeting `id` is still kept, and with it the consents it was made with.

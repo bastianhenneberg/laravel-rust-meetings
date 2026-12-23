@@ -13,12 +13,15 @@ use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
     Attendee, CallState, ConsentAnswer, ConsentChanged, ConsentKind, EndScheduled, ForgetMember, GuestName,
     HostReplaced, MeetingAccount, MeetingDeleted, MeetingEnded, MeetingId, NewMeeting, ParticipantRemoved,
-    SyncRecording, TellMediaServer, arrive, call, end, give_consent, join, remove, schedule, stop_recording,
+    PruneMeetings, PruneRecordings, PruneTranscripts, RecordingDeleted, Records, SyncRecording, TellMediaServer,
+    TranscriptDeleted, arrive, call, end, give_consent, join, remove, schedule, start_recording, stop_recording,
 };
 
 use crate::common::{count, meeting_column, participant_column, room_of};
+use crate::kept::files;
 use crate::scene::{Scene, attending, states, withdrawn_tracks};
-use crate::web::{self, ASSISTANT, User, asked_about};
+use crate::transcripts::{ADA_SAYS, GRACE_SAYS, Written};
+use crate::web::{self, ASSISTANT, Heard, STORE, User, asked_about};
 
 /// The rooms of the meetings where the application's listener fails once a participant is out.
 static FAILING: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -306,6 +309,147 @@ async fn a_meeting_nobody_is_left_in_goes_with_its_guests_unless_it_was_recorded
     queue.assert_pushed_where::<TellMediaServer>(|told| told.closes() && told.room().as_str() == scene.room);
     scene.sync(&app).await;
     assert_eq!(scene.shown(), None);
+    Ok(())
+}
+
+/// Runs the daily prunes of recordings, transcripts and meetings, in the order the job that forgets a member chains them.
+async fn prune(app: &Application) {
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+    app.job(PruneTranscripts::default()).await.assert_succeeded();
+    app.job(PruneMeetings::default()).await.assert_succeeded();
+}
+
+/// A meeting Ada recorded and had written down with Grace, which a guest joined; Alan and Lin take part, too.
+async fn recorded(app: &Application) -> laravel::Result<Written> {
+    let written = Written::new(app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    written.transcribes(app).await.assert_succeeded();
+    arrive(
+        written.scene.id,
+        GuestName::parse("Charles")?,
+        &[ConsentKind::Transcript],
+    )
+    .await?;
+    assert_ne!(files(STORE).await?, Vec::<String>::new());
+    Ok(written)
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_recorded_meeting_nobody_is_left_in_goes_with_its_recordings_and_transcripts_at_the_prunes(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let events = event::fake();
+    let queue = queue::fake();
+    let written = recorded(&app).await?;
+    let (scene, id) = (&written.scene, written.scene.id);
+
+    for user in [&scene.ada, &scene.grace, &scene.alan, &written.lin] {
+        forget(&app, user).await;
+    }
+    queue.assert_chained::<(PruneRecordings, PruneTranscripts, PruneMeetings)>();
+    prune(&app).await;
+
+    assert_eq!(count("meetings").await?, 0);
+    for table in [
+        "meeting_recordings",
+        "meeting_recording_tracks",
+        "meeting_transcripts",
+        "meeting_transcript_lines",
+        "meeting_consents",
+        "meeting_guests",
+    ] {
+        assert_eq!(count(table).await?, 0, "{table}");
+    }
+    assert_eq!(files(STORE).await?, Vec::<String>::new());
+    events.assert_dispatched_where::<RecordingDeleted>(|deleted| deleted.meeting_id == id && deleted.by.is_none());
+    events.assert_dispatched_where::<TranscriptDeleted>(|deleted| deleted.meeting_id == id && deleted.by.is_none());
+    events.assert_dispatched_where::<MeetingDeleted>(|deleted| deleted.meeting_id == id && !deleted.expired);
+    Ok(())
+}
+
+/// The application where another prune takes every other due meeting as soon as this one deleted its first recording or
+/// transcript: after this one read its list, and before it locks the next meeting.
+fn create_app_with_another_prune() -> Application {
+    web::configure()
+        .with_events(|events, _| {
+            events.listen(async |event: Event<RecordingDeleted>| take_all_but(event.meeting_id).await);
+            events.listen(async |event: Event<TranscriptDeleted>| take_all_but(event.meeting_id).await);
+        })
+        .create()
+}
+
+async fn take_all_but(id: MeetingId) -> laravel::Result<()> {
+    db::table("meeting_transcripts")
+        .filter(col("meeting_id").ne(id))
+        .delete()
+        .await?;
+    db::table("meeting_recordings")
+        .filter(col("meeting_id").ne(id))
+        .delete()
+        .await?;
+    db::table("meetings").filter(col("id").ne(id)).delete().await.map(drop)
+}
+
+/// Two meetings with a recording and a transcript that nobody is left in; the first one.
+async fn two_abandoned(app: &Application) -> laravel::Result<MeetingId> {
+    let (first, second) = (Scene::new().await?, Scene::new().await?);
+    for scene in [&first, &second] {
+        start_recording(scene.id, &scene.ada, Records::SoundAndTranscript).await?;
+        for user in [&scene.grace, &scene.alan, &scene.ada] {
+            forget(app, user).await;
+        }
+        scene.sync(app).await;
+    }
+    Ok(first.id)
+}
+
+#[laravel::test(app = create_app_with_another_prune)]
+async fn a_prune_of_recordings_passes_by_a_meeting_another_one_took(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let first = two_abandoned(&app).await?;
+
+    app.job(PruneRecordings::default()).await.assert_succeeded();
+
+    assert_eq!(db::table("meetings").pluck::<MeetingId>("id").await?, [first]);
+    assert_eq!(count("meeting_recordings").await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = create_app_with_another_prune)]
+async fn a_prune_of_transcripts_passes_by_a_meeting_another_one_took(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let first = two_abandoned(&app).await?;
+
+    app.job(PruneTranscripts::default()).await.assert_succeeded();
+
+    assert_eq!(db::table("meetings").pluck::<MeetingId>("id").await?, [first]);
+    assert_eq!(count("meeting_transcripts").await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_recorded_meeting_someone_is_left_in_keeps_everything_at_the_prunes(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let events = event::fake();
+    let queue = queue::fake();
+    let written = recorded(&app).await?;
+    let scene = &written.scene;
+    let stored = files(STORE).await?;
+
+    for user in [&scene.ada, &scene.grace, &scene.alan] {
+        forget(&app, user).await;
+    }
+    queue.assert_not_pushed::<PruneRecordings>();
+    prune(&app).await;
+
+    assert_eq!(count("meetings").await?, 1);
+    assert_eq!(count("meeting_recordings").await?, 1);
+    assert_eq!(count("meeting_transcripts").await?, 1);
+    assert_eq!(count("meeting_guests").await?, 1);
+    assert_eq!(files(STORE).await?, stored);
+    events.assert_not_dispatched::<MeetingDeleted>();
     Ok(())
 }
 

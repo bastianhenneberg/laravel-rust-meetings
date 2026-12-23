@@ -167,17 +167,23 @@ laravel_rust_meetings::ForgetMember::new(Member::Person(user.id)).dispatch().awa
 ```
 
 It counts as withdrawing every consent the member gave: their tracks stop, none starts again, and all that was recorded
-of them is deleted, in meetings that are over, too. That comes first in each meeting and stays, even when
-what follows fails. They leave every meeting, and the media server takes them out of a room they are in. Where they were
-the last host, the person invited first takes over, an agent only where no person is left (`HostReplaced`). A meeting
-nobody is left in ends and is deleted with its guests, unless it was recorded (`MeetingDeleted`). The rows of their
-consents stay as the record of when they were given and withdrawn, with the key of an account that is gone and no name.
+of them is deleted, in meetings that are over, too. That comes first in each meeting and stays, even when what follows
+fails. They leave every meeting, and the media server takes them out of a room they are in. Where they were the last
+host, the person invited first takes over, an agent only where no person is left (`HostReplaced`). A meeting nobody is
+left in ends and is deleted with its guests (`MeetingDeleted`). One that was recorded goes with its recordings, their
+files, its transcripts and its consents at the next prunes, which `ForgetMember` starts at once: nobody who took part is
+left. Until then, whoever may manage recordings can still listen to them and read them. A track the media server still
+writes, or one that still waits to be written down, holds it up until a later daily prune. In a meeting someone is left
+in, the rows of their consents stay as the record of when they were given and withdrawn, with the key of an account that
+is gone and no name.
 
 ## A meeting's time
 
 `keeping_meetings_for(RetentionDays)`, by default a year after a meeting ended, the daily job `PruneMeetings` forgets
 it. A scheduled meeting that never started ended when it missed its time, a huddle or a call at the latest a day after
-it began ([`SweepMeetings`](#the-media-server)).
+it began ([`SweepMeetings`](#the-media-server)). The time of a meeting that is over and that nobody takes part in any
+more is up at once, and so is the time of its recordings and transcripts: `PruneRecordings`, `PruneTranscripts` and
+`PruneMeetings` delete them at their next run.
 
 - Its guests go, their names included, and when anyone came into its room and left (`AttendanceExpired`).
 - The meeting goes with who took part and every consent and answer once none of its recordings and transcripts is left
