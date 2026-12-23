@@ -49,8 +49,13 @@ export function device(kind: string, deviceId: string, label: string) {
 
 export class FakeRoom {
     static last: FakeRoom;
-    /** Whether the next connection fails as LiveKit's does when no media path is found: it disconnects, then throws. */
+    /** Whether the next connection fails before the media server answered: it disconnects, then throws. */
     static failNextConnect = false;
+    /**
+     * Whether the next connection fails as LiveKit's does when the media server answered but no way for sound and
+     * picture is found: it says the signal connected, disconnects, then throws.
+     */
+    static failNextMedia = false;
     /** One device of each kind, unnamed, as a browser lists them before it may use any. */
     static readonly getLocalDevices = vi.fn(async (kind: string, _ask: boolean): Promise<unknown[]> => [
         device(kind, 'default', ''),
@@ -69,6 +74,12 @@ export class FakeRoom {
     readonly connect = vi.fn(async (_url: string, _token: string) => {
         if (FakeRoom.failNextConnect) {
             FakeRoom.failNextConnect = false;
+            this.emit('disconnected');
+            throw new Error('could not establish signal connection');
+        }
+        if (FakeRoom.failNextMedia) {
+            FakeRoom.failNextMedia = false;
+            this.emit('signalConnected');
             this.emit('disconnected');
             throw new Error('could not establish pc connection');
         }
@@ -146,6 +157,7 @@ export const livekit = {
         MediaDevicesChanged: 'mediaDevicesChanged',
         Reconnecting: 'reconnecting',
         Reconnected: 'reconnected',
+        SignalConnected: 'signalConnected',
         Disconnected: 'disconnected',
     },
     Track: { Source: { Camera: 'camera', Microphone: 'microphone', ScreenShare: 'screen_share' } },

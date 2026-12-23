@@ -36,7 +36,7 @@ import { Sounds, Stage, type View } from './stage';
 // The room of a meeting on the media server, with livekit-client: everyone's camera and screen, their sound, and the
 // buttons for the reader's own. Only the room's page loads it, so no other page carries the client.
 
-type Connection = 'connecting' | 'connected' | 'reconnecting' | 'failed' | 'lost';
+type Connection = 'connecting' | 'connected' | 'reconnecting' | 'failed' | 'blocked' | 'lost';
 
 // Why the media server lets someone go for good: taken out, the room closed, or the same person joined elsewhere.
 // Any other end, such as a connection the client could not win back, leaves them a way back in.
@@ -52,6 +52,7 @@ const SAYS: Record<Exclude<Connection, 'connected'>, MessageKey> = {
     connecting: 'meetings.room.connecting',
     reconnecting: 'meetings.room.reconnecting',
     failed: 'meetings.room.failed',
+    blocked: 'meetings.room.blocked',
     lost: 'meetings.room.lost',
 };
 
@@ -105,9 +106,15 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
                 setConnection('lost');
             }
         };
+        // The media server took the token, so what failed afterwards is the way of sound and picture to it.
+        let signalled = false;
+        const signalConnected = () => {
+            signalled = true;
+        };
         room.on(RoomEvent.Reconnecting, reconnecting);
         room.on(RoomEvent.Reconnected, reconnected);
         room.on(RoomEvent.Disconnected, gone);
+        room.on(RoomEvent.SignalConnected, signalConnected);
 
         let cancelled = false;
         setConnection('connecting');
@@ -132,7 +139,7 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
                 refresh();
             } catch {
                 if (!cancelled) {
-                    setConnection('failed');
+                    setConnection(signalled ? 'blocked' : 'failed');
                 }
             }
         })();
@@ -145,6 +152,7 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
             room.off(RoomEvent.Reconnecting, reconnecting);
             room.off(RoomEvent.Reconnected, reconnected);
             room.off(RoomEvent.Disconnected, gone);
+            room.off(RoomEvent.SignalConnected, signalConnected);
             void room.disconnect();
             leaving.current = false;
         };
@@ -329,7 +337,7 @@ export function MeetingRoom({
                     {connection !== 'connected' && (
                         <div role="status" className="grid place-items-center gap-3 p-8 text-center">
                             <p>{t(SAYS[connection])}</p>
-                            {connection === 'failed' && (
+                            {(connection === 'failed' || connection === 'blocked') && (
                                 <Button type="button" onClick={retry}>
                                     {t('meetings.room.retry')}
                                 </Button>
@@ -341,7 +349,7 @@ export function MeetingRoom({
                             )}
                         </div>
                     )}
-                    {connection !== 'failed' && connection !== 'lost' && (
+                    {connection !== 'failed' && connection !== 'blocked' && connection !== 'lost' && (
                         <Stage
                             everyone={everyone}
                             local={local}

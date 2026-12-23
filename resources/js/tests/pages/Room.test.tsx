@@ -159,6 +159,7 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         render(<Room {...props()} />);
 
         await screen.findByText(text(locale, 'meetings.room.failed'));
+        expect(screen.queryByText(text(locale, 'meetings.room.blocked'))).toBeNull();
         expect(visits()).not.toHaveBeenCalled();
 
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.retry') }));
@@ -167,6 +168,23 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         await waitFor(() => expect(screen.queryByText(text(locale, 'meetings.room.failed'))).toBeNull());
         expect(screen.getByText(text(locale, 'meetings.room.alone'))).toBeTruthy();
         expect(visits()).not.toHaveBeenCalled();
+    });
+
+    it('says when the media server answered but sound and picture didn’t get through, and tries again', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        FakeRoom.failNextMedia = true;
+        render(<Room {...props()} />);
+
+        await screen.findByText(text(locale, 'meetings.room.blocked'));
+        expect(screen.queryByText(text(locale, 'meetings.room.failed'))).toBeNull();
+        expect(visits()).not.toHaveBeenCalled();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.retry') }));
+
+        await waitFor(() => expect(FakeRoom.last.connect).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(screen.queryByText(text(locale, 'meetings.room.blocked'))).toBeNull());
+        expect(screen.getByText(text(locale, 'meetings.room.alone'))).toBeTruthy();
     });
 
     it('keeps the meeting’s chat listening while its panel is closed, so it opens with what came meanwhile', async () => {
