@@ -372,7 +372,8 @@ The application gives the package its accounts and its rights:
 
 `routes::<User>` answers JSON, for an application to mount under a prefix of its choice. With the feature `ui`, `GET /`,
 `GET /recordings`, `GET /{meeting}` and the guest link answer a browser with a page, and a request that asks for JSON as
-before; `GET /{meeting}/room` is the room, for participants of a meeting that hasn't ended. Each route for signed-in
+before; `GET /{meeting}/room` is the room, for participants of a meeting that hasn't ended, and sends them to the
+meeting's page once it ended, Inertia's requests included. Each route for signed-in
 accounts asks first whether the account may `Use` meetings and do what it does, then whether they take part in the
 meeting it names, and only then reads its input: everyone else hears `403` or `404`, as for a meeting that isn't there.
 Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.

@@ -195,10 +195,42 @@ async fn the_room_brings_the_meetings_chat_right_after_the_page(app: Application
         .equals("chat.base", "http://localhost/chat")
         .etc();
 
+    Ok(())
+}
+
+// The room of a meeting that ended, from a tab left open, a reload or a bookmark, sends a member to the meeting's page,
+// which says that it ended; Inertia follows the redirect within its request. Who isn't in the meeting still finds
+// nothing there.
+#[laravel::test(app = web::create_app)]
+async fn the_room_of_a_meeting_that_ended_sends_a_member_to_the_meeting(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let id = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]),
+    )
+    .await?
+    .id;
     join(id, &ada).await?;
     end(id, &ada).await?;
+
     app.get(format!("/meetings/{id}/room"))
         .acting_as(&grace)
+        .await
+        .assert_redirect_to(format!("/meetings/{id}"));
+    app.get(format!("/meetings/{id}/room"))
+        .acting_as(&grace)
+        .header("x-inertia", "true")
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .component("vendor/meetings/Show")
+        .equals("present.meeting.id", id.get())
+        .etc();
+    app.get(format!("/meetings/{id}/room"))
+        .acting_as(&alan)
         .await
         .assert_not_found();
     Ok(())

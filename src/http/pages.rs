@@ -2,7 +2,6 @@
 //! it, and the lobby of a guest. What a page does from there, such as joining or inviting, it asks the routes for as
 //! JSON.
 
-use laravel::inertia::Page;
 use laravel::prelude::*;
 use laravel_rust_chat::{Embedded, Member, Profiled};
 use laravel_rust_wayfinder::Deferred;
@@ -86,13 +85,16 @@ pub(crate) async fn show<U: MeetingRoutesUser>(
 }
 
 /// `GET /{meeting}/room`: the room, and beside it the meeting's chat, which comes right after the page: a huddle's is
-/// the conversation it runs in, a scheduled meeting's or a call's the group of its participants.
+/// the conversation it runs in, a scheduled meeting's or a call's the group of its participants. The room of a meeting
+/// that ended sends its members to the meeting's page, which says so: a tab left open, a reload or a bookmark.
 pub(crate) async fn room<U: MeetingRoutesUser>(
     user: Authenticated<U>,
     Params(id): Params<MeetingId>,
-) -> laravel::Result<Page> {
+) -> laravel::Result<Response> {
     let present = crate::meeting(id, &*user).await?;
-    laravel::abort_if(present.meeting.has_ended(), 404)?;
+    if present.meeting.has_ended() {
+        return Ok(redirect!(show::<U>, id).into_response());
+    }
     let abilities = abilities_of(&*user).await?;
     // Who may not write in it gets no chat beside the videos.
     let conversation = present
@@ -114,7 +116,8 @@ pub(crate) async fn room<U: MeetingRoutesUser>(
         })
         .rescue(),
     }
-    .render())
+    .render()
+    .into_response())
 }
 
 /// The conversation for `me`, or nothing when they aren't in it, such as after they left the meeting's group.

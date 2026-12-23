@@ -199,12 +199,35 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(toasts()).not.toHaveBeenCalled();
         expect(visits()).not.toHaveBeenCalled();
 
+        render(<Room {...props()} />);
+        await connected();
         await hear('MeetingEnded', { meeting_id: 5, by: grace });
         expect(toasts()).toHaveBeenCalledWith('toast', {
             type: 'success',
             message: 'meetings.toasts.ended_by_host',
             replace: {},
         });
+    });
+
+    it('goes to the meeting once when it ends, and asks for nothing the events of its end bring after', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props({ me: grace, present: present(5, 'member') })} />);
+        await connected();
+        const reloaded = reloads();
+        visits().mockClear();
+        toasts().mockClear();
+
+        await hear('MeetingEnded', { meeting_id: 5, by: ada });
+        act(() => FakeRoom.last.emit('disconnected', DisconnectReason.ROOM_DELETED));
+        await hear('RecordingEnded', { meeting_id: 5, recording_id: 3, by: null });
+        await hear('ConsentChanged', { meeting_id: 5, attendee: 'p:2', kind: 'recording', given: false });
+        await hear('MeetingEnded', { meeting_id: 5, by: ada });
+
+        expect(visits()).toHaveBeenCalledTimes(1);
+        expect(visits()).toHaveBeenCalledWith(`${base}/5`);
+        expect(toasts()).toHaveBeenCalledTimes(1);
+        expect(reloaded).not.toHaveBeenCalled();
     });
 
     it('shows no chat to who may not write in it', async () => {

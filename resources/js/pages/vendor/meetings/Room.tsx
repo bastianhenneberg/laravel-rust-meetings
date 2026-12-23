@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { type FormEvent, useMemo, useState } from 'react';
+import { type FormEvent, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -202,12 +202,27 @@ export default function Room({
     const { meeting, guests } = present;
     const hosts = guests !== null;
     const waiting = (guests ?? []).filter((guest) => guest.state === 'waiting').map((guest) => guest.name);
-    const reload = () => router.reload({ only: ['present', 'people'] });
-    const reloadChat = () => router.reload({ only: ['present', 'chat'] });
-    const toMeeting = () => router.visit(api.meetingUrl(meeting.id));
+    // The way to the meeting's page is taken once: the end of a meeting closes its room on the media server too, and the
+    // events of its recording follow right after. A second visit would cancel the first, a reload ask for a room that
+    // is gone.
+    const leaving = useRef(false);
+    const reloadOnly = (only: string[]) => {
+        if (!leaving.current) {
+            router.reload({ only });
+        }
+    };
+    const reload = () => reloadOnly(['present', 'people']);
+    const reloadChat = () => reloadOnly(['present', 'chat']);
+    const toMeeting = () => {
+        if (leaving.current) {
+            return;
+        }
+        leaving.current = true;
+        router.visit(api.meetingUrl(meeting.id));
+    };
 
     useMeetingEvents(me, (event) => {
-        if (meetingOf(event) !== meeting.id) {
+        if (meetingOf(event) !== meeting.id || leaving.current) {
             return;
         }
         if (event.name === 'MeetingEnded') {

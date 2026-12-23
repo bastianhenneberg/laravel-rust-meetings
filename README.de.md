@@ -401,10 +401,11 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 `routes::<User>` antwortet mit JSON, damit eine Anwendung die Routen unter einem Präfix ihrer Wahl einhängt. Mit dem
 Feature `ui` antworten `GET /`, `GET /recordings`, `GET /{meeting}` und der Gastlink einem Browser mit einer Seite und
 einer Anfrage, die JSON will, wie bisher; `GET /{meeting}/room` ist der Raum, für Teilnehmende einer Besprechung, die
-nicht beendet ist. Jede Route für angemeldete Konten fragt zuerst, ob das Konto Besprechungen nutzen (`Use`) und tun
-darf, was sie tut, dann, ob es an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen
-hören `403` oder `404`, wie bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422`
-unter ihrem Feld, mit einer der `MESSAGES`.
+nicht beendet ist, und schickt sie zur Seite der Besprechung, sobald sie beendet ist, auch Anfragen von Inertia. Jede
+Route für angemeldete Konten fragt zuerst, ob das Konto Besprechungen nutzen (`Use`) und tun darf, was sie tut, dann, ob
+es an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen hören `403` oder `404`, wie
+bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem Feld, mit einer der
+`MESSAGES`.
 
 | Route | Recht neben `Use` | Tut |
 |---|---|---|
