@@ -543,6 +543,17 @@ Was die Anwendung in ihren eigenen Rahmen setzt, kommt aus `resources/js/vendor/
 Die Texte gibt es auf Deutsch und Englisch, und eine Anwendung überschreibt jeden unter demselben Schlüssel in den
 Übersetzungen, die sie ihren Seiten mitgibt.
 
+## Was der Browser erlauben muss
+
+Der Raum schickt Kamera, Mikrofon und einen geteilten Bildschirm an den Medienserver und lässt den Bildschirm eines
+Handys an. Eine Anwendung, die Sicherheits-Header sendet, erlaubt das den Seiten des Raums:
+
+- `Content-Security-Policy`: `connect-src` nennt den Medienserver, `wss://` und `https://` (livekit-client fragt
+  beide), neben dem eigenen Ursprung der Anwendung.
+- `Permissions-Policy`: `camera`, `microphone`, `display-capture` und `screen-wake-lock`, jeweils für `(self)`. Eine
+  strenge Richtlinie ohne `screen-wake-lock` zeigt keinen Fehler: Der Browser verweigert die Sperre, und in einer
+  langen Besprechung wird der Bildschirm des Handys dunkel.
+
 ## Regeln, die jede Änderung einhält
 
 - Jede Änderung ist eine Funktion, die eine Route, ein MCP-Werkzeug und der eigene Code der Anwendung gleichermaßen

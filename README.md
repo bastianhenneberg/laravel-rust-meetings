@@ -513,6 +513,17 @@ What the application puts into its own frame comes from `resources/js/vendor/mee
 The texts come in German and English, and an application overrides any of them under the same key in the
 translations it shares with its pages.
 
+## What the browser must allow
+
+The room sends the camera, the microphone and a shared screen to the media server, and keeps a phone's screen on. An
+application that sends security headers lets the room's pages do so:
+
+- `Content-Security-Policy`: `connect-src` names the media server, `wss://` and `https://` (livekit-client asks both),
+  beside the application's own origin.
+- `Permissions-Policy`: `camera`, `microphone`, `display-capture` and `screen-wake-lock`, each for `(self)`. A strict
+  policy without `screen-wake-lock` shows no error: the browser refuses the wake lock, and in a long meeting the
+  phone's screen goes dark.
+
 ## Rules every change keeps
 
 - Each change is one function, which a route, an MCP tool and the application's own code all call. It runs in one
