@@ -51,7 +51,10 @@ export class FakeRoom {
     static last: FakeRoom;
     /** Whether the next connection fails as LiveKit's does when no media path is found: it disconnects, then throws. */
     static failNextConnect = false;
-    static readonly getLocalDevices = vi.fn(async (_kind: string, _ask: boolean): Promise<unknown[]> => []);
+    /** One device of each kind, unnamed, as a browser lists them before it may use any. */
+    static readonly getLocalDevices = vi.fn(async (kind: string, _ask: boolean): Promise<unknown[]> => [
+        device(kind, 'default', ''),
+    ]);
     readonly localParticipant = new FakeParticipant('p:1');
     readonly remoteParticipants = new Map<string, FakeParticipant>();
     activeSpeakers: FakeParticipant[] = [];

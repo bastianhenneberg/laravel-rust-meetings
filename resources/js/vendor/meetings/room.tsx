@@ -125,7 +125,9 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
                 setConnection('connected');
                 const choice = chosenDevices();
                 // A device the browser refuses leaves the reader in the room without it; the button says it is off.
-                await room.localParticipant.setMicrophoneEnabled(choice.microphone).catch(() => undefined);
+                await room.localParticipant
+                    .setMicrophoneEnabled(choice.microphone && (await hasMicrophone()))
+                    .catch(() => undefined);
                 await room.localParticipant.setCameraEnabled(choice.camera).catch(() => undefined);
                 refresh();
             } catch {
@@ -154,6 +156,15 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
     };
 
     return { room, connection, retry, refresh, leave };
+}
+
+/**
+ * Whether the browser has a microphone at all. livekit-client reserves the microphone's place on the media server before
+ * it asks the browser for one; where there is none, it cancels that reservation and leaves the rejection unhandled.
+ */
+async function hasMicrophone(): Promise<boolean> {
+    const microphones = await Room.getLocalDevices('audioinput', false).catch(() => []);
+    return microphones.length > 0;
 }
 
 /** Keeps a phone's screen on while the reader is in the room; where the browser refuses, it may still go dark. */
@@ -259,7 +270,10 @@ export function MeetingRoom({
     const toggle = async (device: 'microphone' | 'camera' | 'screen') => {
         try {
             if (device === 'microphone') {
-                await local.setMicrophoneEnabled(!local.isMicrophoneEnabled);
+                const on = !local.isMicrophoneEnabled;
+                if (!on || (await hasMicrophone())) {
+                    await local.setMicrophoneEnabled(on);
+                }
             } else if (device === 'camera') {
                 await local.setCameraEnabled(!local.isCameraEnabled);
             } else {

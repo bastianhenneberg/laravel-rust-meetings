@@ -74,6 +74,31 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(screen.queryByText(text(locale, 'meetings.room.alone'))).toBeNull();
     });
 
+    it('leaves the microphone off where the browser has none, rather than ask livekit for one', async () => {
+        inLocale(locale);
+        sessionStorage.setItem('meetings.devices', JSON.stringify({ camera: false, microphone: true }));
+        FakeRoom.getLocalDevices.mockImplementation(async (kind) =>
+            kind === 'audioinput' ? [] : [device(kind, 'default', '')],
+        );
+        onTestFinished(() => {
+            FakeRoom.getLocalDevices.mockReset();
+        });
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props()} />);
+        await connected();
+        const asked = vi.spyOn(FakeRoom.last.localParticipant, 'setMicrophoneEnabled');
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.devices.microphone_on') }));
+
+        expect(asked).not.toHaveBeenCalledWith(true);
+        expect(FakeRoom.last.localParticipant.isMicrophoneEnabled).toBe(false);
+        expect(
+            screen
+                .getByRole('button', { name: text(locale, 'meetings.devices.microphone_on') })
+                .getAttribute('aria-pressed'),
+        ).toBe('false');
+    });
+
     it('names the reader’s own screen as theirs, and another’s by their name', async () => {
         inLocale(locale);
         onTestFinished(sharingScreens());
