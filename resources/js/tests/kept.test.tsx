@@ -96,6 +96,10 @@ describe.each(['de', 'en'])('the recordings of a meeting in %s', (locale) => {
         expect(player.tagName).toBe('AUDIO');
         expect(player.getAttribute('src')).toBe('/meetings/5/recordings/3/audio');
         expect(player.getAttribute('preload')).toBe('none');
+        // Not a grid item itself: Firefox would give its row the height of a video, an empty strip beside the player.
+        expect(player.parentElement?.tagName).toBe('DIV');
+        expect(player.parentElement?.childElementCount).toBe(1);
+        expect(player.closest('li')).not.toBe(player.parentElement);
         expect(screen.getByText('42:12', { exact: false })).toBeTruthy();
         expect(screen.getByText(text(locale, 'meetings.kept.states.ready'))).toBeTruthy();
         expect(

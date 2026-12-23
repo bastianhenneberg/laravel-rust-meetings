@@ -103,13 +103,17 @@ export function KeptRecordings({
                                 </Badge>
                             </div>
                             {recording.state === 'ready' && (
-                                <audio
-                                    controls
-                                    preload="none"
-                                    src={audio}
-                                    aria-label={t('meetings.kept.listen', { when: started })}
-                                    className="w-full dark:scheme-dark"
-                                />
+                                // In a block of its own: as a grid item, Firefox gives the player's row a video's
+                                // height of 150 pixels, an empty strip beside its 40.
+                                <div>
+                                    <audio
+                                        controls
+                                        preload="none"
+                                        src={audio}
+                                        aria-label={t('meetings.kept.listen', { when: started })}
+                                        className="block w-full dark:scheme-dark"
+                                    />
+                                </div>
                             )}
                             {recording.state === 'empty' && (
                                 <p className="text-muted-foreground">{t('meetings.kept.empty')}</p>
