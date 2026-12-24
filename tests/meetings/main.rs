@@ -11,11 +11,14 @@ mod forgetting;
 mod guests;
 mod huddles;
 mod kept;
+#[cfg(feature = "mcp")]
+mod languages;
 mod live;
 mod livekit;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod measuring;
+mod messages;
 #[cfg(feature = "ui")]
 mod pages;
 mod people;

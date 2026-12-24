@@ -6,16 +6,45 @@ All notable changes to this crate are documented here. The format follows
 
 ## Unreleased
 
+The meetings' messages come with their German translation, in the language of the request.
+
+### Upgrading
+
+1. `MESSAGES` is gone, and with it the names an application translated the messages under. Delete the translations
+   under `validation.meetings_…`: German comes with the package. For another language or your own wording, add the
+   English text to your `lang/<locale>.json`, which wins over the package's. The language is the framework's,
+   `APP_LOCALE` or `lang::set_locale`, which laravel-rust-localization sets from 0.8.1 on.
+2. `MeetingHolder::translate_tool` and `MeetingHolder::translate_message` are gone: delete them from your holder. A
+   tool's description and the reason it turns the holder away come in the language `McpHolder::speaking` sets, from
+   the same translations.
+3. `Refused` and `NotNow` are no longer `Copy`. Their `message` stays the English text; they display in the request's
+   language.
+4. Run `laravel meetings:ui` again: the comment of `vendor/meetings/i18n.ts` changed with the language the server
+   answers in.
+
+### Added
+
+- The German translation of every message, `lang/de.json`, looked up by the framework.
+
 ### Changed
 
 - Built on laravel-rust-support 0.2, with `mcp` laravel-rust-mcp-access 0.13, and on the release of laravel-rust-chat
   that uses them too; the lockfile takes laravel-rust-wayfinder 0.5.1. An application raises laravel-rust-mcp-access to
-  0.13 and laravel-rust-api-tokens to 0.9 in the same step, as their upgrade notes describe.
+  0.13 and laravel-rust-api-tokens to 0.9 in the same step, as their upgrade notes describe. A tool's refusal with a
+  reason other than `403`, `404` and a validation error, such as `409` for a meeting that has ended, now reaches the
+  client with that reason and is logged as `denied`.
+- A validation error (`422`), a refusal (`403`), a change the meeting's state doesn't allow now (`409`), an expired
+  guest link (`410`) and a tool's description come in the request's language, through `lang::get!`, instead of in
+  English for the application to translate afterwards, which laravel-rust-localization 0.9 no longer does.
 
 ### Fixed
 
 - The meetings' pages show the wording an application overrides with laravel-rust-localization 0.9 as well, which shares
   every text by its whole key (`"meetings.title"`) instead of in groups. Both forms work.
+
+### Removed
+
+- `MESSAGES`, `MeetingHolder::translate_tool` and `MeetingHolder::translate_message`.
 
 ## 0.9.0 – 2026-12-23
 

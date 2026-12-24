@@ -382,7 +382,7 @@ before; `GET /{meeting}/room` is the room, for participants of a meeting that ha
 meeting's page once it ended, Inertia's requests included. Each route for signed-in
 accounts asks first whether the account may `Use` meetings and do what it does, then whether they take part in the
 meeting it names, and only then reads its input: everyone else hears `403` or `404`, as for a meeting that isn't there.
-Input that doesn't pass answers `422` under its field, with one of `MESSAGES`.
+Input that doesn't pass answers `422` under its field, with one of the package's messages in the request's language.
 
 | Route | Ability besides `Use` | Does |
 |---|---|---|
@@ -463,10 +463,8 @@ behind a token is `MeetingHolder::meeting_account`.
 A tool that changes something locks the meeting it names first, then asks for the rights, then whether the holder takes
 part and hosts where it is for hosts, and only then reads its arguments. A token that only reads gets `meetings_list`,
 `meeting_get`, `meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search` and
-`meeting_transcript_read`. The descriptions are in `MESSAGES` as
-`meetings_tool_<name>`, for the application to translate (`MeetingHolder::translate_tool`). A tool that turns the
-holder away (`403`) says why in a message of `MESSAGES`, which `MeetingHolder::translate_message` translates by its
-name; both keep the English unless the application translates.
+`meeting_transcript_read`. The descriptions, and the reason a tool gives when it turns the holder away (`403`) or the
+meeting's state doesn't allow it now (`409`), come in the language `McpHolder::speaking` sets.
 
 ## Real time
 
@@ -519,6 +517,11 @@ What the application puts into its own frame comes from `resources/js/vendor/mee
 The texts come in German and English, and an application overrides any of them under the same key in the
 translations it shares with its pages.
 
+What the server says, a field's validation, a refusal and the tools' descriptions, comes in the request's language,
+the framework's `APP_LOCALE` or `lang::set_locale`. German comes with the package, `lang/de.json`, under the English
+text; for another language or your own wording, add the English text to your `lang/<locale>.json`, which wins over the
+package's.
+
 ## What the browser must allow
 
 The room sends the camera, the microphone and a shared screen to the media server, and keeps a phone's screen on. An
@@ -541,7 +544,7 @@ application that sends security headers lets the room's pages do so:
 - Two huddles can't run in one conversation: the column `running_key` is unique, and the second start takes part in
   the first.
 - Who doesn't take part gets `404`, so a meeting's existence stays hidden. A participant who may not do something gets
-  `Refused` (`403`), and a change that comes too late `NotNow` (`409`), each with one of `MESSAGES`.
+  `Refused` (`403`), and a change that comes too late `NotNow` (`409`), each with one of the package's messages.
 - Reading takes the same statements however many meetings and participants there are: the list one, a meeting four, a
   fifth for a host's guests, one more for the recording of a meeting that allows one, and one more for what the
   recordings asked the reader when it was recorded. Its recordings take three

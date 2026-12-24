@@ -7,8 +7,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{ConversationId, Title};
 use laravel_rust_meetings::{
-    GuestId, GuestName, LASTS_TOO_LONG, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, MESSAGES, MeetingAbility, MeetingAccount,
-    MeetingId, NewMeeting, ONLY_HOSTS, RECORDING_NOT_ALLOWED, STARTS_TOO_LATE, arrive, call, schedule,
+    GuestId, GuestName, LASTS_TOO_LONG, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, MEETING_ENDED, MeetingAbility,
+    MeetingAccount, MeetingId, NewMeeting, ONLY_HOSTS, RECORDING_NOT_ALLOWED, STARTS_TOO_LATE, arrive, call, schedule,
 };
 use serde_json::{Value, json};
 
@@ -173,13 +173,13 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
         time["ends_at"]["description"],
         "after starts_at, at most 24 hours after it"
     );
+    let german: serde_json::Map<String, Value> = serde_json::from_str(include_str!("../../lang/de.json"))?;
     for tool in all["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], json!("object"), "{}", tool["name"]);
-        let name = tool["name"].as_str().unwrap();
-        let text = format!("meetings_tool_{name}");
         assert!(
-            MESSAGES.contains(&(text.as_str(), tool["description"].as_str().unwrap())),
-            "{name}"
+            german.contains_key(tool["description"].as_str().unwrap()),
+            "{}",
+            tool["name"]
         );
     }
     Ok(())
@@ -962,5 +962,29 @@ async fn who_is_removed_from_the_meeting_finds_no_transcript_of_it_by_tool(app: 
     let found = done(&app, &grace, "meeting_transcripts_search", search).await;
     assert_eq!(found["hits"], json!([]));
     assert_eq!(refused(&app, &grace, "meeting_transcript_read", key).await, NOT_FOUND);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn a_tool_turned_away_for_the_meetings_state_tells_why_and_is_logged_as_denied(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    let token = token(&ada).await?;
+    let meeting = json!({ "meeting": scene.meeting.get() });
+    done(&app, &token, "meeting_end", meeting.clone()).await;
+
+    let said = refused(&app, &token, "meeting_join_token", meeting).await;
+
+    assert_eq!(said, MEETING_ENDED);
+    let outcome: Option<String> = laravel::db::table("mcp_actions")
+        .filter(laravel::db::col("tool").eq("meeting_join_token"))
+        .value("outcome")
+        .await?;
+    assert_eq!(outcome.as_deref(), Some("denied"));
     Ok(())
 }

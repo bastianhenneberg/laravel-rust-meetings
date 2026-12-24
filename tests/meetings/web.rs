@@ -616,6 +616,7 @@ pub async fn report(app: &Application, text: &str) -> TestResponse {
 #[cfg(feature = "mcp")]
 pub mod mcp {
     use laravel::foundation::ApplicationBuilder;
+    use laravel::lang;
     use laravel::testing::TestResponse;
     use laravel::testing::prelude::*;
     use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
@@ -689,26 +690,37 @@ pub mod mcp {
         fn translate(&self, notice: Notice) -> String {
             format!("[{}] {}", notice.key(), notice.english())
         }
+
+        fn speaking<T>(&self, work: impl Future<Output = T> + Send) -> impl Future<Output = T> + Send {
+            let german = self.name == "Hilde";
+            async move {
+                if german {
+                    lang::set_locale("de");
+                }
+                work.await
+            }
+        }
     }
 
-    /// The account called `Robot` stands for a holder meetings don't know, though it may do everything; the account
-    /// called `Hilde` reads German.
+    /// The account called `Robot` stands for a holder meetings don't know, though it may do everything.
     impl MeetingHolder for User {
         fn meeting_account(&self) -> Option<impl MeetingAccount + '_> {
             (self.name != "Robot").then_some(self)
-        }
-
-        fn translate_message(&self, name: &str, english: &'static str) -> String {
-            match (self.name.as_str(), name) {
-                ("Hilde", "meetings_only_hosts") => "Das kann nur die Leitung dieses Meetings.".to_owned(),
-                ("Hilde", "meetings_recording_not_allowed") => "Dieses Meeting wurde ohne Aufnahme geplant.".to_owned(),
-                _ => english.to_owned(),
-            }
         }
     }
 
     pub fn create_app() -> Application {
         with_mcp(configure())
+    }
+
+    /// The application with its tools, in German. It starts in `tests`, without a `lang` of its own: the German is the
+    /// package's.
+    pub fn german() -> Application {
+        with_mcp(
+            configure()
+                .for_testing(concat!(env!("CARGO_MANIFEST_DIR"), "/tests"))
+                .with_envs([("APP_LOCALE", "de")]),
+        )
     }
 
     fn with_mcp(builder: ApplicationBuilder) -> Application {

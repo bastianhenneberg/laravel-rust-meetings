@@ -16,6 +16,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use laravel::db::{self, col};
+use laravel::lang;
 use laravel::prelude::*;
 use laravel_rust_chat::{ConversationId, Member};
 use laravel_rust_mcp_access::{Called, Effect, McpHolder, McpRequest, Tool, arguments};
@@ -29,14 +30,14 @@ use crate::http::{consent_kind_argument, parsed};
 use crate::kept::{manages_recordings, reach};
 use crate::locking::lock_on_sqlite;
 use crate::messages::{
-    ATTENDEE_INVALID, MESSAGES, TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE,
-    TOOL_MEETING_CONSENT_WITHDRAW, TOOL_MEETING_CREATE, TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT,
-    TOOL_MEETING_GUEST_LINK, TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE,
-    TOOL_MEETING_JOIN_TOKEN, TOOL_MEETING_MESSAGE, TOOL_MEETING_PEOPLE, TOOL_MEETING_RECORDING_DELETE,
-    TOOL_MEETING_RECORDING_START, TOOL_MEETING_RECORDING_STOP, TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE,
-    TOOL_MEETING_TRANSCRIPT_DELETE, TOOL_MEETING_TRANSCRIPT_READ, TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
+    ATTENDEE_INVALID, TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE, TOOL_MEETING_CONSENT_WITHDRAW,
+    TOOL_MEETING_CREATE, TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT, TOOL_MEETING_GUEST_LINK,
+    TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE, TOOL_MEETING_JOIN_TOKEN,
+    TOOL_MEETING_MESSAGE, TOOL_MEETING_PEOPLE, TOOL_MEETING_RECORDING_DELETE, TOOL_MEETING_RECORDING_START,
+    TOOL_MEETING_RECORDING_STOP, TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE, TOOL_MEETING_TRANSCRIPT_DELETE,
+    TOOL_MEETING_TRANSCRIPT_READ, TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
 };
-use crate::refused::{Refused, invalid};
+use crate::refused::invalid;
 use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, RecordingId, TranscriptId};
 
 /// A holder of MCP tokens who may be someone meetings ask: the application's account behind a token, a person or an
@@ -57,20 +58,6 @@ pub trait MeetingHolder: McpHolder {
     /// The account behind the token, a person or an agent; none for a holder meetings don't know, whom the tools
     /// answer "you may not do that".
     fn meeting_account(&self) -> Option<impl MeetingAccount + '_>;
-
-    /// A tool's description in the holder's language: translate it by its `name`, one of
-    /// [`MESSAGES`], or keep it in `english`.
-    fn translate_tool(&self, name: &str, english: &'static str) -> String {
-        let _ = name;
-        english.to_owned()
-    }
-
-    /// Why a tool turned the holder away, in the holder's language: translate the refusal by its `name`, one of
-    /// [`MESSAGES`], or keep it in `english`. The client shows it to the person as it is.
-    fn translate_message(&self, name: &str, english: &'static str) -> String {
-        let _ = name;
-        english.to_owned()
-    }
 }
 
 /// The meetings' tools in `area` of the application, one for each route of signed-in accounts:
@@ -736,9 +723,8 @@ impl<H: MeetingHolder> Tool<H> for MeetingTool<H> {
         self.action.effect()
     }
 
-    fn description(&self, user: &H) -> String {
-        let name = format!("meetings_tool_{}", self.action.name());
-        user.translate_tool(&name, self.action.description())
+    fn description(&self, _: &H) -> String {
+        lang::get!(self.action.description())
     }
 
     fn input_schema(&self) -> Map<String, Value> {
@@ -746,25 +732,8 @@ impl<H: MeetingHolder> Tool<H> for MeetingTool<H> {
     }
 
     fn call<'a>(&'a self, user: &'a H, arguments: Value, _: &'a McpRequest) -> Called<'a> {
-        Box::pin(async move {
-            self.action
-                .run(user, arguments)
-                .await
-                .map_err(|error| in_holders_words(user, error))
-        })
+        Box::pin(self.action.run(user, arguments))
     }
-}
-
-/// A refusal in the holder's language, as a `403` with the translated reason; any other error as it is.
-fn in_holders_words(user: &impl MeetingHolder, error: laravel::Error) -> laravel::Error {
-    let Some(&Refused { message }) = error.downcast_ref::<Refused>() else {
-        return error;
-    };
-    let reason = match MESSAGES.iter().find(|(_, english)| *english == message) {
-        Some((name, _)) => user.translate_message(name, message),
-        None => message.to_owned(),
-    };
-    laravel::abort_with(403, reason)
 }
 
 /// The meeting a tool names.

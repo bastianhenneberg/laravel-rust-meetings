@@ -409,8 +409,8 @@ einer Anfrage, die JSON will, wie bisher; `GET /{meeting}/room` ist der Raum, f�
 nicht beendet ist, und schickt sie zur Seite der Besprechung, sobald sie beendet ist, auch Anfragen von Inertia. Jede
 Route für angemeldete Konten fragt zuerst, ob das Konto Besprechungen nutzen (`Use`) und tun darf, was sie tut, dann, ob
 es an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen hören `403` oder `404`, wie
-bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem Feld, mit einer der
-`MESSAGES`.
+bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem Feld, mit einer
+Meldung des Pakets in der Sprache der Anfrage.
 
 | Route | Recht neben `Use` | Tut |
 |---|---|---|
@@ -491,10 +491,8 @@ Konto hinter einem Token ist `MeetingHolder::meeting_account`.
 Ein Werkzeug, das etwas ändert, sperrt zuerst die genannte Besprechung, fragt dann nach den Rechten, dann, ob der
 Inhaber teilnimmt und, wo es um Leitende geht, leitet, und liest erst danach seine Argumente. Ein Token, das nur liest,
 bekommt `meetings_list`, `meeting_get`, `meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search`
-und `meeting_transcript_read`. Die Beschreibungen stehen in `MESSAGES` als `meetings_tool_<name>`, damit die Anwendung
-sie übersetzt (`MeetingHolder::translate_tool`). Weist ein Werkzeug den Inhaber ab (`403`), nennt es den Grund mit einer
-Meldung aus `MESSAGES`, die `MeetingHolder::translate_message` über ihren Namen übersetzt; ohne Übersetzung der
-Anwendung bleibt beides Englisch.
+und `meeting_transcript_read`. Die Beschreibungen und der Grund, mit dem ein Werkzeug den Inhaber abweist (`403`) oder
+den der Stand der Besprechung gerade nicht zulässt (`409`), kommen in der Sprache, die `McpHolder::speaking` setzt.
 
 ## Echtzeit
 
@@ -548,6 +546,11 @@ Was die Anwendung in ihren eigenen Rahmen setzt, kommt aus `resources/js/vendor/
 Die Texte gibt es auf Deutsch und Englisch, und eine Anwendung überschreibt jeden unter demselben Schlüssel in den
 Übersetzungen, die sie ihren Seiten mitgibt.
 
+Was der Server sagt, die Prüfung eines Felds, eine Absage und die Beschreibungen der Werkzeuge, kommt in der Sprache der
+Anfrage, `APP_LOCALE` oder `lang::set_locale` des Frameworks. Deutsch bringt das Paket mit, `lang/de.json`, unter dem
+englischen Text; für eine weitere Sprache oder eigenen Wortlaut kommt der englische Text in die eigene
+`lang/<locale>.json`, die vor der des Pakets gilt.
+
 ## Was der Browser erlauben muss
 
 Der Raum schickt Kamera, Mikrofon und einen geteilten Bildschirm an den Medienserver und lässt den Bildschirm eines
@@ -571,8 +574,8 @@ Handys an. Eine Anwendung, die Sicherheits-Header sendet, erlaubt das den Seiten
 - In einer Unterhaltung können nicht zwei Huddles laufen: Die Spalte `running_key` ist eindeutig, und der zweite Start
   nimmt am ersten teil.
 - Wer nicht teilnimmt, bekommt `404`, so bleibt verborgen, dass es die Besprechung gibt. Wer teilnimmt, aber etwas nicht
-  darf, bekommt `Refused` (`403`), und eine Änderung, die zu spät kommt, `NotNow` (`409`), jeweils mit einer der
-  `MESSAGES`.
+  darf, bekommt `Refused` (`403`), und eine Änderung, die zu spät kommt, `NotNow` (`409`), jeweils mit einer Meldung
+  des Pakets.
 - Das Lesen braucht dieselben Abfragen, wie viele Besprechungen und Teilnehmende es auch gibt: die Liste eine, eine
   Besprechung vier, eine fünfte für die Gäste, wenn eine Leitung fragt, eine weitere für die Aufnahme, wenn die
   Besprechung eine erlaubt, und noch eine dafür, was die Aufnahmen den Lesenden gefragt haben, wenn aufgenommen

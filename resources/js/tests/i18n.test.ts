@@ -12,9 +12,15 @@ function translate(locale: string | undefined, translations?: object) {
 
 /** The server's messages, by name, as `src/messages.rs` lists them; the tools' descriptions aren't shown here. */
 function serverMessages(): [string, string][] {
-    return [...source.matchAll(/^\s+([A-Z_]+) = "((?:[^"\\]|\\.)*)";/gm)]
+    return [...source.matchAll(/^pub const ([A-Z_]+): &str =\s*"((?:[^"\\]|\\.)*)";/gm)]
         .filter(([, name]) => !name.startsWith('TOOL_'))
-        .map(([, name, text]) => [name.toLowerCase(), text]);
+        .map(([, name, text]) => [
+            name.toLowerCase(),
+            text
+                .replace(/\\\n\s*/g, '')
+                .replaceAll('\\"', '"')
+                .replaceAll('\\\\', '\\'),
+        ]);
 }
 
 /** The package's code that shows texts: of its wording, only what follows the tables of texts. */

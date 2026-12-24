@@ -115,6 +115,7 @@ impl ServiceProvider for MeetingsServiceProvider {
         app.instance(self.transcript_retention);
         app.instance(self.meeting_retention);
         app.migrations().add(migrations());
+        app.translations(laravel::embed!("lang"));
         app.discover(env!("CARGO_CRATE_NAME"));
         app.schedule().job(SweepMeetings::default()).every_minute();
         app.schedule().job(SweepRecordings::default()).every_five_minutes();

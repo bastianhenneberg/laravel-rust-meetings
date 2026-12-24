@@ -5,6 +5,7 @@
 //! withdraw a consent; nobody else can guess them, and the guest needs no session or cookie.
 
 use laravel::http::{Created, NoContent};
+use laravel::lang;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::url::{self, InvalidSignature};
@@ -50,7 +51,7 @@ pub(crate) fn guest_link(id: MeetingId, hours: Option<i64>) -> laravel::Result<G
 fn signed(request: &Request) -> laravel::Result<()> {
     match request.validate_signature(&[]) {
         Ok(()) => Ok(()),
-        Err(InvalidSignature::Expired) => Err(laravel::abort_with(410, GUEST_LINK_EXPIRED)),
+        Err(InvalidSignature::Expired) => Err(laravel::abort_with(410, lang::get!(GUEST_LINK_EXPIRED))),
         Err(_) => Err(laravel::abort(403)),
     }
 }

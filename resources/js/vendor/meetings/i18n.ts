@@ -631,8 +631,8 @@ export function useTranslation() {
     };
 }
 
-// The server answers in English, the sentences its `MESSAGES` list by name; the page shows each in the reader's
-// language. A sentence it doesn't know, such as one the application translated already, it shows as it came.
+// The server answers in the request's language. An English sentence of its messages the page shows in the reader's
+// language; one it doesn't know, such as one the server translated already, it shows as it came.
 const byServerText: Record<string, MessageKey> = Object.fromEntries(
     Object.entries(en)
         .filter(([key]) => key.startsWith('meetings.errors.'))

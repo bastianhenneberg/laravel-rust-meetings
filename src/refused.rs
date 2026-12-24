@@ -3,57 +3,70 @@
 use std::fmt;
 
 use laravel::errors::Status;
+use laravel::lang;
 use laravel::validation::InvalidInput;
 
 /// A change that someone may not make, such as ending a meeting they don't host: it answers `403 Forbidden` with its
-/// message, one of [`MESSAGES`](crate::MESSAGES).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Status)]
+/// message in the current language.
+#[derive(Clone, Debug, PartialEq, Eq, Status)]
 #[status(403)]
 #[non_exhaustive]
 pub struct Refused {
-    /// Why, as one of [`MESSAGES`](crate::MESSAGES).
+    /// Why, as the English text of one of the package's messages, the key of its translation.
     pub message: &'static str,
+    translated: String,
 }
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.message)
+        f.write_str(&self.translated)
     }
 }
 
 impl std::error::Error for Refused {}
 
-/// A change that the meeting's state doesn't allow now, such as joining one that has ended or a guest asking to join
-/// before a host let them in: it answers `409 Conflict` with its message, one of [`MESSAGES`](crate::MESSAGES).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Status)]
+/// A change that the meeting's state doesn't allow now: it answers `409 Conflict` with its message in the current
+/// language.
+///
+/// Such as joining a meeting that has ended, or a guest asking to join before a host let them in.
+#[derive(Clone, Debug, PartialEq, Eq, Status)]
 #[status(409)]
 #[non_exhaustive]
 pub struct NotNow {
-    /// Why, as one of [`MESSAGES`](crate::MESSAGES).
+    /// Why, as the English text of one of the package's messages, the key of its translation.
     pub message: &'static str,
+    translated: String,
 }
 
 impl fmt::Display for NotNow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.message)
+        f.write_str(&self.translated)
     }
 }
 
 impl std::error::Error for NotNow {}
 
-/// The refusal with `message`.
+/// The refusal with `message`, in the current language.
 pub(crate) fn refused(message: &'static str) -> laravel::Error {
-    Refused { message }.into()
+    Refused {
+        message,
+        translated: lang::get!(message),
+    }
+    .into()
 }
 
-/// The answer that the meeting's state doesn't allow it now, with `message`.
+/// The answer that the meeting's state doesn't allow it now, with `message` in the current language.
 pub(crate) fn not_now(message: &'static str) -> laravel::Error {
-    NotNow { message }.into()
+    NotNow {
+        message,
+        translated: lang::get!(message),
+    }
+    .into()
 }
 
-/// The validation error (`422`) with `message` under `field`.
+/// The validation error (`422`) with `message` under `field`, in the current language.
 pub(crate) fn invalid(field: &str, message: &str) -> laravel::Error {
     let mut errors = InvalidInput::new();
-    errors.add(field, message);
+    errors.add(field, lang::get!(message));
     errors.into()
 }

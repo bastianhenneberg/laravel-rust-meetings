@@ -11,7 +11,7 @@ keywords = ["laravel", "meetings", "video", "livekit", "webrtc"]
 categories = ["web-programming"]
 # A product package never goes to crates.io: an application takes a release by its tag in this repository.
 publish = false
-include = ["/src/**", "/database/**", "/build.rs", "/Cargo.toml", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+include = ["/src/**", "/database/**", "/lang/**", "/build.rs", "/Cargo.toml", "/README.md", "/LICENSE", "/CHANGELOG.md"]
 
 # Without a database driver the framework's database crate doesn't build: an application picks one, docs.rs gets
 # Postgres.
