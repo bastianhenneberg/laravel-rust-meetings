@@ -24,11 +24,15 @@ cleanup() {
 }
 trap cleanup EXIT
 docker network create "$run" >/dev/null
+# The databases keep their data in memory: the tests wait on the disk, not on the processor.
 docker run -d --name "$run-postgres" --network "$run" --network-alias postgres \
+    --tmpfs /var/lib/postgresql:rw,size=2g \
     -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=laravel postgres:18-alpine >/dev/null
 docker run -d --name "$run-mysql" --network "$run" --network-alias mysql \
+    --tmpfs /var/lib/mysql:rw,size=2g \
     -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=laravel mysql:8.4 >/dev/null
 docker run -d --name "$run-mariadb" --network "$run" --network-alias mariadb \
+    --tmpfs /var/lib/mysql:rw,size=2g \
     -e MARIADB_ROOT_PASSWORD=root -e MARIADB_DATABASE=laravel mariadb:11.8 >/dev/null
 until docker exec "$run-postgres" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done
 until docker exec "$run-mysql" mysqladmin ping -h 127.0.0.1 -proot >/dev/null 2>&1; do sleep 1; done
