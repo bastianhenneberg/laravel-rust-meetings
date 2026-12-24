@@ -6,6 +6,16 @@ All notable changes to this crate are documented here. The format follows
 
 ## Unreleased
 
+### Upgrading
+
+1. Run `laravel meetings:ui` again: the pages' German texts changed.
+
+### Changed
+
+- The German texts address the reader as „du“, as the chat's do: the pages, the toasts, the messages and the tools'
+  descriptions. An application that wants „Sie“ overrides them in its own `lang/de.json` and in the translations it
+  shares with its pages.
+
 ### Fixed
 
 - The German descriptions of the consent tools say „Mitschrift“ and „Leitung“ like every other text, name the

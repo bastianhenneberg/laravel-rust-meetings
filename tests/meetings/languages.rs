@@ -25,10 +25,7 @@ async fn a_german_application_answers_in_german(app: Application) -> laravel::Re
         .json(json!({ "title": "Review", "starts_at": "2207-01-01T10:00:00Z" }))
         .await
         .assert_unprocessable()
-        .assert_json_path(
-            "errors.starts_at.0",
-            "Wählen Sie einen Beginn höchstens 12 Monate ab heute.",
-        );
+        .assert_json_path("errors.starts_at.0", "Wähle einen Beginn höchstens 12 Monate ab heute.");
     let end = |user: &User| {
         app.post(format!("/meetings/{m}/end"))
             .header("accept", "application/json")

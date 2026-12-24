@@ -37,12 +37,11 @@ const de: Record<ToastKey, string> = {
     'meetings.toasts.scheduled': 'Meeting geplant.',
     'meetings.toasts.invited': 'Eingeladen.',
     'meetings.toasts.removed': 'Aus dem Meeting genommen.',
-    'meetings.toasts.left': 'Sie haben das Meeting verlassen.',
+    'meetings.toasts.left': 'Du hast das Meeting verlassen.',
     'meetings.toasts.ended': 'Meeting für alle beendet.',
     'meetings.toasts.ended_by_host': 'Das Meeting ist beendet.',
     'meetings.toasts.link_copied': 'Gastlink kopiert.',
-    'meetings.toasts.link_made':
-        'Gastlink erstellt. Der Browser ließ ihn nicht kopieren: Kopieren Sie ihn aus dem Feld.',
+    'meetings.toasts.link_made': 'Gastlink erstellt. Der Browser ließ ihn nicht kopieren: Kopiere ihn aus dem Feld.',
     'meetings.toasts.admitted': 'Gast hereingelassen.',
     'meetings.toasts.turned_away': 'Gast abgewiesen.',
     'meetings.toasts.declined': 'Anruf abgelehnt.',
@@ -51,18 +50,18 @@ const de: Record<ToastKey, string> = {
     'meetings.toasts.recording_stopped': 'Aufnahme beendet.',
     'meetings.toasts.recording_unavailable':
         'Die Aufnahme ist gerade nicht möglich. Sie wird alle paar Minuten erneut versucht.',
-    'meetings.toasts.consent_given': 'Sie haben zugestimmt, aufgenommen zu werden.',
-    'meetings.toasts.consent_declined': 'Sie werden nicht aufgenommen.',
+    'meetings.toasts.consent_given': 'Du hast zugestimmt, aufgenommen zu werden.',
+    'meetings.toasts.consent_declined': 'Du wirst nicht aufgenommen.',
     'meetings.toasts.consent_withdrawn':
-        'Einwilligung widerrufen. Sie werden nicht mehr aufgenommen, und was in diesem Meeting von Ihnen aufgenommen wurde, wird gelöscht.',
+        'Einwilligung widerrufen. Du wirst nicht mehr aufgenommen, und was in diesem Meeting von dir aufgenommen wurde, wird gelöscht.',
     'meetings.toasts.recording_resumed': 'Die Aufnahme geht weiter: Der Medienserver ist wieder da.',
     'meetings.toasts.recording_deleted': 'Aufnahme gelöscht.',
     'meetings.toasts.withdrawn_on_request':
         'Einwilligung auf Wunsch widerrufen. Was von der Person aufgenommen wurde, wird gelöscht.',
-    'meetings.toasts.transcript_given': 'Sie haben zugestimmt, dass aufgeschrieben wird, was Sie sagen.',
-    'meetings.toasts.transcript_declined': 'Nichts von Ihnen wird aufgeschrieben.',
+    'meetings.toasts.transcript_given': 'Du hast zugestimmt, dass aufgeschrieben wird, was du sagst.',
+    'meetings.toasts.transcript_declined': 'Nichts von dir wird aufgeschrieben.',
     'meetings.toasts.transcript_withdrawn':
-        'Einwilligung widerrufen. Nichts von Ihnen wird mehr aufgeschrieben, und Ihre Zeilen in diesem Meeting werden gelöscht.',
+        'Einwilligung widerrufen. Nichts von dir wird mehr aufgeschrieben, und deine Zeilen in diesem Meeting werden gelöscht.',
     'meetings.toasts.transcript_deleted': 'Mitschrift gelöscht.',
     'meetings.toasts.refused': ':reason',
 };

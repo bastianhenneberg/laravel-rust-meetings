@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { MeetingRefusal } from '../vendor/meetings/api';
 import { errorText, type MessageKey, messages, useTranslation } from '../vendor/meetings/i18n';
+import { toasts } from '../vendor/meetings/toasts';
+import serverGerman from '../../../lang/de.json?raw';
 import source from '../../../src/messages.rs?raw';
 
 function translate(locale: string | undefined, translations?: object) {
@@ -59,12 +61,20 @@ describe('the wording', () => {
         }
     });
 
-    it('addresses the reader as “Sie” in German, never as “du”', () => {
-        const informal = /\b(du|dich|dir|dein\w*)\b/i;
+    it('addresses the reader as “du” in German, never as “Sie”', () => {
+        const german = [
+            ...Object.entries(messages.de),
+            ...Object.entries(toasts.de),
+            ...Object.entries(JSON.parse(serverGerman) as Record<string, string>),
+        ];
+        // “Sie” before a verb of one person is a thing, such as the recording, not the reader.
+        const formal = /\bSie\b(?! (?:wird|geht|ist|hat)\b)|\b(?:Ihnen|Ihre?[mnrs]?)\b/;
+        const informal = /\b(?:du|dich|dir|dein\w*)\b/i;
 
-        for (const [key, text] of Object.entries(messages.de)) {
-            expect(text, key).not.toMatch(informal);
+        for (const [key, text] of german) {
+            expect(text, key).not.toMatch(formal);
         }
+        expect(german.filter(([, text]) => informal.test(text)).length).toBeGreaterThan(40);
     });
 
     it('shows each error the server answers with in the reader’s language', () => {
