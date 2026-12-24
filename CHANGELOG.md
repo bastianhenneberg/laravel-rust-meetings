@@ -4,6 +4,13 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Fixed
+
+- The crate documentation says what 0.10.0 left out: a function that may answer with a refusal or a validation
+  error takes its text from `lang::get!`, and like it, panics outside a running application.
+
 ## 0.10.0 – 2026-12-24
 
 The meetings' messages come with their German translation, in the language of the request.

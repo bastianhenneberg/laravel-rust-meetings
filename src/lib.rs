@@ -28,6 +28,11 @@
 //! The media server is a [`MediaServer`]; the one the package brings is [`LiveKit`], run by the application itself. A
 //! browser connects to it directly with a token the package signs, and the media server reports who came and went by
 //! a signed webhook. Sound and pictures never pass the application.
+//!
+//! A refusal and a validation error answer in the current language, German from the package's `lang/de.json`, and an
+//! application's own `lang/<locale>.json` wins. Their text comes through `lang::get!`, and like it, a function that may
+//! answer with one panics outside a running application: call it in a request, a console command, a job or a test of
+//! the application.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(
     missing_docs,
