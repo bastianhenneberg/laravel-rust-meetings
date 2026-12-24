@@ -8,6 +8,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- The German descriptions of the consent tools say „Mitschrift“ and „Leitung“ like every other text, name the
+  argument `attendee`, and the one that stops a recording says that the meeting goes on.
 - The crate documentation says what 0.10.0 left out: a function that may answer with a refusal or a validation
   error takes its text from `lang::get!`, and like it, panics outside a running application.
 
