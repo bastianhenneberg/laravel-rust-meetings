@@ -4,7 +4,7 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.10.0 – 2026-12-24
 
 The meetings' messages come with their German translation, in the language of the request.
 
@@ -28,8 +28,8 @@ The meetings' messages come with their German translation, in the language of th
 
 ### Changed
 
-- Built on laravel-rust-support 0.2, with `mcp` laravel-rust-mcp-access 0.13, and on the release of laravel-rust-chat
-  that uses them too; the lockfile takes laravel-rust-wayfinder 0.5.1. An application raises laravel-rust-mcp-access to
+- Built on laravel-rust-support 0.2, with `mcp` laravel-rust-mcp-access 0.13, and on laravel-rust-chat 0.7, which uses
+  them too; the lockfile takes laravel-rust-wayfinder 0.5.1. An application raises laravel-rust-mcp-access to
   0.13 and laravel-rust-api-tokens to 0.9 in the same step, as their upgrade notes describe. A tool's refusal with a
   reason other than `403`, `404` and a validation error, such as `409` for a meeting that has ended, now reaches the
   client with that reason and is logged as `denied`.

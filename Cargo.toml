@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-meetings"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Meetings for Laravel for Rust applications: huddles, scheduled meetings and calls for people, AI agents and guests, on a media server such as LiveKit."
@@ -38,7 +38,7 @@ laravel-rust = { version = "0.5.0", default-features = false, features = ["datab
 # bring): the messages the package answers with, under their names, and random tokens.
 laravel-rust-support = "0.2.0"
 # Our chat (MIT): a meeting's people and agents are the chat's members, and a huddle starts in a conversation.
-laravel-rust-chat = { git = "https://github.com/bastianhenneberg/laravel-rust-chat.git", branch = "hebung-p11" }
+laravel-rust-chat = { git = "https://github.com/bastianhenneberg/laravel-rust-chat.git", rev = "f1169b4d028f775643fec77cfda7015ea648ae64" }
 # serde and serde_json (MIT/Apache-2.0) come with the framework: rows, webhooks and broadcasts are JSON.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
