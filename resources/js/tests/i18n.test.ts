@@ -82,8 +82,35 @@ describe('the wording', () => {
         expect(errorText(de, new MeetingRefusal(422, { title: ['Schon übersetzt.'] }, ''))).toBe('Schon übersetzt.');
     });
 
-    it('takes the application’s wording over its own, and falls back to English for a language it lacks', () => {
-        expect(translate('de', { meetings: { title: 'Besprechungen' } })('meetings.title')).toBe('Besprechungen');
+    it.each([
+        [
+            'by its whole key',
+            {
+                'meetings.title': 'Besprechungen',
+                'meetings.show.hours_one': ':count Std.',
+                'meetings.errors.network': 'Kein Netz.',
+            },
+        ],
+        [
+            'in groups',
+            {
+                meetings: {
+                    title: 'Besprechungen',
+                    show: { hours_one: ':count Std.' },
+                    errors: { network: 'Kein Netz.' },
+                },
+            },
+        ],
+    ])('takes the application’s wording, shared %s, over its own', (_, translations) => {
+        const t = translate('de', translations);
+
+        expect(t('meetings.title')).toBe('Besprechungen');
+        expect(t('meetings.cancel')).toBe(messages.de['meetings.cancel']);
+        expect(useTranslation().tc('meetings.show.hours', 1)).toBe('1 Std.');
+        expect(errorText(t, new MeetingRefusal(0, {}, ''))).toBe('Kein Netz.');
+    });
+
+    it('falls back to English for a language it lacks', () => {
         for (const locale of [undefined, 'fr', 'constructor', '__proto__']) {
             expect(translate(locale)('meetings.cancel')).toBe('Cancel');
         }

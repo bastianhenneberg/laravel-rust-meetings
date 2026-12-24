@@ -4,6 +4,13 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Fixed
+
+- The meetings' pages show the wording an application overrides with laravel-rust-localization 0.9 as well, which shares
+  every text by its whole key (`"meetings.title"`) instead of in groups. Both forms work.
+
 ## 0.9.0 – 2026-12-23
 
 ### Changed
