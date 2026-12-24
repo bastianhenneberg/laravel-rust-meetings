@@ -6,6 +6,12 @@ All notable changes to this crate are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Built on laravel-rust-support 0.2, with `mcp` laravel-rust-mcp-access 0.13, and on the release of laravel-rust-chat
+  that uses them too; the lockfile takes laravel-rust-wayfinder 0.5.1. An application raises laravel-rust-mcp-access to
+  0.13 and laravel-rust-api-tokens to 0.9 in the same step, as their upgrade notes describe.
+
 ### Fixed
 
 - The meetings' pages show the wording an application overrides with laravel-rust-localization 0.9 as well, which shares

@@ -2080,9 +2080,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-api-tokens"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9269227141142dd3f2ce5f0f06744f7bddc84ddf805311f556936671fc3f015"
+checksum = "1ff27d6a27456e96be6acb784a5539e802a8d29bcf96205c181794b5641ebaf6"
 dependencies = [
  "anyhow",
  "crc",
@@ -2118,7 +2118,7 @@ dependencies = [
 [[package]]
 name = "laravel-rust-chat"
 version = "0.6.0"
-source = "git+https://github.com/bastianhenneberg/laravel-rust-chat.git?tag=v0.6.0#02d5c60202cdadb30d1dda06989933e65c024ad5"
+source = "git+https://github.com/bastianhenneberg/laravel-rust-chat.git?branch=hebung-p11#2eede6cbb134410512e797d120c202ab5bdb9298"
 dependencies = [
  "icu_properties",
  "laravel-rust",
@@ -2430,9 +2430,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-mcp-access"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19067a0fa74ecb2bba6d1a12cc2130c5503643192b7502c384cf6ff8ef8c58a6"
+checksum = "d8cec3dd5806e406bcaec6a05e2d56fc2952442c86739711d856dbc690846ef5"
 dependencies = [
  "base64 0.23.1",
  "laravel-rust",
@@ -2619,9 +2619,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-support"
-version = "0.1.4"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "742e571fb64c85f658b96176f1e55d8c9280d47ae94d943faada70753888cf61"
+checksum = "c869883ea0d8215fe56413bd1b85d1631655d01ddbfd7d94135623085e8073ec"
 dependencies = [
  "getrandom 0.4.4",
  "hex",
@@ -2646,9 +2646,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-wayfinder"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3ac7863fd62612870f9be50fb83c98982220afaaf16bb79afcf6fd705e8eaaa"
+checksum = "431a1dbe35f9df06d7133d2418feb6d9993c395883ddcdc9163d926368ebbb4c"
 dependencies = [
  "icu_normalizer",
  "inventory",
@@ -3473,9 +3473,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.16.0"
+version = "3.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0bd0df65c02a8f9ea22a93879a9dffb1636f1ec5fb248b932067c1f2d7e7e50"
+checksum = "7c873a454021a27fbfcb2f04c63f8d1fae9998d3f0b3eff277795ed78794ffcf"
 dependencies = [
  "futures",
  "indexmap",
