@@ -384,9 +384,10 @@ export function MeetingRoom({
                             </Button>
                         </div>
                         <div className="min-h-0 flex-1 overflow-y-auto">
-                            {/* The chat stays while the room is open, so it hears what is written meanwhile. */}
+                            {/* The chat stays while the room is open, so it hears what is written meanwhile; a column, so its
+                                history scrolls and where to write stays in view. */}
                             {panels.chat && (
-                                <div hidden={shownPanel !== 'chat'} className="h-full">
+                                <div hidden={shownPanel !== 'chat'} className="flex h-full flex-col">
                                     {panels.chat}
                                 </div>
                             )}
