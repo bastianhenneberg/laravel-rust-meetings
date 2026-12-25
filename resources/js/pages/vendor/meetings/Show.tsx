@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { type PageProps } from '@/wayfinder/pages';
 
 import { meetingsApi, memberKey, toast } from '../../../vendor/meetings/api';
+import { useCalling } from '../../../vendor/meetings/call';
 import { DeviceCheck } from '../../../vendor/meetings/devices';
 import { PageHeader, Section } from '../../../vendor/meetings/frame';
 import { useTranslation } from '../../../vendor/meetings/i18n';
@@ -24,7 +25,7 @@ import { Guests, Participants } from '../../../vendor/meetings/people';
 import { meetingOf, useMeetingEvents } from '../../../vendor/meetings/realtime';
 import { answers, RecordingAnswer } from '../../../vendor/meetings/recording';
 import { useJoin } from '../../../vendor/meetings/running';
-import { byKey, meetingName, plannedTime, useRefusalToast } from '../../../vendor/meetings/shown';
+import { byKey, meetingName, nameOf, plannedTime, useRefusalToast } from '../../../vendor/meetings/shown';
 import { KeptTranscripts } from '../../../vendor/meetings/transcripts';
 
 const LINK_HOURS = [1, 8, 24, 72, 168];
@@ -65,6 +66,16 @@ export default function Show({
     const { meeting, guests } = present;
     const hosts = guests !== null;
     const ended = meeting.ended_at !== null;
+    // Who called hears, once the call is over, that it wasn't answered, and may call again.
+    const unanswered =
+        meeting.kind === 'call' && ended
+            ? present.participants.find(
+                  (each) =>
+                      memberKey(each.member) !== memberKey(me) &&
+                      (each.call_state === 'declined' || each.call_state === 'missed'),
+              )
+            : undefined;
+    const callAgain = useCalling(api);
     const reload = () => router.reload({ only: ['present', 'people'] });
     const reloadRecordings = () => router.reload({ only: ['recordings', 'present'] });
     const reloadTranscripts = () => router.reload({ only: ['transcripts', 'present'] });
@@ -144,6 +155,20 @@ export default function Show({
                     )
                 }
             />
+            {unanswered && (
+                <Section
+                    title={t(unanswered.call_state === 'declined' ? 'meetings.call.declined' : 'meetings.call.missed', {
+                        name: nameOf(t, unanswered.member, names),
+                    })}
+                    description={t('meetings.call.unanswered_description')}
+                >
+                    <div>
+                        <Button type="button" onClick={() => void callAgain(unanswered.member)}>
+                            {t('meetings.call.again')}
+                        </Button>
+                    </div>
+                </Section>
+            )}
             {!ended && (
                 <Section title={t('meetings.show.devices')} description={t('meetings.show.devices_description')}>
                     <DeviceCheck />

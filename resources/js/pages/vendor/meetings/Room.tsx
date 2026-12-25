@@ -19,6 +19,7 @@ import { RecordIcon } from '../../../vendor/meetings/icons';
 import { Guests, Participants } from '../../../vendor/meetings/people';
 import { meetingOf, useMeetingEvents } from '../../../vendor/meetings/realtime';
 import { answers } from '../../../vendor/meetings/recording';
+import { useRingback } from '../../../vendor/meetings/ringback';
 import { MeetingRoom } from '../../../vendor/meetings/room';
 import { byKey, meetingName, nameOf, useRefusalToast } from '../../../vendor/meetings/shown';
 import { useMeetingSlots } from '../../../vendor/meetings/slots';
@@ -201,11 +202,20 @@ export default function Room({
     );
     const { meeting, guests } = present;
     const hosts = guests !== null;
+    const ringing =
+        meeting.kind === 'call'
+            ? present.participants.find(
+                  (each) => each.call_state === 'ringing' && memberKey(each.member) !== memberKey(me),
+              )
+            : undefined;
+    useRingback(ringing !== undefined);
     const waiting = (guests ?? []).filter((guest) => guest.state === 'waiting').map((guest) => guest.name);
     // The way to the meeting's page is taken once: the end of a meeting closes its room on the media server too, and the
     // events of its recording follow right after. A second visit would cancel the first, a reload ask for a room that
     // is gone.
     const leaving = useRef(false);
+    // A call nobody answered says so when it is; its end then needs no second word.
+    const toldUnanswered = useRef(false);
     const reloadOnly = (only: string[]) => {
         if (!leaving.current) {
             router.reload({ only });
@@ -230,9 +240,24 @@ export default function Room({
             if (event.payload.by && memberKey(event.payload.by) === memberKey(me)) {
                 return;
             }
-            toast('success', 'meetings.toasts.ended_by_host');
+            if (!toldUnanswered.current) {
+                toast('success', 'meetings.toasts.ended_by_host');
+            }
             toMeeting();
             return;
+        }
+        if (
+            event.name === 'CallAnswered' &&
+            meeting.kind === 'call' &&
+            memberKey(event.payload.callee) !== memberKey(me) &&
+            (event.payload.state === 'declined' || event.payload.state === 'missed')
+        ) {
+            toldUnanswered.current = true;
+            const said =
+                event.payload.state === 'declined' ? 'meetings.toasts.call_declined' : 'meetings.toasts.call_missed';
+            toast('error', said, {
+                name: names[memberKey(event.payload.callee)] ?? t('meetings.someone'),
+            });
         }
         if (event.name === 'ChatOpened') {
             reloadChat();
@@ -267,10 +292,10 @@ export default function Room({
         }
     };
 
-    const end = async () => {
+    const end = async (said: 'meetings.toasts.ended' | 'meetings.toasts.call_ended') => {
         try {
             await api.end(meeting.id);
-            toast('success', 'meetings.toasts.ended');
+            toast('success', said);
             toMeeting();
         } catch (error) {
             refused(error);
@@ -286,6 +311,22 @@ export default function Room({
                 names={names}
                 onLeft={toMeeting}
                 waiting={waiting}
+                calling={
+                    ringing && (
+                        <div className="mt-3 flex flex-col items-center gap-2">
+                            <p className="text-center text-sm text-muted-foreground">
+                                {t('meetings.room.ringing', { name: names[memberKey(ringing.member)] })}
+                            </p>
+                            <Button
+                                type="button"
+                                variant="destructive"
+                                onClick={() => void end('meetings.toasts.call_ended')}
+                            >
+                                {t('meetings.room.hang_up')}
+                            </Button>
+                        </div>
+                    )
+                }
                 consents={
                     meeting.allows_recording
                         ? [
@@ -348,7 +389,7 @@ export default function Room({
                             {(running || (meeting.allows_recording && abilities.includes('record'))) && (
                                 <RecordMeeting running={running} canTranscribe={can_transcribe} onRecord={record} />
                             )}
-                            <EndForEveryone onEnd={() => void end()} />
+                            <EndForEveryone onEnd={() => void end('meetings.toasts.ended')} />
                         </>
                     )
                 }

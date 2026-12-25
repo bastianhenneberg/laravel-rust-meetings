@@ -529,6 +529,11 @@ lädt ihn, sobald die Leitung ihn hereingelassen hat.
 und einem Huddle gibt es den Knopf nicht. Wer sie leitet und allein darin ist, wird gefragt, ob sie endet oder offen
 bleibt: Offen läuft sie ohne jemanden bis zu ihrem geplanten Ende, und niemand kann die Person wieder einladen.
 
+Solange ein Anruf klingelt, sagt der Raum des Anrufers, bei wem, mit einem leisen Freizeichen (425 Hz, eine Sekunde von
+fünf, erst nach einer Aktion auf der Seite, wie Browser es verlangen) und einem Knopf, der für beide auflegt. Ein
+abgelehnter oder verpasster Anruf sagt es mit Namen in einem Hinweis, und die Seite des Anrufs bietet dem Anrufer an,
+noch einmal anzurufen.
+
 Im Raum kommen die Kameras seitenweise, neun am Rechner und vier am Handy; ein geteilter Bildschirm, in der
 Sprecheransicht wer gerade spricht, steht groß mit vier Kameras daneben. Eine Kachel, die nicht zu sehen ist, hat kein
 Element für ihr Video, also abonniert der Client kein Video, das er nicht zeigt. Gehobene Hände und Reaktionen gehen

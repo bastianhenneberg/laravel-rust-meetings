@@ -224,7 +224,8 @@ function useSpeaker(room: Room): Participant {
  * meeting's chat, its people or the reader's devices. `names` names members by their key; a guest is named as they gave it. `waiting` names
  * the guests a host could let in, who are shown above the videos until the people beside them are. Who may not share
  * a screen, as a guest, gets no button for it: `sharesScreens` is false. `consents` ask the reader whether they may
- * be recorded, and whether their words may be written down, while the room's recording keeps either.
+ * be recorded, and whether their words may be written down, while the room's recording keeps either. `calling` stands
+ * where the room says that the reader is alone, while a call rings for the one it calls.
  */
 export function MeetingRoom({
     title,
@@ -236,6 +237,7 @@ export function MeetingRoom({
     waiting = [],
     sharesScreens = true,
     consents = [],
+    calling,
 }: {
     title: string;
     join: () => Promise<MeetingJoined>;
@@ -246,6 +248,7 @@ export function MeetingRoom({
     waiting?: string[];
     sharesScreens?: boolean;
     consents?: RecordingConsent[];
+    calling?: ReactNode;
 }) {
     const { t } = useTranslation();
     const { room, connection, retry, refresh, leave } = useLiveRoom(join, onLeft);
@@ -359,9 +362,11 @@ export function MeetingRoom({
                             signals={signals}
                         />
                     )}
-                    {connection === 'connected' && room.remoteParticipants.size === 0 && (
-                        <p className="mt-3 text-center text-sm text-muted-foreground">{t('meetings.room.alone')}</p>
-                    )}
+                    {connection === 'connected' &&
+                        room.remoteParticipants.size === 0 &&
+                        (calling ?? (
+                            <p className="mt-3 text-center text-sm text-muted-foreground">{t('meetings.room.alone')}</p>
+                        ))}
                     <Sounds participants={[...room.remoteParticipants.values()]} />
                 </div>
                 {(shownPanel ?? panels.chat) && (

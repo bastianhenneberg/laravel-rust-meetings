@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
-import { type MeetingPresent, type PageProps } from '@/wayfinder/pages';
+import { type MeetingCallState, type MeetingPresent, type PageProps } from '@/wayfinder/pages';
 
 import Show from '../../pages/vendor/meetings/Show';
 import {
@@ -11,6 +11,7 @@ import {
     grace,
     hear,
     inLocale,
+    meeting,
     participant,
     people,
     peopleUrl,
@@ -31,6 +32,17 @@ const waiting = {
     joined_at: null,
     is_present: false,
 };
+
+/** Ada's call to Grace once it is over, which stood for Grace as `state` says. */
+function endedCall(state: MeetingCallState, role: 'host' | 'member' = 'host') {
+    return present(5, role, {
+        meeting: meeting(5, { kind: 'call', title: null, ended_at: '2026-12-16T09:01:00Z' }),
+        participants: [
+            { ...participant(ada, 'host'), call_state: 'accepted' },
+            { ...participant(grace, 'member'), call_state: state },
+        ],
+    });
+}
 
 function props(change: Partial<PageProps<'vendor/meetings/Show'>> = {}): PageProps<'vendor/meetings/Show'> {
     return {
@@ -184,6 +196,40 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
         await userEvent.click(within(dialog).getByRole('button', { name: text(locale, 'meetings.show.leave') }));
 
         expect(asked).toEqual([{ method: 'delete', url: `${base}/5/participants/p:2`, data: undefined }]);
+    });
+
+    it.each<['declined' | 'missed', 'meetings.call.declined' | 'meetings.call.missed']>([
+        ['declined', 'meetings.call.declined'],
+        ['missed', 'meetings.call.missed'],
+    ])('tells who called that the one called %s, and calls again', async (state, said) => {
+        inLocale(locale);
+        const asked = serve((request) =>
+            request.url.endsWith('/calls') ? { status: 201, body: meeting(9, { kind: 'call' }) } : { status: 204 },
+        );
+        const visited = visits();
+        render(<Show {...props({ present: endedCall(state) })} />);
+
+        const section = screen.getByRole('region', { name: text(locale, said, { name: 'Grace Hopper' }) });
+        expect(section.textContent).toContain(text(locale, 'meetings.call.unanswered_description'));
+        await userEvent.click(within(section).getByRole('button', { name: text(locale, 'meetings.call.again') }));
+
+        expect(asked).toEqual([{ method: 'post', url: `${base}/calls`, data: { member: 'p:2' } }]);
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.calling',
+            replace: {},
+        });
+        expect(visited).toHaveBeenCalledWith(`${base}/9/room`);
+    });
+
+    it('offers no call again to who was called, nor after a call that was answered', () => {
+        inLocale(locale);
+        serve();
+        render(<Show {...props({ me: grace, present: endedCall('missed', 'member') })} />);
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.call.again') })).toBeNull();
+
+        render(<Show {...props({ present: endedCall('accepted') })} />);
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.call.again') })).toBeNull();
     });
 
     it('tells the last host they may not leave, and stays on the meeting', async () => {

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
-import { type ChatEmbedded, type PageProps } from '@/wayfinder/pages';
+import { type ChatEmbedded, type MeetingCallState, type PageProps } from '@/wayfinder/pages';
 
 import Room from '../../pages/vendor/meetings/Room';
 import { MeetingSlots } from '../../vendor/meetings/slots';
@@ -15,6 +15,7 @@ import {
     hear,
     inLocale,
     meeting,
+    participant,
     people,
     present,
     reloads,
@@ -39,6 +40,49 @@ function props(change: Partial<PageProps<'vendor/meetings/Room'>> = {}): PagePro
         chat: null,
         ...change,
     } as PageProps<'vendor/meetings/Room'>;
+}
+
+/** Ada's call to Grace, which stands for Grace as `state` says. */
+function call(state: MeetingCallState) {
+    return present(5, 'host', {
+        meeting: meeting(5, { kind: 'call', title: null }),
+        participants: [
+            { ...participant(ada, 'host'), call_state: 'accepted' },
+            { ...participant(grace, 'member'), call_state: state },
+        ],
+    });
+}
+
+/** Web Audio as far as the ringback uses it, keeping every context it made. */
+class FakeAudioContext {
+    static made: FakeAudioContext[] = [];
+    readonly currentTime = 0;
+    readonly destination = {};
+    readonly close = vi.fn(async () => undefined);
+    readonly volume = { gain: { value: 0, setValueAtTime: vi.fn() }, connect: vi.fn() };
+
+    constructor() {
+        FakeAudioContext.made.push(this);
+    }
+
+    createGain() {
+        return this.volume;
+    }
+
+    createOscillator() {
+        return { frequency: { value: 0 }, connect: vi.fn(), start: vi.fn() };
+    }
+}
+
+/** A browser that plays sound, once the reader acted on the page when `active`. */
+function playsSound(active: boolean) {
+    FakeAudioContext.made = [];
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    Object.defineProperty(navigator, 'userActivation', { value: { hasBeenActive: active }, configurable: true });
+    onTestFinished(() => {
+        vi.unstubAllGlobals();
+        Reflect.deleteProperty(navigator, 'userActivation');
+    });
 }
 
 async function connected() {
@@ -652,6 +696,96 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
 
         expect(FakeRoom.last.startAudio).toHaveBeenCalled();
         expect(screen.queryByText(text(locale, 'meetings.room.audio_blocked'))).toBeNull();
+    });
+
+    it('says whom a call rings for, with a quiet ringback, and hangs up for both', async () => {
+        inLocale(locale);
+        playsSound(true);
+        const asked = serve((request) =>
+            request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 204 },
+        );
+        const visited = visits();
+        const { unmount } = render(<Room {...props({ present: call('ringing') })} />);
+        await connected();
+
+        expect(screen.getByText(text(locale, 'meetings.room.ringing', { name: 'Grace Hopper' }))).toBeTruthy();
+        expect(screen.queryByText(text(locale, 'meetings.room.alone'))).toBeNull();
+        expect(FakeAudioContext.made).toHaveLength(1);
+        expect(FakeAudioContext.made[0].volume.gain.setValueAtTime).toHaveBeenCalledWith(0.05, 0);
+        expect(FakeAudioContext.made[0].volume.gain.setValueAtTime).toHaveBeenCalledWith(0, 1);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.hang_up') }));
+
+        expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/end`, data: undefined });
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.call_ended',
+            replace: {},
+        });
+        expect(visited).toHaveBeenCalledWith(`${base}/5`);
+        unmount();
+        expect(FakeAudioContext.made[0].close).toHaveBeenCalled();
+    });
+
+    it('falls silent and says no more that it rings once the call is answered', async () => {
+        inLocale(locale);
+        playsSound(true);
+        serve(() => ({ status: 200, body: joined }));
+        const { rerender } = render(<Room {...props({ present: call('ringing') })} />);
+        await connected();
+
+        rerender(<Room {...props({ present: call('accepted') })} />);
+
+        expect(FakeAudioContext.made[0].close).toHaveBeenCalled();
+        expect(screen.queryByText(text(locale, 'meetings.room.ringing', { name: 'Grace Hopper' }))).toBeNull();
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.hang_up') })).toBeNull();
+    });
+
+    it('rings without a sound where the reader did nothing on the page yet', async () => {
+        inLocale(locale);
+        playsSound(false);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props({ present: call('ringing') })} />);
+        await connected();
+
+        expect(screen.getByText(text(locale, 'meetings.room.ringing', { name: 'Grace Hopper' }))).toBeTruthy();
+        expect(FakeAudioContext.made).toEqual([]);
+    });
+
+    it('says nothing rings to who was called, nor in a planned meeting', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        const ringing = call('ringing');
+        render(<Room {...props({ me: grace, present: { ...ringing, guests: null, role: 'member' } })} />);
+        await connected();
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.hang_up') })).toBeNull();
+
+        render(<Room {...props({ present: { ...ringing, meeting: meeting(5) } })} />);
+        await connected();
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.hang_up') })).toBeNull();
+    });
+
+    it.each<['declined' | 'missed', 'meetings.toasts.call_declined' | 'meetings.toasts.call_missed']>([
+        ['declined', 'meetings.toasts.call_declined'],
+        ['missed', 'meetings.toasts.call_missed'],
+    ])('says by name when the one called %s, once, and goes to the call', async (state, said) => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props({ present: call('ringing') })} />);
+        await connected();
+        toasts().mockClear();
+        const visited = visits();
+
+        await hear('CallAnswered', { meeting_id: 5, callee: grace, state });
+        await hear('MeetingEnded', { meeting_id: 5, by: state === 'declined' ? grace : null });
+
+        expect(toasts()).toHaveBeenCalledTimes(1);
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'error',
+            message: said,
+            replace: { name: 'Grace Hopper' },
+        });
+        expect(visited).toHaveBeenCalledWith(`${base}/5`);
     });
 
     it('keeps the screen on while in the room, and lets it go after', async () => {

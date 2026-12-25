@@ -500,6 +500,10 @@ once a host let them in.
 such button. A host alone in it is asked whether to end it or leave it open: left open, it runs without anyone until its
 planned end, and nobody can invite them again.
 
+While a call rings, the caller's room says for whom, with a quiet ringback (425 Hz, a second in five, once the caller
+acted on the page, as browsers want) and a button that hangs up for both. A call declined or missed says so by name in
+a toast, and the call's page offers who called to call again.
+
 In the room, cameras come a page at a time, nine at a desk and four on a phone; a shared screen, or in the speaker
 view whoever speaks, is shown large with four cameras beside it. A tile that isn't shown has no element for its video,
 so the client subscribes to no video it doesn't draw. Raised hands and reactions go from browser to browser over the
