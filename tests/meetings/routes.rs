@@ -610,3 +610,25 @@ async fn a_participant_leaves_and_only_a_host_takes_out_another(app: Application
     );
     Ok(())
 }
+
+#[laravel::test(app = web::create_app)]
+async fn a_host_alone_in_a_planned_meeting_leaves_it_open(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let m = hosted_by(&ada).await?;
+
+    send(
+        &app,
+        "DELETE",
+        &format!("/meetings/{m}/participants/{}", ada.member()),
+        Some(&ada),
+        None,
+    )
+    .await
+    .assert_no_content();
+
+    assert_eq!(count("meeting_participants").await?, 0);
+    assert_eq!(meeting_column::<Timestamp>(m, "ended_at").await?, None);
+    Ok(())
+}
