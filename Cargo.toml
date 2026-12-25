@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-meetings"
-version = "0.10.2"
+version = "0.10.3"
 edition = "2024"
 rust-version = "1.99"
 description = "Meetings for Laravel for Rust applications: huddles, scheduled meetings and calls for people, AI agents and guests, on a media server such as LiveKit."

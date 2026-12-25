@@ -12,14 +12,14 @@ webhook. Only what it recorded comes to the application afterwards, which keeps 
 hear it. With the feature `ui` it brings its pages too: the list, the meeting before its room, the room with the
 meeting's chat beside it, a guest's lobby, and the parts an application puts into its frame.
 
-Version 0.10.2. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.10.3. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit. It builds on
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat), whose members and conversations it uses.
 
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.10.2"
+tag = "v0.10.3"
 features = ["mcp", "ui"]
 ```
 
@@ -498,11 +498,12 @@ once a host let them in.
 
 `vendor/meetings/Show` offers to leave only in a meeting that was scheduled and isn't over; a call and a huddle offer no
 such button. A host alone in it is asked whether to end it or leave it open: left open, it runs without anyone until its
-planned end, and nobody can invite them again.
+planned end, and nobody can invite them again. A guest in the room counts, one who waits does not.
 
 While a call rings, the caller's room says for whom, with a quiet ringback (425 Hz, a second in five, once the caller
-acted on the page, as browsers want) and a button that hangs up for both. A call declined or missed says so by name in
-a toast, and the call's page offers who called to call again.
+acted on the page, as browsers want) and a button that hangs up for both; leaving the room hangs up too, and „End for
+everyone“ waits until someone came in. A call declined or missed says so by name in a toast, and the call's page offers
+who called to call again; who hung up themselves reads that they did, in the same tab.
 
 In the room, cameras come a page at a time, nine at a desk and four on a phone; a shared screen, or in the speaker
 view whoever speaks, is shown large with four cameras beside it. A tile that isn't shown has no element for its video,

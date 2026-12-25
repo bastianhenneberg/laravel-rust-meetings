@@ -14,7 +14,7 @@ aufbewahrt und denen vorspielt, die es hören dürfen. Mit dem Feature `ui` brin
 die Besprechung vor ihrem Raum, den Raum mit dem Chat der Besprechung daneben, die Lobby eines Gastes und die Teile, die
 eine Anwendung in ihren Rahmen setzt.
 
-Version 0.10.2. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
+Version 0.10.3. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest. Es baut auf
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat) auf, dessen Mitglieder und Unterhaltungen
 es verwendet.
@@ -22,7 +22,7 @@ es verwendet.
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.10.2"
+tag = "v0.10.3"
 features = ["mcp", "ui"]
 ```
 
@@ -527,12 +527,14 @@ lädt ihn, sobald die Leitung ihn hereingelassen hat.
 
 `vendor/meetings/Show` bietet das Verlassen nur in einer geplanten Besprechung an, die nicht beendet ist; bei einem Anruf
 und einem Huddle gibt es den Knopf nicht. Wer sie leitet und allein darin ist, wird gefragt, ob sie endet oder offen
-bleibt: Offen läuft sie ohne jemanden bis zu ihrem geplanten Ende, und niemand kann die Person wieder einladen.
+bleibt: Offen läuft sie ohne jemanden bis zu ihrem geplanten Ende, und niemand kann die Person wieder einladen. Ein Gast
+im Raum zählt mit, ein wartender nicht.
 
 Solange ein Anruf klingelt, sagt der Raum des Anrufers, bei wem, mit einem leisen Freizeichen (425 Hz, eine Sekunde von
-fünf, erst nach einer Aktion auf der Seite, wie Browser es verlangen) und einem Knopf, der für beide auflegt. Ein
-abgelehnter oder verpasster Anruf sagt es mit Namen in einem Hinweis, und die Seite des Anrufs bietet dem Anrufer an,
-noch einmal anzurufen.
+fünf, erst nach einer Aktion auf der Seite, wie Browser es verlangen) und einem Knopf, der für beide auflegt; auch das
+Verlassen des Raums legt auf, und „Für alle beenden“ wartet, bis jemand hereinkommt. Ein abgelehnter oder verpasster
+Anruf sagt es mit Namen in einem Hinweis, und die Seite des Anrufs bietet dem Anrufer an, noch einmal anzurufen; wer
+selbst aufgelegt hat, liest dort, dass es so war, im selben Tab.
 
 Im Raum kommen die Kameras seitenweise, neun am Rechner und vier am Handy; ein geteilter Bildschirm, in der
 Sprecheransicht wer gerade spricht, steht groß mit vier Kameras daneben. Eine Kachel, die nicht zu sehen ist, hat kein

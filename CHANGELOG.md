@@ -4,6 +4,30 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.10.3 – 2026-12-25
+
+### Upgrading
+
+1. Run `laravel meetings:ui` again. It writes one more file, `vendor/meetings/ringback.ts`.
+
+### Added
+
+- While a call rings, the caller's room says for whom, with a quiet ringback and a button that hangs up for both.
+  The ringback is the one of German telephones, 425 Hz for a second in five, made by Web Audio without a sound file; it
+  plays only once the caller acted on the page, as browsers want, and falls silent the moment the one called comes in,
+  or when the call ends. While it rings, leaving the room hangs up for both too, and „End for everyone“ waits until
+  someone came in; before, leaving let the call ring on, and who answered sat alone in the room.
+- A call that is declined or rings out says so by name in a toast („Grace Hopper didn’t answer.“) instead of „The
+  meeting has ended.“, and the call's page offers who called to call again. Who hung up themselves reads „You hung up
+  before Grace Hopper answered“ there, in the same tab.
+
+### Changed
+
+- A host alone in a planned meeting may leave it too; the button was missing for them. It asks „You are alone – end
+  the meeting or leave it open?“: ending it is „End for everyone“, and left open the meeting runs without anyone until
+  its planned end. Who is alone in it without hosting it confirms that they leave, as anyone else does. A guest in the
+  room counts: with one there, the host is not alone.
+
 ## 0.10.2 – 2026-12-25
 
 ### Upgrading
