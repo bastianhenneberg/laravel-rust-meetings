@@ -2117,8 +2117,8 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-chat"
-version = "0.7.2"
-source = "git+https://github.com/bastianhenneberg/laravel-rust-chat.git?tag=v0.7.2#e06ca6231c07a165bfa2211bbc1a16a307f04d12"
+version = "0.8.0"
+source = "git+https://github.com/bastianhenneberg/laravel-rust-chat.git?rev=9445576c222e5444a0ede58276dc6e809e09930d#9445576c222e5444a0ede58276dc6e809e09930d"
 dependencies = [
  "icu_properties",
  "laravel-rust",
@@ -2430,9 +2430,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-mcp-access"
-version = "0.13.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8cec3dd5806e406bcaec6a05e2d56fc2952442c86739711d856dbc690846ef5"
+checksum = "733c6dc3b79b0bab03714c04a99768b126359e1e6d50d0b628e0811c5ca1ad8e"
 dependencies = [
  "base64 0.23.1",
  "laravel-rust",
