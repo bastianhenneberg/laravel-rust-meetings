@@ -525,9 +525,9 @@ lädt ihn, sobald die Leitung ihn hereingelassen hat.
 | `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen; während einer Aufnahme, dass sie läuft oder gestört ist, wer aufgenommen wird und wessen Worte mitgeschrieben werden, und die Frage, ob die Person dem zustimmt, was behalten wird; die Wahl der Leitung, was behalten wird |
 | `vendor/meetings/Guest` | Name und Einwilligung eines Gastes und, davon getrennt, ob er aufgenommen und mitgeschrieben werden darf, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
 
-`vendor/meetings/Show` bietet das Verlassen nur in einer geplanten Besprechung an, die nicht beendet ist und an der noch
-jemand teilnimmt. Wer allein darin ist, beendet sie stattdessen für alle: Danach könnte sie niemand mehr beenden oder
-die Person wieder einladen. Bei einem Anruf und einem Huddle gibt es den Knopf nicht.
+`vendor/meetings/Show` bietet das Verlassen nur in einer geplanten Besprechung an, die nicht beendet ist; bei einem Anruf
+und einem Huddle gibt es den Knopf nicht. Wer sie leitet und allein darin ist, wird gefragt, ob sie endet oder offen
+bleibt: Offen läuft sie ohne jemanden bis zu ihrem geplanten Ende, und niemand kann die Person wieder einladen.
 
 Im Raum kommen die Kameras seitenweise, neun am Rechner und vier am Handy; ein geteilter Bildschirm, in der
 Sprecheransicht wer gerade spricht, steht groß mit vier Kameras daneben. Eine Kachel, die nicht zu sehen ist, hat kein

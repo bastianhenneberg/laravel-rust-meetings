@@ -145,7 +145,8 @@ function NameAndBadges({ name, children }: { name: string; children: ReactNode }
 /**
  * The participants of a meeting, who of them is `recorded` and whose words are `transcribed`, with a host's buttons to
  * take one out and to invite more. Given `onLeft`, the reader may leave a planned meeting that is not over once they
- * confirm: only a host invites them again. Its only participant ends it instead, or nobody would be left to do so.
+ * confirm: only a host invites them again. A host who is alone in it chooses to end it or to leave it open until its
+ * planned end, without anyone in it.
  */
 export function Participants({
     present,
@@ -176,8 +177,8 @@ export function Participants({
     const [leaving, setLeaving] = useState(false);
     const id = present.meeting.id;
     const open = !present.meeting.ended_at;
-    const mayLeave =
-        open && onLeft !== undefined && present.meeting.kind === 'scheduled' && present.participants.length > 1;
+    const mayLeave = open && onLeft !== undefined && present.meeting.kind === 'scheduled';
+    const mayEndAlone = hosts && present.participants.length === 1;
 
     const invite = async () => {
         try {
@@ -209,6 +210,17 @@ export function Participants({
             await api.remove(id, me);
             toast('success', 'meetings.toasts.left');
             onLeft?.();
+        } catch (error) {
+            refused(error);
+        }
+    };
+
+    const end = async () => {
+        setLeaving(false);
+        try {
+            await api.end(id);
+            toast('success', 'meetings.toasts.ended');
+            onChanged();
         } catch (error) {
             refused(error);
         }
@@ -272,15 +284,28 @@ export function Participants({
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>{t('meetings.show.leave')}</DialogTitle>
-                        <DialogDescription>{t('meetings.show.leave_confirm')}</DialogDescription>
+                        <DialogDescription>
+                            {t(mayEndAlone ? 'meetings.show.leave_alone' : 'meetings.show.leave_confirm')}
+                        </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
                         <Button type="button" variant="outline" onClick={() => setLeaving(false)}>
                             {t('meetings.cancel')}
                         </Button>
-                        <Button type="button" variant="destructive" onClick={() => void leave()}>
-                            {t('meetings.show.leave')}
-                        </Button>
+                        {mayEndAlone ? (
+                            <>
+                                <Button type="button" variant="outline" onClick={() => void leave()}>
+                                    {t('meetings.show.leave_open')}
+                                </Button>
+                                <Button type="button" variant="destructive" onClick={() => void end()}>
+                                    {t('meetings.show.end_meeting')}
+                                </Button>
+                            </>
+                        ) : (
+                            <Button type="button" variant="destructive" onClick={() => void leave()}>
+                                {t('meetings.show.leave')}
+                            </Button>
+                        )}
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

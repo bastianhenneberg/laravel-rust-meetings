@@ -70,6 +70,10 @@ const en = {
     'meetings.show.remove': 'Take :name out',
     'meetings.show.leave': 'Leave the meeting',
     'meetings.show.leave_confirm': 'Leave the meeting? Only a host can invite you again.',
+    'meetings.show.leave_alone':
+        'You are alone – end the meeting or leave it open? Left open, it stays open until its planned end, without you.',
+    'meetings.show.leave_open': 'Leave it open',
+    'meetings.show.end_meeting': 'End the meeting',
     'meetings.show.end': 'End for everyone',
     'meetings.show.end_confirm': 'End the meeting for everyone? Nobody can join it afterwards.',
     'meetings.show.guest_link': 'Copy guest link',
@@ -366,6 +370,10 @@ const de: Record<MessageKey, string> = {
     'meetings.show.remove': ':name herausnehmen',
     'meetings.show.leave': 'Meeting verlassen',
     'meetings.show.leave_confirm': 'Das Meeting verlassen? Nur die Leitung kann dich wieder einladen.',
+    'meetings.show.leave_alone':
+        'Du bist allein – Meeting beenden oder offen lassen? Offen bleibt es bis zu seinem geplanten Ende, aber ohne dich.',
+    'meetings.show.leave_open': 'Offen lassen',
+    'meetings.show.end_meeting': 'Meeting beenden',
     'meetings.show.end': 'Für alle beenden',
     'meetings.show.end_confirm': 'Das Meeting für alle beenden? Danach kann niemand mehr beitreten.',
     'meetings.show.guest_link': 'Gastlink kopieren',

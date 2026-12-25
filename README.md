@@ -496,9 +496,9 @@ once a host let them in.
 | `vendor/meetings/Room` | everyone's camera and screen with sound, the reader's buttons, the chat and the people beside it; while it is recorded, that it is or that it is interrupted, who is recorded and whose words are written down, and the question whether the reader agrees to what is kept; a host's choice of what to keep |
 | `vendor/meetings/Guest` | a guest's name, their consent and, apart from it, whether they may be recorded and written down, waiting until a host lets them in, then the room |
 
-`vendor/meetings/Show` offers to leave only in a meeting that was scheduled, isn't over and has another participant.
-Someone alone in it ends it for everyone instead: once they left, nobody could end it or invite them again. A call and
-a huddle offer no such button.
+`vendor/meetings/Show` offers to leave only in a meeting that was scheduled and isn't over; a call and a huddle offer no
+such button. A host alone in it is asked whether to end it or leave it open: left open, it runs without anyone until its
+planned end, and nobody can invite them again.
 
 In the room, cameras come a page at a time, nine at a desk and four on a phone; a shared screen, or in the speaker
 view whoever speaks, is shown large with four cameras beside it. A tile that isn't shown has no element for its video,

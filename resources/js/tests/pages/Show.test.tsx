@@ -11,6 +11,7 @@ import {
     grace,
     hear,
     inLocale,
+    participant,
     people,
     peopleUrl,
     present,
@@ -111,7 +112,6 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
         ['that ended', { ...planned, meeting: { ...planned.meeting, ended_at: '2026-12-16T10:00:00Z' } }],
         ['that is a huddle', { ...planned, meeting: { ...planned.meeting, kind: 'instant' } }],
         ['that is a call', { ...planned, meeting: { ...planned.meeting, kind: 'call' } }],
-        ['with no one else in it', { ...planned, participants: planned.participants.slice(0, 1) }],
     ])('offers no way to leave a meeting %s', (_, shown) => {
         inLocale(locale);
         serve();
@@ -119,6 +119,71 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
 
         expect(screen.getByText(`Ada Lovelace (${text(locale, 'meetings.you')})`)).toBeTruthy();
         expect(screen.queryByRole('button', { name: text(locale, 'meetings.show.leave') })).toBeNull();
+    });
+
+    const alone = { ...planned, participants: planned.participants.slice(0, 1) };
+
+    it('asks a host who is alone whether to end the meeting or leave it open, and leaves it open', async () => {
+        inLocale(locale);
+        const asked = serve();
+        const visited = visits();
+        render(<Show {...props({ present: alone })} />);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.leave') }));
+        const dialog = screen.getByRole('dialog', { name: text(locale, 'meetings.show.leave') });
+        expect(dialog.textContent).toContain(text(locale, 'meetings.show.leave_alone'));
+        expect(within(dialog).getByRole('button', { name: text(locale, 'meetings.show.end_meeting') })).toBeTruthy();
+        await userEvent.click(within(dialog).getByRole('button', { name: text(locale, 'meetings.show.leave_open') }));
+
+        expect(asked).toEqual([{ method: 'delete', url: `${base}/5/participants/p:1`, data: undefined }]);
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.left',
+            replace: {},
+        });
+        expect(visited).toHaveBeenCalledWith(base);
+    });
+
+    it('lets a host who is alone end the meeting from the same question, and stays on it', async () => {
+        inLocale(locale);
+        const asked = serve();
+        const visited = visits();
+        render(<Show {...props({ present: alone })} />);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.leave') }));
+        await userEvent.click(
+            within(screen.getByRole('dialog')).getByRole('button', { name: text(locale, 'meetings.show.end_meeting') }),
+        );
+
+        expect(asked).toEqual([{ method: 'post', url: `${base}/5/end`, data: undefined }]);
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.ended',
+            replace: {},
+        });
+        expect(reloads()).toHaveBeenCalledWith({ only: ['present', 'people'] });
+        expect(visited).not.toHaveBeenCalled();
+    });
+
+    it('offers one who is alone without hosting only to leave', async () => {
+        inLocale(locale);
+        const asked = serve();
+        render(
+            <Show
+                {...props({
+                    me: grace,
+                    present: present(5, 'member', { participants: [participant(grace, 'member')] }),
+                })}
+            />,
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.leave') }));
+        const dialog = screen.getByRole('dialog', { name: text(locale, 'meetings.show.leave') });
+        expect(dialog.textContent).toContain(text(locale, 'meetings.show.leave_confirm'));
+        expect(within(dialog).queryByRole('button', { name: text(locale, 'meetings.show.end_meeting') })).toBeNull();
+        await userEvent.click(within(dialog).getByRole('button', { name: text(locale, 'meetings.show.leave') }));
+
+        expect(asked).toEqual([{ method: 'delete', url: `${base}/5/participants/p:2`, data: undefined }]);
     });
 
     it('tells the last host they may not leave, and stays on the meeting', async () => {
