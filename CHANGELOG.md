@@ -4,6 +4,28 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.10.2 – 2026-12-25
+
+### Upgrading
+
+1. Run `laravel meetings:ui` again.
+
+### Added
+
+- A participant leaves a planned meeting on its page, at their own name, once they confirm: only a host invites them
+  again. The toast „You left the meeting.“ had no way to show before. The page offers it while the meeting isn't over
+  and has another participant; someone alone in it ends it for everyone instead. A call and a huddle have no such
+  button, and neither has the room, where leaving means leaving the call.
+
+### Changed
+
+- Built on laravel-rust-chat 0.7.2 (tag `v0.7.2`), so an application that raises the chat keeps one copy of it.
+
+### Fixed
+
+- The chat in the room scrolls its history and keeps where to write in view. It grew with every message before, the
+  whole side panel scrolled, and the newest message, the reader's own after catching up, stood below its edge.
+
 ## 0.10.1 – 2026-12-25
 
 ### Upgrading
