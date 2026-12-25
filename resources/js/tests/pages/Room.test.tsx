@@ -410,6 +410,20 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.show_waiting') })).toBeNull();
     });
 
+    it('leaves the call from the room, and offers no way there to leave the meeting itself', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props({ present: present(5, 'member') })} />);
+        await connected();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.people') }));
+
+        const people = screen.getByRole('complementary', { name: text(locale, 'meetings.room.people') });
+        expect(within(people).getByText(/Grace Hopper/)).toBeTruthy();
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.show.leave') })).toBeNull();
+        expect(screen.getByRole('button', { name: text(locale, 'meetings.room.leave') })).toBeTruthy();
+    });
+
     it('shows the meeting’s chat with the application’s panel, and a member sees no host buttons', async () => {
         inLocale(locale);
         serve(() => ({ status: 200, body: joined }));

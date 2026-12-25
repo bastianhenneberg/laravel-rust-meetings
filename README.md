@@ -490,11 +490,15 @@ once a host let them in.
 | Page | Shows |
 |---|---|
 | `vendor/meetings/Index` | the reader's meetings on a shelf: open, running now, past; scheduling, and calling someone |
-| `vendor/meetings/Show` | camera and microphone before the room, the participants with a host's controls, guests; whether the reader may be recorded and written down, which they withdraw here after the meeting, too; the recordings they may hear, with a player, and for a host downloading, deleting and deleting someone's tracks on request; the transcripts they may read, with a search in each and the text to download, and for a host deleting |
+| `vendor/meetings/Show` | camera and microphone before the room, the participants with a host's controls and, at the reader's own name, leaving once they confirm, guests; whether the reader may be recorded and written down, which they withdraw here after the meeting, too; the recordings they may hear, with a player, and for a host downloading, deleting and deleting someone's tracks on request; the transcripts they may read, with a search in each and the text to download, and for a host deleting |
 | `vendor/meetings/Transcripts` | the transcripts of every meeting the reader may read, and a search through all of them |
 | `vendor/meetings/Recordings` | the recordings of every meeting, for who may `ManageRecordings` |
 | `vendor/meetings/Room` | everyone's camera and screen with sound, the reader's buttons, the chat and the people beside it; while it is recorded, that it is or that it is interrupted, who is recorded and whose words are written down, and the question whether the reader agrees to what is kept; a host's choice of what to keep |
 | `vendor/meetings/Guest` | a guest's name, their consent and, apart from it, whether they may be recorded and written down, waiting until a host lets them in, then the room |
+
+`vendor/meetings/Show` offers to leave only in a meeting that was scheduled, isn't over and has another participant.
+Someone alone in it ends it for everyone instead: once they left, nobody could end it or invite them again. A call and
+a huddle offer no such button.
 
 In the room, cameras come a page at a time, nine at a desk and four on a phone; a shared screen, or in the speaker
 view whoever speaks, is shown large with four cameras beside it. A tile that isn't shown has no element for its video,

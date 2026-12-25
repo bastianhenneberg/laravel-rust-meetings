@@ -3,6 +3,14 @@ import { type ReactNode, useEffect, useId, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { type ChatMember, type ChatProfiled, type MeetingGuest, type MeetingPresent } from '@/wayfinder/pages';
 
@@ -136,7 +144,8 @@ function NameAndBadges({ name, children }: { name: string; children: ReactNode }
 
 /**
  * The participants of a meeting, who of them is `recorded` and whose words are `transcribed`, with a host's buttons to
- * take one out and to invite more.
+ * take one out and to invite more. Given `onLeft`, the reader may leave a planned meeting that is not over once they
+ * confirm: only a host invites them again. Its only participant ends it instead, or nobody would be left to do so.
  */
 export function Participants({
     present,
@@ -148,6 +157,7 @@ export function Participants({
     recorded = [],
     transcribed = [],
     onChanged,
+    onLeft,
 }: {
     present: MeetingPresent;
     names: Record<string, ChatProfiled>;
@@ -158,12 +168,16 @@ export function Participants({
     recorded?: string[];
     transcribed?: string[];
     onChanged: () => void;
+    onLeft?: () => void;
 }) {
     const { t } = useTranslation();
     const refused = useRefusalToast();
     const [inviting, setInviting] = useState<ChatProfiled[]>([]);
+    const [leaving, setLeaving] = useState(false);
     const id = present.meeting.id;
     const open = !present.meeting.ended_at;
+    const mayLeave =
+        open && onLeft !== undefined && present.meeting.kind === 'scheduled' && present.participants.length > 1;
 
     const invite = async () => {
         try {
@@ -182,8 +196,19 @@ export function Participants({
     const remove = async (member: ChatMember) => {
         try {
             await api.remove(id, member);
-            toast('success', memberKey(member) === memberKey(me) ? 'meetings.toasts.left' : 'meetings.toasts.removed');
+            toast('success', 'meetings.toasts.removed');
             onChanged();
+        } catch (error) {
+            refused(error);
+        }
+    };
+
+    const leave = async () => {
+        setLeaving(false);
+        try {
+            await api.remove(id, me);
+            toast('success', 'meetings.toasts.left');
+            onLeft?.();
         } catch (error) {
             refused(error);
         }
@@ -219,6 +244,11 @@ export function Participants({
                                     <CloseIcon />
                                 </Button>
                             )}
+                            {mayLeave && own && (
+                                <Button type="button" variant="outline" size="sm" onClick={() => setLeaving(true)}>
+                                    {t('meetings.show.leave')}
+                                </Button>
+                            )}
                         </li>
                     );
                 })}
@@ -238,6 +268,22 @@ export function Participants({
                     </div>
                 </div>
             )}
+            <Dialog open={leaving} onOpenChange={setLeaving}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>{t('meetings.show.leave')}</DialogTitle>
+                        <DialogDescription>{t('meetings.show.leave_confirm')}</DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setLeaving(false)}>
+                            {t('meetings.cancel')}
+                        </Button>
+                        <Button type="button" variant="destructive" onClick={() => void leave()}>
+                            {t('meetings.show.leave')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

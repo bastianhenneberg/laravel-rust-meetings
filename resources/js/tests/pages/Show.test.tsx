@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
-import { type PageProps } from '@/wayfinder/pages';
+import { type MeetingPresent, type PageProps } from '@/wayfinder/pages';
 
 import Show from '../../pages/vendor/meetings/Show';
 import {
@@ -73,6 +73,78 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
             expect(toasts()).toHaveBeenCalledWith('toast', { type: 'success', message, replace: {} });
         }
         expect(reloads()).toHaveBeenCalledWith({ only: ['present', 'people'] });
+    });
+
+    it('lets a participant leave the meeting once they confirm, and leads to the meetings', async () => {
+        inLocale(locale);
+        const asked = serve();
+        const visited = visits();
+        render(<Show {...props({ me: grace, present: present(5, 'member') })} />);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.leave') }));
+        const dialog = screen.getByRole('dialog', { name: text(locale, 'meetings.show.leave') });
+        expect(dialog.textContent).toContain(text(locale, 'meetings.show.leave_confirm'));
+        expect(asked).toEqual([]);
+        await userEvent.click(within(dialog).getByRole('button', { name: text(locale, 'meetings.show.leave') }));
+
+        expect(asked).toEqual([{ method: 'delete', url: `${base}/5/participants/p:2`, data: undefined }]);
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.left',
+            replace: {},
+        });
+        expect(visited).toHaveBeenCalledWith(base);
+    });
+
+    it('offers to leave at the reader’s own name only', () => {
+        inLocale(locale);
+        serve();
+        render(<Show {...props()} />);
+
+        const own = screen.getByText(`Ada Lovelace (${text(locale, 'meetings.you')})`).closest('li')!;
+        expect(within(own).getByRole('button', { name: text(locale, 'meetings.show.leave') })).toBeTruthy();
+        expect(screen.getAllByRole('button', { name: text(locale, 'meetings.show.leave') })).toHaveLength(1);
+    });
+
+    const planned = present(5, 'host');
+    it.each<[string, MeetingPresent]>([
+        ['that ended', { ...planned, meeting: { ...planned.meeting, ended_at: '2026-12-16T10:00:00Z' } }],
+        ['that is a huddle', { ...planned, meeting: { ...planned.meeting, kind: 'instant' } }],
+        ['that is a call', { ...planned, meeting: { ...planned.meeting, kind: 'call' } }],
+        ['with no one else in it', { ...planned, participants: planned.participants.slice(0, 1) }],
+    ])('offers no way to leave a meeting %s', (_, shown) => {
+        inLocale(locale);
+        serve();
+        render(<Show {...props({ present: shown })} />);
+
+        expect(screen.getByText(`Ada Lovelace (${text(locale, 'meetings.you')})`)).toBeTruthy();
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.show.leave') })).toBeNull();
+    });
+
+    it('tells the last host they may not leave, and stays on the meeting', async () => {
+        inLocale(locale);
+        // The server answers in the request's language, as it does today.
+        const reason = {
+            de: 'Ein Meeting behält mindestens eine Person in der Leitung.',
+            en: 'A meeting keeps at least one host.',
+        };
+        serve(() => ({ status: 403, body: { message: reason[locale as 'de' | 'en'] } }));
+        const visited = visits();
+        render(<Show {...props()} />);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.leave') }));
+        await userEvent.click(
+            within(screen.getByRole('dialog')).getByRole('button', { name: text(locale, 'meetings.show.leave') }),
+        );
+
+        // A German answer is shown as a plain refusal: only the English sentence is known by the page.
+        const shown = locale === 'en' ? 'meetings.errors.last_host' : 'meetings.errors.forbidden';
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'error',
+            message: 'meetings.toasts.refused',
+            replace: { reason: text(locale, shown) },
+        });
+        expect(visited).not.toHaveBeenCalled();
     });
 
     it('copies a guest link within the click, as Safari wants, and shows it when the clipboard refuses', async () => {

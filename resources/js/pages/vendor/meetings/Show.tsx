@@ -158,6 +158,7 @@ export default function Show({
                     api={api}
                     peopleUrl={people_url}
                     onChanged={reload}
+                    onLeft={() => router.visit(base)}
                 />
             </Section>
             {meeting.allows_recording && (showsRecording || showsTranscript) && (

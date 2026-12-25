@@ -519,11 +519,15 @@ lädt ihn, sobald die Leitung ihn hereingelassen hat.
 | Seite | Zeigt |
 |---|---|
 | `vendor/meetings/Index` | die Besprechungen der Person in einem Fach: offen, läuft gerade, vergangen; das Planen und Anrufen |
-| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung, Gäste; ob die Person aufgenommen und mitgeschrieben werden darf, was sie hier auch nach der Besprechung widerruft; die Aufnahmen, die sie hören darf, mit Player, und für die Leitung Herunterladen, Löschen und das Löschen der Spuren einer Person auf Wunsch; die Mitschriften, die sie lesen darf, mit einer Suche in jeder und dem Text zum Herunterladen, und für die Leitung das Löschen |
+| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung und am eigenen Namen das Verlassen nach Bestätigung, Gäste; ob die Person aufgenommen und mitgeschrieben werden darf, was sie hier auch nach der Besprechung widerruft; die Aufnahmen, die sie hören darf, mit Player, und für die Leitung Herunterladen, Löschen und das Löschen der Spuren einer Person auf Wunsch; die Mitschriften, die sie lesen darf, mit einer Suche in jeder und dem Text zum Herunterladen, und für die Leitung das Löschen |
 | `vendor/meetings/Transcripts` | die Mitschriften aller Besprechungen, die die Person lesen darf, und eine Suche durch alle |
 | `vendor/meetings/Recordings` | die Aufnahmen aller Besprechungen, für alle, die `ManageRecordings` dürfen |
 | `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen; während einer Aufnahme, dass sie läuft oder gestört ist, wer aufgenommen wird und wessen Worte mitgeschrieben werden, und die Frage, ob die Person dem zustimmt, was behalten wird; die Wahl der Leitung, was behalten wird |
 | `vendor/meetings/Guest` | Name und Einwilligung eines Gastes und, davon getrennt, ob er aufgenommen und mitgeschrieben werden darf, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
+
+`vendor/meetings/Show` bietet das Verlassen nur in einer geplanten Besprechung an, die nicht beendet ist und an der noch
+jemand teilnimmt. Wer allein darin ist, beendet sie stattdessen für alle: Danach könnte sie niemand mehr beenden oder
+die Person wieder einladen. Bei einem Anruf und einem Huddle gibt es den Knopf nicht.
 
 Im Raum kommen die Kameras seitenweise, neun am Rechner und vier am Handy; ein geteilter Bildschirm, in der
 Sprecheransicht wer gerade spricht, steht groß mit vier Kameras daneben. Eine Kachel, die nicht zu sehen ist, hat kein
