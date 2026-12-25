@@ -17,9 +17,10 @@ with that person's rights.
 
 ### Added
 
-- An agent at an entrance can't give a person's consent to a recording or a transcript (`meeting_consent_give`), nor
-  get a token to join the room under their name (`meeting_join_token`): it reads `ONLY_THE_PERSON`, also in German,
-  and the call is logged as denied. Declining and withdrawing a consent and answering a call stay open to it.
+- An agent at an entrance can't give a person's consent to a recording or a transcript (`meeting_consent_give`), get a
+  token to join the room under their name (`meeting_join_token`), nor let a guest in (`meeting_guest_admit`), as it
+  could come as one itself: it reads `ONLY_THE_PERSON`, also in German, and the call is logged as denied. Declining and
+  withdrawing a consent, answering a call and turning a guest away stay open to it.
 
 ### Changed
 

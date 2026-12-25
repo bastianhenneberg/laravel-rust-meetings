@@ -14,6 +14,7 @@ use laravel_rust_meetings::{
 use serde_json::{Value, json};
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
+use crate::guests::{arrive as guest_arrives, path_of};
 use crate::web::mcp::{
     FORBIDDEN, NOT_FOUND, call_as_agent, create_app, done, invalid, note, reading_token, refused, rpc, token,
 };
@@ -265,7 +266,7 @@ async fn an_entrances_agent_acts_only_as_far_as_its_person_and_its_access_may(ap
     for (tool, arguments) in scene.calls(&grace, &alan) {
         let answer = call_as_agent(&app, &nobody, tool, arguments).await;
         let refusal = match tool {
-            "meeting_consent_give" | "meeting_join_token" => ONLY_THE_PERSON,
+            "meeting_consent_give" | "meeting_join_token" | "meeting_guest_admit" => ONLY_THE_PERSON,
             _ => FORBIDDEN,
         };
         assert_eq!(
@@ -366,6 +367,38 @@ async fn an_entrances_agent_neither_consents_nor_joins_for_its_person_but_withdr
         Some("accepted".to_owned())
     );
 
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn an_entrances_agent_does_not_let_itself_in_as_a_guest_but_turns_guests_away(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let m = Scene::of(&ada, &grace).await?.meeting;
+    let agent = ada.id.to_string();
+
+    let handed_out = call_as_agent(&app, &agent, "meeting_guest_link", json!({ "meeting": m })).await;
+    let link = path_of(handed_out["result"]["structuredContent"]["url"].as_str().unwrap());
+    let arrived = guest_arrives(&app, &link, "Ada").await;
+    let guest = json!({ "meeting": m, "guest": arrived["guest"]["id"] });
+    let admitted = call_as_agent(&app, &agent, "meeting_guest_admit", guest.clone()).await;
+
+    assert_eq!(admitted["result"]["content"][0]["text"], json!(ONLY_THE_PERSON));
+    let token = path_of(arrived["token_url"].as_str().unwrap());
+    app.post(&token).await.assert_status(409);
+    done(&app, &self::token(&ada).await?, "meeting_guest_admit", guest).await;
+    app.post(&token).await.assert_ok();
+
+    let unwanted = guest_arrives(&app, &link, "Mallory").await;
+    let turned_away = json!({ "meeting": m, "guest": unwanted["guest"]["id"] });
+    let answer = call_as_agent(&app, &agent, "meeting_guest_turn_away", turned_away).await;
+    assert_eq!(answer["result"]["isError"], json!(false), "{answer}");
+    app.get(path_of(unwanted["state_url"].as_str().unwrap()))
+        .await
+        .assert_json_path("state", "turned_away");
     Ok(())
 }
 

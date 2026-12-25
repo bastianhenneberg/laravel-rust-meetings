@@ -259,11 +259,15 @@ impl Action {
     }
 
     /// Whether `called_by` may use the tool. Consent to a recording is the person's own declaration (GDPR Art. 7), and
-    /// a join token lets its holder into the room under the person's name: an agent at an entrance does neither.
+    /// a join token lets its holder into the room under the person's name: an agent at an entrance does neither. Nor
+    /// does it let guests in: it could come as one through the link it handed out itself.
     const fn admits(self, called_by: CalledBy<'_>) -> bool {
         match called_by {
             CalledBy::Token(_) => true,
-            CalledBy::Agent(_) => !matches!(self, Self::MeetingConsentGive | Self::MeetingJoinToken),
+            CalledBy::Agent(_) => !matches!(
+                self,
+                Self::MeetingConsentGive | Self::MeetingJoinToken | Self::MeetingGuestAdmit
+            ),
         }
     }
 
