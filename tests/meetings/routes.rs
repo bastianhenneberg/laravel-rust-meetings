@@ -10,7 +10,7 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     CALL_TO_ONESELF, LAST_HOST, LASTS_TOO_LONG, MEMBER_UNREACHABLE, MeetingAbility, MeetingAccount, MeetingId,
-    NewMeeting, STARTS_TOO_LATE, call, schedule, start_huddle,
+    NewMeeting, ONLY_HOSTS, STARTS_TOO_LATE, call, schedule, start_huddle,
 };
 use serde_json::{Value, json};
 
@@ -592,7 +592,8 @@ async fn a_participant_leaves_and_only_a_host_takes_out_another(app: Application
         .assert_status(404);
     send(&app, "DELETE", &place(&ada), Some(&grace), None)
         .await
-        .assert_status(403);
+        .assert_status(403)
+        .assert_json_path("message", ONLY_HOSTS);
     send(&app, "DELETE", &place(&ada), Some(&ada), None)
         .await
         .assert_status(403)
