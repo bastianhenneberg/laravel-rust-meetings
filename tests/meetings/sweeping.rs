@@ -276,12 +276,10 @@ async fn a_guest_of_a_meeting_that_missed_its_time_learns_it_ended_before_a_swee
             .assert_ok()
             .assert_json_path("state", "ended");
     }
-    app.get(&link)
-        .await
-        .assert_status(409)
-        .assert_inertia()
-        .equals("closed", "ended")
-        .etc();
+    let closed = app.get(&link).await;
+    closed.assert_status(409);
+    #[cfg(feature = "ui")]
+    closed.assert_inertia().equals("closed", "ended").etc();
     assert_eq!(ended_at(id).await?, None, "no sweep came by");
     Ok(())
 }

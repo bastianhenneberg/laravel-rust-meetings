@@ -39,7 +39,7 @@ fn route(method: &'static str, path: String, takes_part: bool, invalid: Option<V
 
 /// Every route, for the meeting `m`.
 fn every_route(m: MeetingId) -> Vec<Route> {
-    let mut routes = vec![
+    let routes = vec![
         route("GET", "/meetings".into(), false, None),
         Route {
             ability: MeetingAbility::Schedule,
@@ -115,7 +115,10 @@ fn every_route(m: MeetingId) -> Vec<Route> {
         route("GET", "/meetings/recordings".into(), false, None),
     ];
     #[cfg(feature = "ui")]
-    routes.push(route("GET", format!("/meetings/{m}/room"), true, None));
+    let routes = routes
+        .into_iter()
+        .chain([route("GET", format!("/meetings/{m}/room"), true, None)])
+        .collect();
     routes
 }
 
