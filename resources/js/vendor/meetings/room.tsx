@@ -225,7 +225,7 @@ function useSpeaker(room: Room): Participant {
  * the guests a host could let in, who are shown above the videos until the people beside them are. Who may not share
  * a screen, as a guest, gets no button for it: `sharesScreens` is false. `consents` ask the reader whether they may
  * be recorded, and whether their words may be written down, while the room's recording keeps either. `calling` stands
- * where the room says that the reader is alone, while a call rings for the one it calls.
+ * where the room says that the reader is alone, and goes once anyone else comes in.
  */
 export function MeetingRoom({
     title,

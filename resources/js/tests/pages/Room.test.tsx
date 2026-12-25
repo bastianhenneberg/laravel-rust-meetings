@@ -741,6 +741,19 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.hang_up') })).toBeNull();
     });
 
+    it('falls silent the moment the one called comes into the room', async () => {
+        inLocale(locale);
+        playsSound(true);
+        serve(() => ({ status: 200, body: joined }));
+        render(<Room {...props({ present: call('ringing') })} />);
+        await connected();
+
+        act(() => FakeRoom.last.arrive('p:2'));
+
+        expect(FakeAudioContext.made[0].close).toHaveBeenCalled();
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.room.hang_up') })).toBeNull();
+    });
+
     it('rings without a sound where the reader did nothing on the page yet', async () => {
         inLocale(locale);
         playsSound(false);

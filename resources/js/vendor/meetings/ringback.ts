@@ -8,13 +8,13 @@ const CYCLE_SECONDS = 5;
 const VOLUME = 0.05;
 
 /**
- * Plays the ringback tone while `ringing`, and stops it once nobody rings any more or the page goes. Browsers play
- * sound only after the reader did something on the page; who called did, by the click that placed the call. Without
- * that, or without Web Audio, it stays silent.
+ * Plays the ringback tone for as long as the component that uses it is shown. Browsers play sound only after the reader
+ * did something on the page; who called did, by the click that placed the call. Without that, or without Web Audio, it
+ * stays silent.
  */
-export function useRingback(ringing: boolean) {
+export function useRingback() {
     useEffect(() => {
-        if (!ringing || typeof AudioContext === 'undefined' || !navigator.userActivation?.hasBeenActive) {
+        if (typeof AudioContext === 'undefined' || !navigator.userActivation?.hasBeenActive) {
             return;
         }
         const context = new AudioContext();
@@ -38,5 +38,5 @@ export function useRingback(ringing: boolean) {
             window.clearInterval(rings);
             void context.close();
         };
-    }, [ringing]);
+    }, []);
 }

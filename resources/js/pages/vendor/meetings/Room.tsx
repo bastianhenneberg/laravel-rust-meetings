@@ -178,6 +178,20 @@ function RecordMeeting({
 }
 
 /** The room of a meeting, with its chat and its people beside the videos. */
+/** Says whom the call rings for, with the ringback while it is shown, and hangs up. */
+function Ringing({ name, onHangUp }: { name: string; onHangUp: () => void }) {
+    const { t } = useTranslation();
+    useRingback();
+    return (
+        <div className="mt-3 flex flex-col items-center gap-2">
+            <p className="text-center text-sm text-muted-foreground">{t('meetings.room.ringing', { name })}</p>
+            <Button type="button" variant="destructive" onClick={onHangUp}>
+                {t('meetings.room.hang_up')}
+            </Button>
+        </div>
+    );
+}
+
 export default function Room({
     me,
     present,
@@ -208,7 +222,6 @@ export default function Room({
                   (each) => each.call_state === 'ringing' && memberKey(each.member) !== memberKey(me),
               )
             : undefined;
-    useRingback(ringing !== undefined);
     const waiting = (guests ?? []).filter((guest) => guest.state === 'waiting').map((guest) => guest.name);
     // The way to the meeting's page is taken once: the end of a meeting closes its room on the media server too, and the
     // events of its recording follow right after. A second visit would cancel the first, a reload ask for a room that
@@ -313,18 +326,10 @@ export default function Room({
                 waiting={waiting}
                 calling={
                     ringing && (
-                        <div className="mt-3 flex flex-col items-center gap-2">
-                            <p className="text-center text-sm text-muted-foreground">
-                                {t('meetings.room.ringing', { name: names[memberKey(ringing.member)] })}
-                            </p>
-                            <Button
-                                type="button"
-                                variant="destructive"
-                                onClick={() => void end('meetings.toasts.call_ended')}
-                            >
-                                {t('meetings.room.hang_up')}
-                            </Button>
-                        </div>
+                        <Ringing
+                            name={names[memberKey(ringing.member)]}
+                            onHangUp={() => void end('meetings.toasts.call_ended')}
+                        />
                     )
                 }
                 consents={
