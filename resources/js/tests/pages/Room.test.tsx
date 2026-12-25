@@ -723,6 +723,7 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
             replace: {},
         });
         expect(visited).toHaveBeenCalledWith(`${base}/5`);
+        expect(sessionStorage.getItem('meetings.hung_up')).toBe('5');
         unmount();
         expect(FakeAudioContext.made[0].close).toHaveBeenCalled();
     });

@@ -8,6 +8,19 @@ import { useTranslation } from './i18n';
 import { MemberPicker } from './people';
 import { useRefusalToast } from './shown';
 
+// The call the reader hung up last in this tab, so its page doesn't say the one called didn't answer.
+const HUNG_UP = 'meetings.hung_up';
+
+/** Remembers that the reader hung up the call `id` while it rang. */
+export function rememberHangUp(id: number) {
+    sessionStorage.setItem(HUNG_UP, String(id));
+}
+
+/** Whether the reader hung up the call `id` in this tab while it rang. */
+export function hungUp(id: number): boolean {
+    return sessionStorage.getItem(HUNG_UP) === String(id);
+}
+
 /** Calls `member` and takes the reader into the call's room to wait; `onCalled` runs once the call rings. */
 export function useCalling(api: MeetingsApi) {
     const refused = useRefusalToast();

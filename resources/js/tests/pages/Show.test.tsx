@@ -222,6 +222,19 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
         expect(visited).toHaveBeenCalledWith(`${base}/9/room`);
     });
 
+    it('tells who hung up a call that rang that they did, and calls again', () => {
+        inLocale(locale);
+        serve();
+        sessionStorage.setItem('meetings.hung_up', '5');
+        render(<Show {...props({ present: endedCall('missed') })} />);
+
+        const section = screen.getByRole('region', {
+            name: text(locale, 'meetings.call.hung_up', { name: 'Grace Hopper' }),
+        });
+        expect(within(section).getByRole('button', { name: text(locale, 'meetings.call.again') })).toBeTruthy();
+        expect(screen.queryByText(text(locale, 'meetings.call.missed', { name: 'Grace Hopper' }))).toBeNull();
+    });
+
     it('offers no call again to who was called, nor after a call that was answered', () => {
         inLocale(locale);
         serve();

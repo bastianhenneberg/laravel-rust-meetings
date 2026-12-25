@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { type MeetingRecords, type PageProps } from '@/wayfinder/pages';
 
 import { type MeetingsApi, meetingsApi, memberKey, toast } from '../../../vendor/meetings/api';
+import { rememberHangUp } from '../../../vendor/meetings/call';
 import { type MessageKey, useTranslation } from '../../../vendor/meetings/i18n';
 import { RecordIcon } from '../../../vendor/meetings/icons';
 import { Guests, Participants } from '../../../vendor/meetings/people';
@@ -305,9 +306,10 @@ export default function Room({
         }
     };
 
-    const end = async (said: 'meetings.toasts.ended' | 'meetings.toasts.call_ended') => {
+    const end = async (said: 'meetings.toasts.ended' | 'meetings.toasts.call_ended', ended?: () => void) => {
         try {
             await api.end(meeting.id);
+            ended?.();
             toast('success', said);
             toMeeting();
         } catch (error) {
@@ -315,7 +317,7 @@ export default function Room({
         }
     };
     // Leaving a call that still rings hangs it up: nobody would be left in it to answer.
-    const hangUp = () => void end('meetings.toasts.call_ended');
+    const hangUp = () => void end('meetings.toasts.call_ended', () => rememberHangUp(meeting.id));
 
     return (
         <div className="h-[calc(100dvh-8rem)] min-h-96">

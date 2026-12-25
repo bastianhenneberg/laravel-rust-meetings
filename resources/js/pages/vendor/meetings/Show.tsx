@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { type PageProps } from '@/wayfinder/pages';
 
 import { meetingsApi, memberKey, toast } from '../../../vendor/meetings/api';
-import { useCalling } from '../../../vendor/meetings/call';
+import { hungUp, useCalling } from '../../../vendor/meetings/call';
 import { DeviceCheck } from '../../../vendor/meetings/devices';
 import { PageHeader, Section } from '../../../vendor/meetings/frame';
 import { useTranslation } from '../../../vendor/meetings/i18n';
@@ -157,9 +157,14 @@ export default function Show({
             />
             {unanswered && (
                 <Section
-                    title={t(unanswered.call_state === 'declined' ? 'meetings.call.declined' : 'meetings.call.missed', {
-                        name: nameOf(t, unanswered.member, names),
-                    })}
+                    title={t(
+                        unanswered.call_state === 'declined'
+                            ? 'meetings.call.declined'
+                            : hungUp(meeting.id)
+                              ? 'meetings.call.hung_up'
+                              : 'meetings.call.missed',
+                        { name: nameOf(t, unanswered.member, names) },
+                    )}
                     description={t('meetings.call.unanswered_description')}
                 >
                     <div>
