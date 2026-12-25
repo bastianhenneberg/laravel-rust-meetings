@@ -178,7 +178,8 @@ export function Participants({
     const id = present.meeting.id;
     const open = !present.meeting.ended_at;
     const mayLeave = open && onLeft !== undefined && present.meeting.kind === 'scheduled';
-    const mayEndAlone = hosts && present.participants.length === 1;
+    const alone = present.participants.length === 1 && !present.guests?.some((guest) => guest.is_present);
+    const mayEndAlone = hosts && alone;
 
     const invite = async () => {
         try {

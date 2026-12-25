@@ -133,7 +133,7 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
         expect(screen.queryByRole('button', { name: text(locale, 'meetings.show.leave') })).toBeNull();
     });
 
-    const alone = { ...planned, participants: planned.participants.slice(0, 1) };
+    const alone = { ...planned, participants: planned.participants.slice(0, 1), guests: [waiting] };
 
     it('asks a host who is alone whether to end the meeting or leave it open, and leaves it open', async () => {
         inLocale(locale);
@@ -175,6 +175,24 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
         });
         expect(reloads()).toHaveBeenCalledWith({ only: ['present', 'people'] });
         expect(visited).not.toHaveBeenCalled();
+    });
+
+    it('tells no host that they are alone while a guest is in the room', async () => {
+        inLocale(locale);
+        serve();
+        const inside = {
+            ...waiting,
+            id: 8,
+            state: 'admitted' as const,
+            joined_at: '2026-12-16T09:01:00Z',
+            is_present: true,
+        };
+        render(<Show {...props({ present: { ...alone, guests: [waiting, inside] } })} />);
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.show.leave') }));
+        const dialog = screen.getByRole('dialog', { name: text(locale, 'meetings.show.leave') });
+        expect(dialog.textContent).toContain(text(locale, 'meetings.show.leave_confirm'));
+        expect(within(dialog).queryByRole('button', { name: text(locale, 'meetings.show.end_meeting') })).toBeNull();
     });
 
     it('offers one who is alone without hosting only to leave', async () => {
