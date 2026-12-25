@@ -4,6 +4,21 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+The tools run on laravel-rust-mcp-access 0.14, whose entrances let in agents the application checks itself, and on
+laravel-rust-chat 0.8, which does too.
+
+### Upgrading
+
+Raise laravel-rust-mcp-access to 0.14 and laravel-rust-chat to 0.8 in the same step and run `laravel migrate`, as their
+upgrade notes describe. The tools need nothing more: an agent at an entrance acts as the person its entrance names,
+with that person's rights.
+
+### Changed
+
+- Built on laravel-rust-mcp-access 0.14 and laravel-rust-chat 0.8.
+
 ## 0.10.3 – 2026-12-25
 
 ### Upgrading

@@ -433,7 +433,8 @@ database store the guest's IP address and user agent until the session expires.
 
 With the feature `mcp`, `mcp::tools::<User>(area)` gives the routes as tools for MCP clients on
 laravel-rust-mcp-access, for the same accounts: an AI agent uses them with its own token, as itself. The account
-behind a token is `MeetingHolder::meeting_account`.
+behind a token is `MeetingHolder::meeting_account`. An agent at one of the application's entrances (`McpEntrance`),
+which comes without a token, uses them as the person the entrance names, with that person's rights.
 
 | Tool | Ability besides `Use` | Does |
 |---|---|---|

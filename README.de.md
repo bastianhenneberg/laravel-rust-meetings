@@ -461,7 +461,8 @@ speichern IP-Adresse und User-Agent des Gastes, bis die Sitzung abläuft.
 
 Mit dem Feature `mcp` gibt `mcp::tools::<User>(area)` die Routen als Werkzeuge für MCP-Clients auf
 laravel-rust-mcp-access, für dieselben Konten: Ein KI-Agent nutzt sie mit seinem eigenen Token, als er selbst. Das
-Konto hinter einem Token ist `MeetingHolder::meeting_account`.
+Konto hinter einem Token ist `MeetingHolder::meeting_account`. Ein Agent an einem Eingang der Anwendung
+(`McpEntrance`), der ohne Token kommt, nutzt sie als die Person, die der Eingang nennt, mit deren Rechten.
 
 | Werkzeug | Recht neben `Use` | Tut |
 |---|---|---|
