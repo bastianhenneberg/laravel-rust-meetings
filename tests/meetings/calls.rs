@@ -5,12 +5,12 @@ use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_meetings::{
-    CALL_TO_ONESELF, CallAnswer, CallAnswered, MarkMissed, MeetingAccount, MeetingEnded, MeetingKind, RING_SECONDS,
-    TellMediaServer, answer_call, call, join, ringing_for,
+    CALL_TO_ONESELF, CallAnswer, CallAnswered, MarkMissed, MeetingAccount, MeetingEnded, MeetingKind, ONLY_HOSTS,
+    RING_SECONDS, TellMediaServer, answer_call, call, join, ringing_for,
 };
 
 use crate::common::{assert_invalid, meeting_column, participant_column};
-use crate::web::{self, User};
+use crate::web::{self, User, send};
 
 #[laravel::test(app = web::create_app)]
 async fn a_call_rings_for_the_callee_and_is_marked_missed_after_it_rang(_app: Application) -> laravel::Result<()> {
@@ -65,6 +65,46 @@ async fn a_call_that_rang_out_is_missed_and_ends(app: Application) -> laravel::R
     assert!(meeting_column::<Timestamp>(called.id, "ended_at").await?.is_some());
     broadcasts.assert_broadcasted_times::<MeetingEnded>(1);
     broadcasts.assert_broadcasted_where::<CallAnswered>(|event| event.payload["state"] == "missed");
+    queue.assert_pushed_where::<TellMediaServer>(|job| job.job().closes());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn the_caller_hangs_up_a_ringing_call_and_it_stops_ringing_for_the_callee(
+    app: Application,
+) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let stranger = User::using("Alan").await?;
+    let called = call(ada.member(), grace.member()).await?;
+    let end = format!("/meetings/{}/end", called.id);
+
+    send(&app, "POST", &end, None, None).await.assert_status(401);
+    send(&app, "POST", &end, Some(&stranger), None).await.assert_status(404);
+    send(&app, "POST", "/meetings/x/end", Some(&ada), None)
+        .await
+        .assert_status(404);
+    send(&app, "POST", &end, Some(&grace), None)
+        .await
+        .assert_status(403)
+        .assert_json_path("message", ONLY_HOSTS);
+    assert!(meeting_column::<Timestamp>(called.id, "ended_at").await?.is_none());
+
+    send(&app, "POST", &end, Some(&ada), None).await.assert_no_content();
+
+    assert!(meeting_column::<Timestamp>(called.id, "ended_at").await?.is_some());
+    assert_eq!(
+        participant_column::<String>(called.id, grace.member(), "call_state").await?,
+        Some("missed".to_owned())
+    );
+    // The callee's page stops ringing on either event.
+    let graces_channel = format!("private-meetings.members.person.{}", grace.id);
+    broadcasts.assert_broadcasted_where::<CallAnswered>(|event| {
+        event.payload["state"] == "missed" && event.channels.contains(&graces_channel)
+    });
+    broadcasts.assert_broadcasted_where::<MeetingEnded>(|event| event.channels.contains(&graces_channel));
     queue.assert_pushed_where::<TellMediaServer>(|job| job.job().closes());
     Ok(())
 }
