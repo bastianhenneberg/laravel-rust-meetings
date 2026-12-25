@@ -727,6 +727,44 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(FakeAudioContext.made[0].close).toHaveBeenCalled();
     });
 
+    it('hangs up a call that rings when the caller leaves, and offers no second way to end it', async () => {
+        inLocale(locale);
+        const asked = serve((request) =>
+            request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 204 },
+        );
+        const visited = visits();
+        render(<Room {...props({ present: call('ringing') })} />);
+        await connected();
+
+        expect(screen.queryByRole('button', { name: text(locale, 'meetings.show.end') })).toBeNull();
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.leave') }));
+
+        await waitFor(() => expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/end`, data: undefined }));
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.call_ended',
+            replace: {},
+        });
+        expect(visited).toHaveBeenCalledWith(`${base}/5`);
+    });
+
+    it('only leaves a call once the one called came in, before the page heard that they answered', async () => {
+        inLocale(locale);
+        const asked = serve((request) =>
+            request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 204 },
+        );
+        const visited = visits();
+        render(<Room {...props({ present: call('ringing') })} />);
+        await connected();
+        act(() => FakeRoom.last.arrive('p:2'));
+
+        expect(screen.getByRole('button', { name: text(locale, 'meetings.show.end') })).toBeTruthy();
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.leave') }));
+
+        await waitFor(() => expect(visited).toHaveBeenCalledWith(`${base}/5`));
+        expect(asked.some((request) => request.url.endsWith('/end'))).toBe(false);
+    });
+
     it('falls silent and says no more that it rings once the call is answered', async () => {
         inLocale(locale);
         playsSound(true);

@@ -177,7 +177,6 @@ function RecordMeeting({
     );
 }
 
-/** The room of a meeting, with its chat and its people beside the videos. */
 /** Says whom the call rings for, with the ringback while it is shown, and hangs up. */
 function Ringing({ name, onHangUp }: { name: string; onHangUp: () => void }) {
     const { t } = useTranslation();
@@ -192,6 +191,7 @@ function Ringing({ name, onHangUp }: { name: string; onHangUp: () => void }) {
     );
 }
 
+/** The room of a meeting, with its chat and its people beside the videos. */
 export default function Room({
     me,
     present,
@@ -314,6 +314,8 @@ export default function Room({
             refused(error);
         }
     };
+    // Leaving a call that still rings hangs it up: nobody would be left in it to answer.
+    const hangUp = () => void end('meetings.toasts.call_ended');
 
     return (
         <div className="h-[calc(100dvh-8rem)] min-h-96">
@@ -324,14 +326,8 @@ export default function Room({
                 names={names}
                 onLeft={toMeeting}
                 waiting={waiting}
-                calling={
-                    ringing && (
-                        <Ringing
-                            name={names[memberKey(ringing.member)]}
-                            onHangUp={() => void end('meetings.toasts.call_ended')}
-                        />
-                    )
-                }
+                calling={ringing && <Ringing name={names[memberKey(ringing.member)]} onHangUp={hangUp} />}
+                onHangUp={hangUp}
                 consents={
                     meeting.allows_recording
                         ? [

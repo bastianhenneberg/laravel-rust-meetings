@@ -225,7 +225,8 @@ function useSpeaker(room: Room): Participant {
  * the guests a host could let in, who are shown above the videos until the people beside them are. Who may not share
  * a screen, as a guest, gets no button for it: `sharesScreens` is false. `consents` ask the reader whether they may
  * be recorded, and whether their words may be written down, while the room's recording keeps either. `calling` stands
- * where the room says that the reader is alone, and goes once anyone else comes in.
+ * where the room says that the reader is alone, and goes once anyone else comes in; while it stands, leaving runs
+ * `onHangUp` in place of `onLeft`, and the host's actions wait.
  */
 export function MeetingRoom({
     title,
@@ -238,6 +239,7 @@ export function MeetingRoom({
     sharesScreens = true,
     consents = [],
     calling,
+    onHangUp,
 }: {
     title: string;
     join: () => Promise<MeetingJoined>;
@@ -249,9 +251,12 @@ export function MeetingRoom({
     sharesScreens?: boolean;
     consents?: RecordingConsent[];
     calling?: ReactNode;
+    onHangUp?: () => void;
 }) {
     const { t } = useTranslation();
     const { room, connection, retry, refresh, leave } = useLiveRoom(join, onLeft);
+    const alone = connection === 'connected' && room.remoteParticipants.size === 0;
+    const ringing = alone && Boolean(calling);
     const signals = useSignals(room);
     const speaker = useSpeaker(room);
     useScreenAwake(connection === 'connected');
@@ -362,9 +367,8 @@ export function MeetingRoom({
                             signals={signals}
                         />
                     )}
-                    {connection === 'connected' &&
-                        room.remoteParticipants.size === 0 &&
-                        (calling ?? (
+                    {alone &&
+                        (calling || (
                             <p className="mt-3 text-center text-sm text-muted-foreground">{t('meetings.room.alone')}</p>
                         ))}
                     <Sounds participants={[...room.remoteParticipants.values()]} />
@@ -542,12 +546,12 @@ export function MeetingRoom({
                 </Button>
                 {/* Leaving and a host's ending wrap together, so a narrow screen never shows leaving on a line of its own. */}
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                    {hostActions}
+                    {!ringing && hostActions}
                     <Button
                         type="button"
                         variant="destructive"
                         onClick={() => {
-                            void leave().then(onLeft);
+                            void leave().then(ringing && onHangUp ? onHangUp : onLeft);
                         }}
                     >
                         <PhoneIcon hangUp />
