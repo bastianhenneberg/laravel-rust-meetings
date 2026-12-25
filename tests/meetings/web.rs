@@ -615,13 +615,16 @@ pub async fn report(app: &Application, text: &str) -> TestResponse {
 /// keep out whoever may not do what they do.
 #[cfg(feature = "mcp")]
 pub mod mcp {
+    use std::sync::Arc;
+
     use laravel::foundation::ApplicationBuilder;
     use laravel::lang;
     use laravel::testing::TestResponse;
     use laravel::testing::prelude::*;
     use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
     use laravel_rust_mcp_access::{
-        Access, McpAccessServiceProvider, McpArea, McpHolder, NewToken, Notice, Reach, issue,
+        Access, Agent, Caller, McpAccessServiceProvider, McpArea, McpEntrance, McpHolder, NewToken, Notice, Reach,
+        Tool, issue,
     };
     use laravel_rust_meetings::MeetingAccount;
     use laravel_rust_meetings::mcp::MeetingHolder;
@@ -723,6 +726,33 @@ pub mod mcp {
         )
     }
 
+    /// Agents of a server the application trusts, at `/agents/mcp`: the `x-agent` header names the id of the account
+    /// they act for, `;read` after it a client that only reads.
+    struct Agents;
+
+    impl McpEntrance for Agents {
+        type Holder = User;
+
+        const NAME: &'static str = "agents";
+
+        fn tools() -> Vec<Arc<dyn Tool<User>>> {
+            laravel_rust_meetings::mcp::tools::<User>(Meetings)
+        }
+
+        async fn caller(request: &Request) -> laravel::Result<Option<Caller<User>>> {
+            let header = request.header("x-agent").unwrap_or_default();
+            let (id, access) = match header.split_once(';') {
+                Some((id, "read")) => (id, Access::Read),
+                _ => (header, Access::ReadWrite),
+            };
+            let Ok(id) = id.parse::<i64>() else {
+                return Ok(None);
+            };
+            let user = User::query().find(id).await?;
+            Ok(user.map(|user| Caller::new(user, Agent::new("assistant"), access)))
+        }
+    }
+
     fn with_mcp(builder: ApplicationBuilder) -> Application {
         builder
             .with_providers(|providers| {
@@ -731,12 +761,18 @@ pub mod mcp {
                         .prefix("mtg")
                         .abilities(Abilities::new(laravel_rust_mcp_access::abilities::<Meetings>())),
                 );
-                providers.add(McpAccessServiceProvider::new(
-                    laravel_rust_meetings::mcp::tools::<User>(Meetings),
-                ));
+                providers.add(
+                    McpAccessServiceProvider::new(laravel_rust_meetings::mcp::tools::<User>(Meetings))
+                        .entrance::<Agents>(),
+                );
             })
             .with_routing(|routing, _| {
-                routing.api(laravel_rust_mcp_access::routes::<User>).api_prefix("");
+                routing
+                    .api(|route| {
+                        laravel_rust_mcp_access::routes::<User>(route);
+                        laravel_rust_mcp_access::entrance_routes::<Agents>(route, "/agents/mcp");
+                    })
+                    .api_prefix("");
             })
             .create()
     }
@@ -781,6 +817,21 @@ pub mod mcp {
         .await;
         response.assert_ok();
         response.json()["result"].take()
+    }
+
+    /// The answer to an agent of `agent`, as [`Agents`] reads the header, calling `tool` with `arguments`.
+    pub async fn call_as_agent(app: &Application, agent: &str, tool: &str, arguments: Value) -> Value {
+        let response = app
+            .post("/agents/mcp")
+            .header("x-agent", agent)
+            .header("mcp-protocol-version", "2025-11-25")
+            .json(json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": tool, "arguments": arguments },
+            }))
+            .await;
+        response.assert_ok();
+        response.json()
     }
 
     /// The structured result of a call that did its work.

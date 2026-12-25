@@ -13,7 +13,9 @@ use laravel_rust_meetings::{
 use serde_json::{Value, json};
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
-use crate::web::mcp::{FORBIDDEN, NOT_FOUND, create_app, done, invalid, note, reading_token, refused, rpc, token};
+use crate::web::mcp::{
+    FORBIDDEN, NOT_FOUND, call_as_agent, create_app, done, invalid, note, reading_token, refused, rpc, token,
+};
 use crate::web::{User, asked_about};
 
 /// What the tools name: a meeting Ada hosts with Grace, open to guests, with a guest waiting; a call of Grace that
@@ -243,6 +245,52 @@ async fn who_may_not_use_meetings_is_refused_by_every_tool_before_its_arguments(
     }
 
     assert_eq!(rows().await?, before);
+    Ok(())
+}
+
+/// An agent at one of the application's MCP entrances, which comes without a token: not the meetings' own agents.
+#[laravel::test(app = create_app)]
+async fn an_entrances_agent_acts_only_as_far_as_its_person_and_its_access_may(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    let nobody = User::may_do("Nobody", &[]).await?.id.to_string();
+    let before = rows().await?;
+    let mut calls = 0;
+
+    for (tool, arguments) in scene.calls(&grace, &alan) {
+        let answer = call_as_agent(&app, &nobody, tool, arguments).await;
+        assert_eq!(
+            answer["result"]["content"][0]["text"],
+            json!(FORBIDDEN),
+            "{tool}: {answer}"
+        );
+        pace(&app, &mut calls);
+    }
+    let planning = json!({ "title": "Planned by an agent", "members": [grace.member().to_string()] });
+    let reading = call_as_agent(&app, &format!("{};read", ada.id), "meeting_create", planning.clone()).await;
+    assert_eq!(
+        reading["error"]["message"],
+        json!("Unknown tool: meeting_create"),
+        "{reading}"
+    );
+    assert_eq!(rows().await?, before);
+
+    let created = call_as_agent(&app, &ada.id.to_string(), "meeting_create", planning).await;
+    assert_eq!(created["result"]["isError"], json!(false), "{created}");
+    let planned: Option<i64> = laravel::db::table("meetings")
+        .filter(laravel::db::col("title").eq("Planned by an agent"))
+        .value("id")
+        .await?;
+    let planned = MeetingId::new(planned.expect("the meeting was scheduled"));
+    assert_eq!(
+        participant_column::<String>(planned, ada.member(), "role").await?,
+        Some("host".to_owned())
+    );
+
     Ok(())
 }
 
