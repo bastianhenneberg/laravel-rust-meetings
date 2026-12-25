@@ -9,8 +9,8 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    CALL_TO_ONESELF, LASTS_TOO_LONG, MEMBER_UNREACHABLE, MeetingAbility, MeetingAccount, MeetingId, NewMeeting,
-    STARTS_TOO_LATE, call, schedule, start_huddle,
+    CALL_TO_ONESELF, LAST_HOST, LASTS_TOO_LONG, MEMBER_UNREACHABLE, MeetingAbility, MeetingAccount, MeetingId,
+    NewMeeting, STARTS_TOO_LATE, call, schedule, start_huddle,
 };
 use serde_json::{Value, json};
 
@@ -562,6 +562,47 @@ async fn the_list_reads_a_query_it_cant_use_as_none_and_a_path_without_a_member_
     )
     .await
     .assert_status(404);
+    assert_eq!(
+        participant_column::<String>(m, ada.member(), "role").await?,
+        Some("host".to_owned())
+    );
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_participant_leaves_and_only_a_host_takes_out_another(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let stranger = User::using("Alan").await?;
+    let m = schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]),
+    )
+    .await?
+    .id;
+    let place = |user: &User| format!("/meetings/{m}/participants/{}", user.member());
+
+    send(&app, "DELETE", &place(&grace), None, None)
+        .await
+        .assert_status(401);
+    send(&app, "DELETE", &place(&grace), Some(&stranger), None)
+        .await
+        .assert_status(404);
+    send(&app, "DELETE", &place(&ada), Some(&grace), None)
+        .await
+        .assert_status(403);
+    send(&app, "DELETE", &place(&ada), Some(&ada), None)
+        .await
+        .assert_status(403)
+        .assert_json_path("message", LAST_HOST);
+    assert_eq!(count("meeting_participants").await?, 2);
+
+    send(&app, "DELETE", &place(&grace), Some(&grace), None)
+        .await
+        .assert_no_content();
+    assert_eq!(participant_column::<String>(m, grace.member(), "role").await?, None);
     assert_eq!(
         participant_column::<String>(m, ada.member(), "role").await?,
         Some("host".to_owned())
