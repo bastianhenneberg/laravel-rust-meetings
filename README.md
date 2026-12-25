@@ -435,6 +435,9 @@ With the feature `mcp`, `mcp::tools::<User>(area)` gives the routes as tools for
 laravel-rust-mcp-access, for the same accounts: an AI agent uses them with its own token, as itself. The account
 behind a token is `MeetingHolder::meeting_account`. An agent at one of the application's entrances (`McpEntrance`),
 which comes without a token, uses them as the person the entrance names, with that person's rights.
+Two tools stay the person's own: `meeting_consent_give`, as consent to a recording is their declaration (GDPR Art. 7),
+and `meeting_join_token`, which would let the agent into the room under their name. An agent hears "Only the person
+themselves can do that, not an agent." (`ONLY_THE_PERSON`); declining or withdrawing a consent is open to it.
 
 | Tool | Ability besides `Use` | Does |
 |---|---|---|

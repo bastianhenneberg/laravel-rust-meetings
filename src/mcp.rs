@@ -19,7 +19,7 @@ use laravel::db::{self, col};
 use laravel::lang;
 use laravel::prelude::*;
 use laravel_rust_chat::{ConversationId, Member};
-use laravel_rust_mcp_access::{Called, Effect, McpHolder, McpRequest, Tool, arguments};
+use laravel_rust_mcp_access::{Called, CalledBy, Effect, McpHolder, McpRequest, Tool, arguments};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -30,14 +30,14 @@ use crate::http::{consent_kind_argument, parsed};
 use crate::kept::{manages_recordings, reach};
 use crate::locking::lock_on_sqlite;
 use crate::messages::{
-    ATTENDEE_INVALID, TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE, TOOL_MEETING_CONSENT_WITHDRAW,
-    TOOL_MEETING_CREATE, TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT, TOOL_MEETING_GUEST_LINK,
-    TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE, TOOL_MEETING_JOIN_TOKEN,
-    TOOL_MEETING_MESSAGE, TOOL_MEETING_PEOPLE, TOOL_MEETING_RECORDING_DELETE, TOOL_MEETING_RECORDING_START,
-    TOOL_MEETING_RECORDING_STOP, TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE, TOOL_MEETING_TRANSCRIPT_DELETE,
-    TOOL_MEETING_TRANSCRIPT_READ, TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
+    ATTENDEE_INVALID, ONLY_THE_PERSON, TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CONSENT_GIVE,
+    TOOL_MEETING_CONSENT_WITHDRAW, TOOL_MEETING_CREATE, TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT,
+    TOOL_MEETING_GUEST_LINK, TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE,
+    TOOL_MEETING_JOIN_TOKEN, TOOL_MEETING_MESSAGE, TOOL_MEETING_PEOPLE, TOOL_MEETING_RECORDING_DELETE,
+    TOOL_MEETING_RECORDING_START, TOOL_MEETING_RECORDING_STOP, TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE,
+    TOOL_MEETING_TRANSCRIPT_DELETE, TOOL_MEETING_TRANSCRIPT_READ, TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
 };
-use crate::refused::invalid;
+use crate::refused::{invalid, refused};
 use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, RecordingId, TranscriptId};
 
 /// A holder of MCP tokens who may be someone meetings ask: the application's account behind a token, a person or an
@@ -255,6 +255,15 @@ impl Action {
             | Self::MeetingConsentWithdraw
             | Self::MeetingRecordingDelete
             | Self::MeetingTranscriptDelete => Effect::Deletes,
+        }
+    }
+
+    /// Whether `called_by` may use the tool. Consent to a recording is the person's own declaration (GDPR Art. 7), and
+    /// a join token lets its holder into the room under the person's name: an agent at an entrance does neither.
+    const fn admits(self, called_by: CalledBy<'_>) -> bool {
+        match called_by {
+            CalledBy::Token(_) => true,
+            CalledBy::Agent(_) => !matches!(self, Self::MeetingConsentGive | Self::MeetingJoinToken),
         }
     }
 
@@ -731,7 +740,10 @@ impl<H: MeetingHolder> Tool<H> for MeetingTool<H> {
         self.action.schema()
     }
 
-    fn call<'a>(&'a self, user: &'a H, arguments: Value, _: &'a McpRequest) -> Called<'a> {
+    fn call<'a>(&'a self, user: &'a H, arguments: Value, request: &'a McpRequest) -> Called<'a> {
+        if !self.action.admits(request.called_by()) {
+            return Box::pin(async { Err(refused(ONLY_THE_PERSON)) });
+        }
         Box::pin(self.action.run(user, arguments))
     }
 }

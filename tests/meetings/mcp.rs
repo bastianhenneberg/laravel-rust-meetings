@@ -8,7 +8,8 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::{ConversationId, Title};
 use laravel_rust_meetings::{
     GuestId, GuestName, LASTS_TOO_LONG, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, MEETING_ENDED, MeetingAbility,
-    MeetingAccount, MeetingId, NewMeeting, ONLY_HOSTS, RECORDING_NOT_ALLOWED, STARTS_TOO_LATE, arrive, call, schedule,
+    MeetingAccount, MeetingId, NewMeeting, ONLY_HOSTS, ONLY_THE_PERSON, RECORDING_NOT_ALLOWED, STARTS_TOO_LATE, arrive,
+    call, schedule,
 };
 use serde_json::{Value, json};
 
@@ -263,9 +264,13 @@ async fn an_entrances_agent_acts_only_as_far_as_its_person_and_its_access_may(ap
 
     for (tool, arguments) in scene.calls(&grace, &alan) {
         let answer = call_as_agent(&app, &nobody, tool, arguments).await;
+        let refusal = match tool {
+            "meeting_consent_give" | "meeting_join_token" => ONLY_THE_PERSON,
+            _ => FORBIDDEN,
+        };
         assert_eq!(
             answer["result"]["content"][0]["text"],
-            json!(FORBIDDEN),
+            json!(refusal),
             "{tool}: {answer}"
         );
         pace(&app, &mut calls);
@@ -289,6 +294,76 @@ async fn an_entrances_agent_acts_only_as_far_as_its_person_and_its_access_may(ap
     assert_eq!(
         participant_column::<String>(planned, ada.member(), "role").await?,
         Some("host".to_owned())
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn an_entrances_agent_neither_consents_nor_joins_for_its_person_but_withdraws_and_answers(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let scene = Scene::of(&ada, &grace).await?;
+    let m = scene.meeting.get();
+    let before = rows().await?;
+
+    for (tool, arguments) in [
+        ("meeting_consent_give", json!({ "meeting": m, "kind": "recording" })),
+        ("meeting_join_token", json!({ "meeting": m })),
+    ] {
+        let answer = call_as_agent(&app, &grace.id.to_string(), tool, arguments.clone()).await;
+        assert_eq!(answer["result"]["isError"], json!(true), "{tool}: {answer}");
+        assert_eq!(
+            answer["result"]["content"][0]["text"],
+            json!(ONLY_THE_PERSON),
+            "{tool}: {answer}"
+        );
+        done(&app, &token(&grace).await?, tool, arguments).await;
+    }
+    assert_eq!(count("meeting_consents").await?, before[3] + 1);
+    let logged: Vec<(String, String)> = laravel::db::table("mcp_actions")
+        .filter(laravel::db::col("agent_principal").eq("assistant"))
+        .order_by("id")
+        .select(["tool", "outcome"])
+        .get()
+        .await?;
+    assert_eq!(
+        logged,
+        [
+            ("meeting_consent_give".to_owned(), "denied".to_owned()),
+            ("meeting_join_token".to_owned(), "denied".to_owned()),
+        ]
+    );
+
+    let withdrawn = call_as_agent(
+        &app,
+        &grace.id.to_string(),
+        "meeting_consent_withdraw",
+        json!({ "meeting": m, "kind": "recording" }),
+    )
+    .await;
+    assert_eq!(withdrawn["result"]["isError"], json!(false), "{withdrawn}");
+    let withdrawn_at: Option<Option<Timestamp>> = laravel::db::table("meeting_consents")
+        .filter(laravel::db::col("meeting_id").eq(scene.meeting))
+        .value("withdrawn_at")
+        .await?;
+    assert!(withdrawn_at.flatten().is_some());
+
+    let answered = call_as_agent(
+        &app,
+        &ada.id.to_string(),
+        "meeting_answer",
+        json!({ "meeting": scene.call.get(), "answer": "accept" }),
+    )
+    .await;
+    assert_eq!(answered["result"]["isError"], json!(false), "{answered}");
+    assert_eq!(
+        participant_column::<String>(scene.call, ada.member(), "call_state").await?,
+        Some("accepted".to_owned())
     );
 
     Ok(())

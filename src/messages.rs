@@ -46,6 +46,10 @@ pub const ANSWER_INVALID: &str = "Choose accept or decline.";
 
 /// The refusal of a change only a host of the meeting may make.
 pub const ONLY_HOSTS: &str = "Only a host of this meeting can do that.";
+/// The refusal of `meeting_consent_give` and `meeting_join_token` to an agent at an entrance.
+///
+/// Consenting to a recording and joining the room under someone's name are that person's own.
+pub const ONLY_THE_PERSON: &str = "Only the person themselves can do that, not an agent.";
 /// The refusal of a change of a meeting that has ended.
 pub const MEETING_ENDED: &str = "This meeting has ended.";
 /// The refusal of a join by someone who declined the call.

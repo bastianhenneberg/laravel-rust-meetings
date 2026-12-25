@@ -24,7 +24,7 @@ fn every_message_is_translated_into_german() {
     let messages = messages();
     let german: Map<String, Value> = serde_json::from_str(include_str!("../../lang/de.json")).expect("valid JSON");
 
-    assert_eq!(messages.len(), 56);
+    assert_eq!(messages.len(), 57);
     assert_eq!(
         german.keys().map(String::as_str).collect::<BTreeSet<_>>(),
         messages.iter().map(String::as_str).collect::<BTreeSet<_>>()

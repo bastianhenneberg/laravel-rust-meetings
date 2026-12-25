@@ -463,6 +463,9 @@ Mit dem Feature `mcp` gibt `mcp::tools::<User>(area)` die Routen als Werkzeuge f
 laravel-rust-mcp-access, für dieselben Konten: Ein KI-Agent nutzt sie mit seinem eigenen Token, als er selbst. Das
 Konto hinter einem Token ist `MeetingHolder::meeting_account`. Ein Agent an einem Eingang der Anwendung
 (`McpEntrance`), der ohne Token kommt, nutzt sie als die Person, die der Eingang nennt, mit deren Rechten.
+Zwei Werkzeuge bleiben der Person selbst: `meeting_consent_give`, denn die Einwilligung in eine Aufnahme ist ihre
+Erklärung (DSGVO Art. 7), und `meeting_join_token`, das den Agenten unter ihrem Namen in den Raum ließe. Ein Agent liest
+„Das kann nur die Person selbst, kein Agent.“ (`ONLY_THE_PERSON`); ablehnen oder widerrufen darf er.
 
 | Werkzeug | Recht neben `Use` | Tut |
 |---|---|---|

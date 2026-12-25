@@ -17,6 +17,7 @@
     "Search for a name of at most 100 characters.": "Suche nach einem Namen mit höchstens 100 Zeichen.",
     "Choose accept or decline.": "Wähle annehmen oder ablehnen.",
     "Only a host of this meeting can do that.": "Das kann nur die Leitung dieses Meetings.",
+    "Only the person themselves can do that, not an agent.": "Das kann nur die Person selbst, kein Agent.",
     "This meeting has ended.": "Dieses Meeting ist beendet.",
     "You declined this call.": "Du hast diesen Anruf abgelehnt.",
     "This call isn't ringing for you any more.": "Dieser Anruf klingelt nicht mehr für dich.",
