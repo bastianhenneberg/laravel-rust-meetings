@@ -22,6 +22,7 @@
         "livekit-client": "2.26.3",
         "react": "^19.3.0",
         "react-dom": "^19.3.0",
+        "sonner": "^2.0.8",
         "typescript": "^7.0.2",
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
         "vite-plus": "1.8.0"

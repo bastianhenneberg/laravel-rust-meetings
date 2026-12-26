@@ -61,7 +61,8 @@ pub const LIVEKIT_CLIENT: &str = "2.26.3";
 /// where a page goes, and says what to do.
 #[command("meetings:ui")]
 pub async fn write(app: Section<App>, console: &mut Console) -> laravel::Result<u8> {
-    if let Some(missing) = livekit_client_missing(&app.base_path.join("package.json")) {
+    let package_json = app.base_path.join("package.json");
+    if let Some(missing) = livekit_client_missing(&package_json).or_else(|| sonner_missing(&package_json)) {
         console.error(missing);
         return Ok(1);
     }
@@ -79,15 +80,7 @@ pub async fn write(app: Section<App>, console: &mut Console) -> laravel::Result<
 
 /// What to do when `package_json` doesn't name livekit-client at [`LIVEKIT_CLIENT`] among its dependencies.
 fn livekit_client_missing(package_json: &Path) -> Option<String> {
-    let named = std::fs::read_to_string(package_json)
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|package| {
-            ["dependencies", "devDependencies"]
-                .iter()
-                .find_map(|group| package[group]["livekit-client"].as_str().map(str::to_owned))
-        });
-    match named {
+    match named_version(package_json, "livekit-client") {
         Some(version) if version == LIVEKIT_CLIENT => None,
         Some(version) => Some(format!(
             "The room is written for livekit-client {LIVEKIT_CLIENT}, but package.json names {version}: run \
@@ -98,6 +91,23 @@ fn livekit_client_missing(package_json: &Path) -> Option<String> {
              this command again."
         )),
     }
+}
+
+/// What to do when `package_json` doesn't name sonner, which shows a ringing call's toast in the application's toaster.
+fn sonner_missing(package_json: &Path) -> Option<String> {
+    named_version(package_json, "sonner").is_none().then(|| {
+        "The toast of a ringing call needs sonner, the toaster of shadcn/ui: run `npx shadcn@latest add sonner`, show \
+         its `<Toaster />` in the application's layout, then run this command again."
+            .to_owned()
+    })
+}
+
+/// The version `package_json` names for `package` among its dependencies.
+fn named_version(package_json: &Path, package: &str) -> Option<String> {
+    let named: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(package_json).ok()?).ok()?;
+    ["dependencies", "devDependencies"]
+        .iter()
+        .find_map(|group| named[group][package].as_str().map(str::to_owned))
 }
 
 /// Fails the test when the application's copy of the pages, in `resources_js`, isn't the one of this version.
@@ -135,7 +145,7 @@ mod tests {
         assert_eq!(
             PAGES.shadcn_components().into_iter().collect::<Vec<_>>(),
             [
-                "badge", "button", "checkbox", "dialog", "empty", "field", "input", "select", "switch"
+                "avatar", "badge", "button", "checkbox", "dialog", "empty", "field", "input", "select", "switch"
             ]
         );
     }
@@ -145,6 +155,7 @@ mod tests {
         let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("package.json");
 
         assert_eq!(livekit_client_missing(&here), None);
+        assert_eq!(sonner_missing(&here), None);
     }
 
     #[test]
@@ -155,6 +166,7 @@ mod tests {
 
         std::fs::write(&package, r#"{ "dependencies": { "react": "^19" } }"#).unwrap();
         let missing = livekit_client_missing(&package).unwrap();
+        let no_toaster = sonner_missing(&package).unwrap();
         std::fs::write(&package, r#"{ "dependencies": { "livekit-client": "^2.20.0" } }"#).unwrap();
         let other = livekit_client_missing(&package).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -164,5 +176,6 @@ mod tests {
             "{missing}"
         );
         assert!(other.contains("names ^2.20.0"), "{other}");
+        assert!(no_toaster.contains("npx shadcn@latest add sonner"), "{no_toaster}");
     }
 }
