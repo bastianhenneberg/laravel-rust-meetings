@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Runs the steps of CI's Rust and database jobs with the Rust they use, .github/rust-version, in the
-# official rust image, against a Postgres 18, a MySQL 8.4 and a MariaDB 11.8 of its own as CI's services, and
-# SQLite. The local toolchain may be another one, and a newer clippy finds what an older one doesn't.
-# `scripts/rust-like-ci.sh 1.101.0` tries another version, as before raising .github/rust-version.
+# Runs the steps of CI's Rust and database jobs with the Rust they use, .github/rust-version, which rustup installs on
+# the image rust:1, as Docker Hub may get a release's image only days after it; against a Postgres 18, a MySQL 8.4 and
+# a MariaDB 11.8 of its own as CI's services, and SQLite. The local toolchain may be another one, and a newer clippy
+# finds what an older one doesn't. `scripts/rust-like-ci.sh 1.102.0` tries another version, as before raising
+# .github/rust-version.
 #
 # Downloads and builds are kept in ~/.cache/laravel-rust-meetings-ci/<version>, owned by you; delete the folder to
 # free the space. The databases and their network are removed at the end.
@@ -15,7 +16,8 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/laravel-rust-meetings-ci/$version"
 run="laravel-rust-meetings-ci-$$"
 mkdir -p "$cache/cargo" "$cache/target"
 
-printf 'FROM rust:%s\nRUN rustup component add rustfmt clippy\n' "$version" |
+printf '%s\n' 'FROM rust:1' \
+    "RUN rustup toolchain install $version --profile minimal -c rustfmt,clippy && rustup default $version" |
     docker build -q -t "$image" - >/dev/null
 
 cleanup() {
