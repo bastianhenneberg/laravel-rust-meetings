@@ -1,18 +1,20 @@
 //! Calls: they ring for the callee, who accepts or declines; a call nobody answers is missed.
 
 use laravel::broadcast;
+use laravel::db;
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     CALL_TO_ONESELF, CallAnswer, CallAnswered, CallDirection, CallState, MarkMissed, MeetingAccount, MeetingEnded,
-    MeetingKind, MissedCallsSeen, NewMeeting, ONLY_HOSTS, RING_SECONDS, TellMediaServer, answer_call, call, calls_of,
-    end, invite, join, remove, ringing_for, schedule, see_missed_calls, unseen_missed_calls,
+    MeetingId, MeetingKind, MissedCallsSeen, NewMeeting, NoteMissedCall, ONLY_HOSTS, RING_SECONDS, TellMediaServer,
+    answer_call, call, calls_of, end, invite, join, remove, ringing_for, schedule, see_missed_calls,
+    unseen_missed_calls,
 };
 
-use crate::common::{assert_invalid, meeting_column, participant_column};
-use crate::web::{self, User, send};
+use crate::common::{assert_invalid, count, meeting_column, participant_column};
+use crate::web::{self, ASSISTANT, User, send};
 
 #[laravel::test(app = web::create_app)]
 async fn a_call_rings_for_the_callee_and_is_marked_missed_after_it_rang(_app: Application) -> laravel::Result<()> {
@@ -340,5 +342,104 @@ async fn a_missed_call_counts_as_new_until_the_one_called_saw_it(app: Applicatio
         1,
         "it rang when Grace looked at the list, and was missed only then"
     );
+    Ok(())
+}
+
+/// Checks that `queue` holds the job that notes the call `id` of Ada's, which Grace missed, and runs it twice.
+async fn notes_the_missed_call(app: &Application, queue: &queue::QueueFake, id: MeetingId, ada: &User, grace: &User) {
+    queue.assert_pushed_times::<NoteMissedCall>(1);
+    queue.assert_pushed_where::<NoteMissedCall>(|job| {
+        let job = job.job();
+        (job.meeting_id(), job.caller(), job.missed_by()) == (id, ada.member(), grace.member())
+    });
+    for _ in 0..2 {
+        app.job(NoteMissedCall::of(id, ada.member(), grace.member()))
+            .await
+            .assert_succeeded();
+    }
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_missed_call_stands_once_in_the_chat_of_the_two(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let called = call(ada.member(), grace.member()).await?;
+
+    app.job(MarkMissed::of(called.id)).await.assert_succeeded();
+    // The call ends without the chat: only the job writes there.
+    assert_eq!(count("chat_messages").await?, 0);
+    notes_the_missed_call(&app, &queue, called.id, &ada, &grace).await;
+
+    assert_eq!(count("chat_messages").await?, 1);
+    let by_ada = db::table("chat_messages")
+        .filter(db::col("kind").eq("call"))
+        .filter(db::col("call_id").eq(called.id))
+        .filter(db::col("caller_id").eq(ada.id));
+    assert_eq!(by_ada.count().await?, 1);
+    // The line stands at the time it rang, not when the job ran.
+    assert_eq!(
+        db::table("chat_messages").value::<Timestamp>("called_at").await?,
+        participant_column::<Timestamp>(called.id, grace.member(), "invited_at").await?
+    );
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn an_answered_call_and_one_with_an_agent_leave_no_line_in_the_chat(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+
+    for answer in [CallAnswer::Decline, CallAnswer::Accept] {
+        let called = call(ada.member(), grace.member()).await?;
+        answer_call(called.id, grace.member(), answer).await?;
+        app.job(MarkMissed::of(called.id)).await.assert_succeeded();
+    }
+    let to_the_agent = call(ada.member(), ASSISTANT).await?;
+    app.job(MarkMissed::of(to_the_agent.id)).await.assert_succeeded();
+
+    assert_eq!(
+        participant_column::<String>(to_the_agent.id, ASSISTANT, "call_state").await?,
+        Some("missed".to_owned())
+    );
+    queue.assert_not_pushed::<NoteMissedCall>();
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_missed_call_is_noted_for_nobody_whose_account_went_since(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let called = call(ada.member(), grace.member()).await?;
+    app.job(MarkMissed::of(called.id)).await.assert_succeeded();
+
+    app.job(laravel_rust_meetings::ForgetMember::new(ada.member()))
+        .await
+        .assert_succeeded();
+    notes_the_missed_call(&app, &queue, called.id, &ada, &grace).await;
+
+    assert_eq!(count("chat_conversations").await?, 0);
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_missed_call_with_someone_the_chat_forgot_is_done_without_a_line(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    laravel_rust_chat::open_direct(ada.member(), grace.member()).await?;
+    let called = call(ada.member(), grace.member()).await?;
+    app.job(MarkMissed::of(called.id)).await.assert_succeeded();
+
+    laravel_rust_chat::forget_member(ada.member()).await?;
+    notes_the_missed_call(&app, &queue, called.id, &ada, &grace).await;
+
+    assert_eq!(count("chat_messages").await?, 0);
     Ok(())
 }

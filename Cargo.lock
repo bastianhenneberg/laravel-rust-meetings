@@ -2117,8 +2117,8 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-chat"
-version = "0.9.0"
-source = "git+https://github.com/bastianhenneberg/laravel-rust-chat.git?tag=v0.9.0#a2ad4bc3659fd5caa90fd38bd1491210142bc8c0"
+version = "0.10.0"
+source = "git+https://github.com/bastianhenneberg/laravel-rust-chat.git?rev=be46cf1edb036f0b7274b46acef230e64380ed14#be46cf1edb036f0b7274b46acef230e64380ed14"
 dependencies = [
  "icu_properties",
  "laravel-rust",
@@ -4093,7 +4093,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

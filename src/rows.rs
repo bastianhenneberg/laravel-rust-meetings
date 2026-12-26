@@ -180,7 +180,7 @@ pub(crate) struct ParticipantRow {
     member_id: i64,
     pub(crate) role: Role,
     pub(crate) call_state: Option<CallState>,
-    invited_at: Timestamp,
+    pub(crate) invited_at: Timestamp,
     joined_at: Option<Timestamp>,
     left_at: Option<Timestamp>,
     is_present: bool,

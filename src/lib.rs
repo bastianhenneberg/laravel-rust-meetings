@@ -104,7 +104,10 @@ pub use guests::{
     meeting_for_guests, turn_away,
 };
 pub use http::guests::MAX_GUEST_LINK_HOURS;
-pub use jobs::{EndScheduled, KEPT_OPEN_MINUTES, MarkMissed, ROOM_ASKED_AFTER_MINUTES, SweepMeetings, TellMediaServer};
+pub use jobs::{
+    EndScheduled, KEPT_OPEN_MINUTES, MarkMissed, NoteMissedCall, ROOM_ASKED_AFTER_MINUTES, SweepMeetings,
+    TellMediaServer,
+};
 pub use kept::{KeptRecording, KeptState, RECORDINGS_PER_PAGE, all_recordings, delete_recording, recordings_of};
 pub use listing::{PER_PAGE, Present, Shelf, meeting, meetings_of, ringing_for};
 pub use livekit::{ApiSecret, LiveKit};

@@ -8,7 +8,7 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 
 use crate::creating::{add_participant, others};
 use crate::events::{CallAnswered, Invited, MeetingEnded, ParticipantRemoved};
-use crate::jobs::{EndScheduled, TellMediaServer, whole_seconds_until};
+use crate::jobs::{EndScheduled, NoteMissedCall, TellMediaServer, whole_seconds_until};
 use crate::locking::{ATTEMPTS, locked, now, still_running, touched};
 use crate::media::{Grants, JoinToken, Media, RoomName};
 use crate::messages::{CALL_DECLINED, CALL_NOT_RINGING, LAST_HOST, ONLY_HOSTS};
@@ -387,6 +387,9 @@ pub(crate) async fn answered(
         .map(ParticipantRow::member)
         .collect();
     let callee = participant.member();
+    if let (CallState::Missed, Some(caller @ Member::Person(_)), Member::Person(_)) = (state, callers.first(), callee) {
+        NoteMissedCall::of(meeting.id, *caller, callee).dispatch().await?;
+    }
     let mut recipients = callers;
     if !recipients.contains(&callee) {
         recipients.push(callee);

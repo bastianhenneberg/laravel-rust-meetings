@@ -102,6 +102,32 @@ items: Array<Array<ChatBlock>>, } | { "type": "rule" };
 export type ChatBody = string;
 
 /**
+ * The call a message of the kind [`Call`](MessageKind::Call) tells of.
+ */
+export type ChatCall = { 
+/**
+ * The application's key of the call.
+ */
+id: number, 
+/**
+ * Who called; the other member of the direct conversation was called.
+ */
+caller: ChatMember, 
+/**
+ * How it went.
+ */
+outcome: ChatCallOutcome, 
+/**
+ * When it rang, which can be before the message that tells of it was written.
+ */
+at: string, };
+
+/**
+ * How a call went.
+ */
+export type ChatCallOutcome = "missed";
+
+/**
  * A record of the application a channel belongs to, such as a project or a customer: its kind and its key.
  *
  * The package knows nothing of projects or customers; it keeps one channel per context, and the application says
@@ -361,7 +387,7 @@ joined_at: string, };
 /**
  * What kind of message it is.
  */
-export type ChatMessageKind = "text" | "system" | "transcript" | "voice";
+export type ChatMessageKind = "text" | "system" | "transcript" | "voice" | "call";
 
 /**
  * What a member is notified of in a conversation.
@@ -464,7 +490,7 @@ id: number,
  */
 conversation_id: number, 
 /**
- * Who wrote it; nothing for a system message.
+ * Who wrote it; nothing for a system message or a call.
  */
 author: ChatMember | null, 
 /**
@@ -475,6 +501,10 @@ kind: ChatMessageKind,
  * Its text; nothing for a message of only files, and once it was deleted.
  */
 body: ChatBody | null, 
+/**
+ * The call it tells of; nothing for any other message, and once it was deleted.
+ */
+call: ChatCall | null, 
 /**
  * The message whose thread it replies in.
  */

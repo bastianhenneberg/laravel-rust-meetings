@@ -5,9 +5,10 @@ use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::queue::{Attempt, Queueable, job};
 use laravel::time::{Span, Timestamp};
+use laravel_rust_chat::{CallId, CallRecord, Member, post_call};
 use serde::{Deserialize, Serialize};
 
-use crate::attending::{Ending, answered, end_now, participant_rows_ringing};
+use crate::attending::{Ending, answered, end_now, participant, participant_rows_ringing};
 use crate::creating::MAX_MONTHS_AHEAD;
 use crate::locking::{ATTEMPTS, locked_if_there, now};
 use crate::media::{Media, RoomName};
@@ -61,6 +62,63 @@ impl MarkMissed {
             Ok(())
         })
         .await
+    }
+}
+
+/// Writes a call between two people that was missed into their direct conversation in the chat, once.
+///
+/// The package dispatches it with the change that marks the call as missed, so it runs after that change is kept, and
+/// a chat that can't be written to never takes it back. Who was deleted since gets no line.
+#[derive(Debug, Queueable)]
+pub struct NoteMissedCall {
+    meeting_id: MeetingId,
+    caller: Member,
+    missed_by: Member,
+}
+
+impl NoteMissedCall {
+    /// The job for the call `meeting_id` of `caller`, which `missed_by` missed.
+    #[must_use]
+    pub const fn of(meeting_id: MeetingId, caller: Member, missed_by: Member) -> Self {
+        Self {
+            meeting_id,
+            caller,
+            missed_by,
+        }
+    }
+
+    /// The call it is about.
+    #[must_use]
+    pub const fn meeting_id(&self) -> MeetingId {
+        self.meeting_id
+    }
+
+    /// Who called.
+    #[must_use]
+    pub const fn caller(&self) -> Member {
+        self.caller
+    }
+
+    /// Who missed it.
+    #[must_use]
+    pub const fn missed_by(&self) -> Member {
+        self.missed_by
+    }
+}
+
+#[job(name = "meetings.note_missed_call", tries = 5, backoff = [5.seconds(), 30.seconds(), 2.minutes()])]
+impl NoteMissedCall {
+    async fn handle(self) -> laravel::Result<()> {
+        // The chat would open a new conversation for an account that is gone; one it forgot itself it answers `404`.
+        let called = participant(self.meeting_id, self.missed_by).await?;
+        let (Some(called), Some(_)) = (called, participant(self.meeting_id, self.caller).await?) else {
+            return Ok(());
+        };
+        let call = CallId::new(self.meeting_id.get());
+        match post_call(CallRecord::missed(call, self.caller, self.missed_by, called.invited_at)).await {
+            Err(error) if error.status() == StatusCode::NOT_FOUND => Ok(()),
+            posted => posted.map(drop),
+        }
     }
 }
 
