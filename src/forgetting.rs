@@ -23,11 +23,11 @@ use crate::{MeetingId, PruneMeetings, PruneRecordings, PruneTranscripts, Role};
 /// - They leave every meeting, and the media server takes them out of a room they are in. When they were the last host
 ///   of a meeting that isn't over, the person invited first takes over ([`HostReplaced`]); an agent only where no
 ///   person is left.
-/// - A meeting nobody is left in ends, and so does a call with one person left. It is deleted with its guests
-///   ([`MeetingDeleted`]). One that was recorded goes with its recordings, their files and its transcripts, too: nobody
-///   who took part is left. That is up to the prunes, which this job starts at once ([`PruneRecordings`],
-///   [`PruneTranscripts`], [`PruneMeetings`]); a track the media server still writes, or one that still waits to be
-///   written down, holds them up until a later daily prune.
+/// - A meeting nobody is left in ends, one they created and had left open before included, and so does a call with one
+///   person left. It is deleted with its guests ([`MeetingDeleted`]). One that was recorded goes with its recordings,
+///   their files and its transcripts, too: nobody who took part is left. That is up to the prunes, which this job
+///   starts at once ([`PruneRecordings`], [`PruneTranscripts`], [`PruneMeetings`]); a track the media server still
+///   writes, or one that still waits to be written down, holds them up until a later daily prune.
 ///
 /// In each meeting the consents go first and by themselves: whatever fails afterwards, such as a listener of the
 /// application, they are recorded no more.
@@ -75,16 +75,29 @@ impl ForgetMember {
     }
 }
 
-/// The meetings `member` takes part in or gave a consent in, the newest first: they may be in its room now.
+/// The meetings `member` takes part in, gave a consent in or left open for nobody, the newest first: they may be in
+/// its room now.
 async fn meetings_with(member: Member) -> laravel::Result<Vec<MeetingId>> {
     let mut ids: Vec<MeetingId> = db::table("meeting_participants")
         .filter(is_member(member, "member")?)
         .pluck("meeting_id")
         .await?;
+    ids.extend(left_open_by(member).await?);
     ids.extend(consents::meetings_consented_in(member).await?);
     ids.sort_unstable_by(|a, b| b.cmp(a));
     ids.dedup();
     Ok(ids)
+}
+
+/// The meetings `member` created that haven't ended and that nobody takes part in: they left them open, as the last
+/// one.
+async fn left_open_by(member: Member) -> laravel::Result<Vec<MeetingId>> {
+    db::table("meetings")
+        .filter(is_member(member, "created_by")?)
+        .filter(col("ended_at").is_null())
+        .filter(col("id").is_not_in(db::table("meeting_participants").select(["meeting_id"])))
+        .pluck("id")
+        .await
 }
 
 async fn withdraw_in(id: MeetingId, member: Member) -> laravel::Result<()> {

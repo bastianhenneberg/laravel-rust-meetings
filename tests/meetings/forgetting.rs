@@ -454,6 +454,32 @@ async fn a_recorded_meeting_someone_is_left_in_keeps_everything_at_the_prunes(ap
 }
 
 #[laravel::test(app = web::create_app)]
+async fn a_meeting_left_open_for_nobody_goes_with_who_created_it_and_those_of_others_stay(
+    app: Application,
+) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let events = event::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::organizer("Grace").await?;
+    let left_open = plain(&ada, &[]).await?;
+    let of_grace = plain(&grace, &[]).await?;
+    let handed_on = plain(&ada, &[&grace]).await?;
+    remove(left_open, &ada, ada.member()).await?;
+    remove(of_grace, &grace, grace.member()).await?;
+
+    forget(&app, &ada).await;
+
+    assert_eq!(meeting_column::<i64>(left_open, "id").await?, None);
+    events.assert_dispatched_where::<MeetingEnded>(|ended| ended.meeting_id == left_open);
+    events.assert_dispatched_where::<MeetingDeleted>(|deleted| deleted.meeting_id == left_open && !deleted.expired);
+    for id in [of_grace, handed_on] {
+        assert!(meeting_column::<i64>(id, "id").await?.is_some());
+        assert_eq!(meeting_column::<Timestamp>(id, "ended_at").await?, None);
+    }
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
 async fn a_call_ends_when_the_one_called_is_gone(app: Application) -> laravel::Result<()> {
     let events = event::fake();
     let _queue = queue::fake();
