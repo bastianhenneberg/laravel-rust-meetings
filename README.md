@@ -12,14 +12,14 @@ webhook. Only what it recorded comes to the application afterwards, which keeps 
 hear it. With the feature `ui` it brings its pages too: the list, the meeting before its room, the room with the
 meeting's chat beside it, a guest's lobby, and the parts an application puts into its frame.
 
-Version 0.12.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.13.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit. It builds on
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat), whose members and conversations it uses.
 
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.12.0"
+tag = "v0.13.0"
 features = ["mcp", "ui"]
 ```
 
@@ -39,7 +39,8 @@ A meeting is one of three kinds, each with a room of its own on the media server
   `allowing_recording()`, its hosts may [record](#recording) it.
 - A **call** rings for one person or agent for `RING_SECONDS` (45 s): `call(caller, callee)`. The callee accepts or
   declines (`answer_call`), or joins, which accepts. A call nobody answers is missed, and a call to one person that is
-  declined or missed ends.
+  declined or missed ends, as does one that a single person still takes part in. Who only leaves its room can come
+  back, until the room is empty.
 
 Whoever creates a meeting hosts it. A host invites (`invite`), takes participants out (`remove`), lets guests in and
 ends the meeting (`end`); a participant leaves with `remove` of themselves. A meeting keeps at least one host while
@@ -50,6 +51,19 @@ part in.
 enough to connect: the media server checks it only then, and keeps the connection open on tokens of its own. Each
 join opens the room with the package's `RoomOptions` once its change is committed, which changes nothing for a room
 that is open; joining after the end answers `409`.
+
+## The list of calls
+
+`calls_of(member, before)` lists the calls of a member, 50 a page with one query: whom they called or who called them
+(`PlacedCall`), when, and how it went for the one called, unless their account is gone. A missed call is unseen until
+the member looks: `unseen_missed_calls(member)` counts them for a menu entry, and `see_missed_calls(member)` marks them
+as seen, which `MissedCallsSeen` tells the member's other pages.
+
+A call between two people that was missed also stands in their direct conversation of the chat, which the job
+`NoteMissedCall` writes after the call ended, once. A chat that can't be written to never keeps a call from ending.
+
+What a member set for themselves is `settings_of(member)`, and `change_settings` changes it: `MeetingSettings`, whether
+a call that rings plays a sound, which it does until they turn it off.
 
 ## The meeting's chat
 
@@ -175,7 +189,8 @@ files, its transcripts and its consents at the next prunes, which `ForgetMember`
 left. Until then, whoever may manage recordings can still listen to them and read them. A track the media server still
 writes, or one that still waits to be written down, holds it up until a later daily prune. In a meeting someone is left
 in, the rows of their consents stay as the record of when they were given and withdrawn, with the key of an account that
-is gone and no name.
+is gone and no name. An open meeting they created and left as the last one goes, too, and so does what they set for
+themselves.
 
 ## A meeting's time
 
@@ -382,12 +397,12 @@ The application gives the package its accounts and its rights:
 ## Routes
 
 `routes::<User>` answers JSON, for an application to mount under a prefix of its choice. With the feature `ui`, `GET /`,
-`GET /recordings`, `GET /{meeting}` and the guest link answer a browser with a page, and a request that asks for JSON as
-before; `GET /{meeting}/room` is the room, for participants of a meeting that hasn't ended, and sends them to the
-meeting's page once it ended, Inertia's requests included. Each route for signed-in
-accounts asks first whether the account may `Use` meetings and do what it does, then whether they take part in the
-meeting it names, and only then reads its input: everyone else hears `403` or `404`, as for a meeting that isn't there.
-Input that doesn't pass answers `422` under its field, with one of the package's messages in the request's language.
+`GET /calls`, `GET /recordings`, `GET /{meeting}` and the guest link answer a browser with a page, and a request that
+asks for JSON as before; `GET /{meeting}/room` is the room, for participants of a meeting that hasn't ended, and sends
+them to the meeting's page once it ended, Inertia's requests included. Each route for signed-in accounts asks first
+whether the account may `Use` meetings and do what it does, then whether they take part in the meeting it names, and
+only then reads its input: everyone else hears `403` or `404`, as for a meeting that isn't there. Input that doesn't
+pass answers `422` under its field, with one of the package's messages in the request's language.
 
 | Route | Ability besides `Use` | Does |
 |---|---|---|
@@ -395,6 +410,9 @@ Input that doesn't pass answers `422` under its field, with one of the package's
 | `POST /` | `Schedule` | schedules a meeting |
 | `POST /huddles` | | starts a huddle in a conversation, or takes part in the one running there |
 | `POST /calls` | | calls a person or an agent |
+| `GET /calls` | | the account's calls, 50 a page, `?before=` the next; with the feature `ui`, the page of the calls |
+| `POST /calls/seen` | | marks the calls the account missed as seen |
+| `GET`, `PUT /settings` | | what the account set for itself; `ring_sound`: whether a call plays a sound |
 | `GET /people` | | `?q=` up to 20 people and agents whose names match, whom the account may invite or call, at most 120 searches a minute |
 | `GET /recordings` | `ManageRecordings` | the recordings of every meeting, 50 a page, `?before=` the next |
 | `GET /transcripts` | | `?q=` the lines of every transcript the account may read that have the words, 50 a page, `?before=` the next; with the feature `ui`, the page of the transcripts |
@@ -451,6 +469,9 @@ it could let itself in as a guest. An agent hears "Only the person themselves ca
 | `meeting_get` | | shows a meeting |
 | `meeting_create` | `Schedule`, but not for a huddle | schedules a meeting, or starts a huddle with `conversation` |
 | `meeting_call` | | calls a person or an agent |
+| `meeting_calls_list` | | lists the holder's calls and which they missed and haven't seen |
+| `meeting_calls_seen` | | marks the missed ones as seen |
+| `meeting_settings_get`, `meeting_settings_update` | | shows or changes what the holder set for themselves, such as their ringtone |
 | `meeting_people` | | finds up to 20 people and agents by name whom the holder may invite or call, with their keys |
 | `meeting_answer` | | accepts or declines a call |
 | `meeting_invite` | | invites, as a host |
@@ -472,8 +493,9 @@ it could let itself in as a guest. An agent hears "Only the person themselves ca
 
 A tool that changes something locks the meeting it names first, then asks for the rights, then whether the holder takes
 part and hosts where it is for hosts, and only then reads its arguments. A token that only reads gets `meetings_list`,
-`meeting_get`, `meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search` and
-`meeting_transcript_read`. The descriptions, and the reason a tool gives when it turns the holder away (`403`) or the
+`meeting_get`, `meeting_calls_list`, `meeting_settings_get`, `meeting_people`, `meeting_guests_list`,
+`meeting_recordings_list`, `meeting_transcripts_search` and `meeting_transcript_read`. A field a tool doesn't know is
+refused by its name. The descriptions, and the reason a tool gives when it turns the holder away (`403`) or the
 meeting's state doesn't allow it now (`409`), come in the language `McpHolder::speaking` sets.
 
 ## Real time
@@ -482,7 +504,8 @@ meeting's state doesn't allow it now (`409`), come in the language `McpHolder::s
 use meetings. Each change tells the application by an event once its transaction commits, broadcast on the channels of
 the members it is for: `MeetingCreated`, `Invited`, `ParticipantRemoved`, `CallAnswered`, `ChatOpened`, `MeetingEnded`,
 `GuestWaiting`, `GuestAnswered` (to the hosts), `ConsentChanged` (of someone who declined only to themselves),
-`RecordingStarted`, `RecordingEnded`, and `RecordingUnavailable` and `RecordingResumed` (to the hosts). `MeetingCreated`
+`RecordingStarted`, `RecordingEnded`, `RecordingUnavailable` and `RecordingResumed` (to the hosts), `TranscriptReady`
+(to the hosts and who was in the room and still takes part) and `MissedCallsSeen` (to who saw them). `MeetingCreated`
 names its creator as the application shows them (`by_profile`), so a page shows who calls without asking.
 `AttendeeJoined` and `AttendeeLeft`, from the media server's reports, `TrackRecordingStarted`, `TrackRecordingEnded`,
 `TrackLost`, `RecordingAccessed` and `RecordingDeleted`, and `HostReplaced` and `MeetingDeleted`, after an account was
@@ -490,16 +513,17 @@ deleted, are for the application's own listeners and aren't broadcast.
 
 ## Pages
 
-With the feature `ui`, `laravel meetings:ui` writes the pages and components into `resources/js` of the application,
-as `laravel chat:ui` does the chat's, and `assert_ui_current` fails a test of the application until it ran again
-after an update. They use the application's shadcn/ui components and, for the room, livekit-client at exactly
-`LIVEKIT_CLIENT` (2.26.3): the command writes nothing until `package.json` names it
-(`npm install --save-exact livekit-client@2.26.3`). Only the room's chunk carries the client; a guest's lobby loads it
-once a host let them in.
+With the feature `ui`, `laravel meetings:ui` writes the pages and components into `resources/js` of the application, as
+`laravel chat:ui` does the chat's, and `assert_ui_current` fails a test of the application until it ran again after an
+update. They use the application's shadcn/ui components and, for the room, livekit-client at exactly `LIVEKIT_CLIENT`
+(2.26.3): the command writes nothing until `package.json` names it (`npm install --save-exact livekit-client@2.26.3`),
+and sonner, shadcn/ui's toaster, whose `<Toaster />` the application's layout shows (`npx shadcn@latest add sonner`).
+Only the room's chunk carries the client; a guest's lobby loads it once a host let them in.
 
 | Page | Shows |
 |---|---|
 | `vendor/meetings/Index` | the reader's meetings on a shelf: open, running now, past; scheduling, and calling someone |
+| `vendor/meetings/Calls` | the reader's calls, with a button that calls back, and the switch of their ringtone; opening it marks the missed ones as seen |
 | `vendor/meetings/Show` | camera and microphone before the room, the participants with a host's controls and, at the reader's own name, leaving once they confirm, guests; whether the reader may be recorded and written down, which they withdraw here after the meeting, too; the recordings they may hear, with a player, and for a host downloading, deleting and deleting someone's tracks on request; the transcripts they may read, with a search in each and the text to download, and for a host deleting |
 | `vendor/meetings/Transcripts` | the transcripts of every meeting the reader may read, and a search through all of them |
 | `vendor/meetings/Recordings` | the recordings of every meeting, for who may `ManageRecordings` |
@@ -525,7 +549,13 @@ while the room is open.
 
 What the application puts into its own frame comes from `resources/js/vendor/meetings/`:
 
-- `IncomingCall` (`ringing.tsx`): the call that rings, over every page, with who calls; it opens the room on accept.
+- `IncomingCall` (`ringing.tsx`): the calls that ring, over every page: a window in the middle with who calls, and a
+  toast with the same buttons, which stays when Escape closes the window. Accepting opens the room. It rings with a
+  sound in one of the reader's tabs, once they acted on the page, unless they turned it off, and vibrates where the
+  device can.
+- `RingtoneSetting` (`settings.tsx`): the switch of that sound, for the application's own settings page.
+- `TranscriptReadyToast` (`ready.tsx`): says that the transcript of a meeting the reader was in is ready, with a button
+  that opens the meeting.
 - `RunningMeetings` (`running.tsx`): a banner while the reader's meetings run, from
   `meetings_of(member, Shelf::Running, None)`, which the application shares with its pages; their count beside the
   menu entry is the application's own, so the frame of every page doesn't load the meetings' texts.

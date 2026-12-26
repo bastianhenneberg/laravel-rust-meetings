@@ -14,7 +14,7 @@ aufbewahrt und denen vorspielt, die es hören dürfen. Mit dem Feature `ui` brin
 die Besprechung vor ihrem Raum, den Raum mit dem Chat der Besprechung daneben, die Lobby eines Gastes und die Teile, die
 eine Anwendung in ihren Rahmen setzt.
 
-Version 0.12.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
+Version 0.13.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest. Es baut auf
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat) auf, dessen Mitglieder und Unterhaltungen
 es verwendet.
@@ -22,7 +22,7 @@ es verwendet.
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.12.0"
+tag = "v0.13.0"
 features = ["mcp", "ui"]
 ```
 
@@ -42,7 +42,8 @@ Eine Besprechung ist eine von drei Arten, jede mit einem eigenen Raum auf dem Me
   `allowing_recording()` dürfen ihre Leitenden sie [aufnehmen](#aufnahme).
 - Ein **Anruf** klingelt `RING_SECONDS` (45 s) lang bei einem Menschen oder Agenten: `call(caller, callee)`. Wer
   angerufen wird, nimmt an oder lehnt ab (`answer_call`), oder tritt bei, was annimmt. Ein Anruf, den niemand annimmt,
-  ist verpasst, und ein abgelehnter oder verpasster Anruf an eine Person endet.
+  ist verpasst, und ein abgelehnter oder verpasster Anruf an eine Person endet, ebenso einer, an dem nur noch eine
+  Person teilnimmt. Wer nur seinen Raum verlässt, kann zurück, bis der Raum leer ist.
 
 Wer eine Besprechung anlegt, leitet sie. Wer leitet, lädt ein (`invite`), nimmt Teilnehmende heraus (`remove`), lässt
 Gäste ein und beendet die Besprechung (`end`); Teilnehmende gehen mit `remove` ihrer selbst. Eine Besprechung behält
@@ -53,6 +54,20 @@ leitet jede Besprechung mit, an der er oder sie teilnimmt.
 heraus, genug zum Verbinden: Der Medienserver prüft es nur dann und hält die Verbindung mit eigenen Tokens offen.
 Jeder Beitritt öffnet den Raum mit den `RoomOptions` des Pakets, sobald seine Änderung festgeschrieben ist, was an
 einem offenen Raum nichts ändert; ein Beitritt nach dem Ende antwortet `409`.
+
+## Die Anrufliste
+
+`calls_of(member, before)` listet die Anrufe eines Mitglieds, 50 je Seite mit einer Abfrage: wen es anrief oder wer es
+anrief (`PlacedCall`), wann, und wie es für die angerufene Person ausging, außer ihr Konto ist weg. Ein verpasster Anruf
+ist ungesehen, bis das Mitglied nachsieht: `unseen_missed_calls(member)` zählt sie für einen Menüeintrag, und
+`see_missed_calls(member)` vermerkt sie als gesehen, was `MissedCallsSeen` den anderen Seiten des Mitglieds sagt.
+
+Ein verpasster Anruf zwischen zwei Menschen steht auch in ihrer Direktunterhaltung im Chat. Das schreibt der Job
+`NoteMissedCall`, nachdem der Anruf beendet ist, einmal. Lässt sich in den Chat nicht schreiben, endet der Anruf
+trotzdem.
+
+Was ein Mitglied für sich eingestellt hat, sagt `settings_of(member)`, und `change_settings` ändert es:
+`MeetingSettings`, ob ein klingelnder Anruf einen Ton spielt, was er tut, bis es ihn abschaltet.
 
 ## Der Chat der Besprechung
 
@@ -233,7 +248,8 @@ Einwilligungen beim nächsten Aufräumen, das `ForgetMember` gleich anstößt: N
 kann sie noch hören und lesen, wer Aufnahmen verwalten darf. Eine Spur, die der Medienserver noch schreibt oder die noch
 auf ihre Mitschrift wartet, hält das bis zu einem späteren täglichen Aufräumen auf. In einer Besprechung, in der noch
 jemand ist, bleiben die Zeilen der Einwilligungen als Nachweis, wann sie gegeben und widerrufen wurden, mit dem
-Schlüssel eines Kontos, das es nicht mehr gibt, und ohne Namen.
+Schlüssel eines Kontos, das es nicht mehr gibt, und ohne Namen. Eine offene Besprechung, die das Mitglied angelegt und
+als Letztes verlassen hat, geht ebenfalls, und auch, was es für sich eingestellt hat.
 
 ## Die Frist einer Besprechung
 
@@ -335,6 +351,11 @@ room:
   auto_create: false
 ```
 
+Ton und Bild schicken die Browser selbst an LiveKit, über UDP: Öffne dessen Portbereich, 50000 bis 60000, wenn die
+Konfiguration keinen anderen nennt. Wo ein Netz UDP sperrt, weichen sie auf TCP an Port 7881 aus (`rtc.tcp_port`), und
+LiveKits eigener TURN-Server an Port 5349 (`turn.tls_port`) trägt sie über TLS. Wer in einem Netz sitzt, das nur
+Webseiten zulässt, erreicht keinen der drei: Der Raum sagt das und dass ein anderes Netz helfen kann.
+
 Mit `auto_create: false` öffnet LiveKit nur die Räume, die das Paket öffnet; ein aufbewahrtes Token öffnet dann den
 Raum einer beendeten Besprechung nicht wieder. Ein Webhook kommt nur mit einem Token dieses Schlüssels durch, das
 weder abgelaufen noch zu früh ist und dessen Claim `sha256` der SHA-256 des mitgeschickten Bodys ist; alles
@@ -404,13 +425,13 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 ## Routen
 
 `routes::<User>` antwortet mit JSON, damit eine Anwendung die Routen unter einem Präfix ihrer Wahl einhängt. Mit dem
-Feature `ui` antworten `GET /`, `GET /recordings`, `GET /{meeting}` und der Gastlink einem Browser mit einer Seite und
-einer Anfrage, die JSON will, wie bisher; `GET /{meeting}/room` ist der Raum, für Teilnehmende einer Besprechung, die
-nicht beendet ist, und schickt sie zur Seite der Besprechung, sobald sie beendet ist, auch Anfragen von Inertia. Jede
-Route für angemeldete Konten fragt zuerst, ob das Konto Besprechungen nutzen (`Use`) und tun darf, was sie tut, dann, ob
-es an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen hören `403` oder `404`, wie
-bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem Feld, mit einer
-Meldung des Pakets in der Sprache der Anfrage.
+Feature `ui` antworten `GET /`, `GET /calls`, `GET /recordings`, `GET /{meeting}` und der Gastlink einem Browser mit
+einer Seite und einer Anfrage, die JSON will, wie bisher; `GET /{meeting}/room` ist der Raum, für Teilnehmende einer
+Besprechung, die nicht beendet ist, und schickt sie zur Seite der Besprechung, sobald sie beendet ist, auch Anfragen von
+Inertia. Jede Route für angemeldete Konten fragt zuerst, ob das Konto Besprechungen nutzen (`Use`) und tun darf, was sie
+tut, dann, ob es an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen hören `403`
+oder `404`, wie bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem
+Feld, mit einer Meldung des Pakets in der Sprache der Anfrage.
 
 | Route | Recht neben `Use` | Tut |
 |---|---|---|
@@ -418,6 +439,9 @@ Meldung des Pakets in der Sprache der Anfrage.
 | `POST /` | `Schedule` | plant eine Besprechung |
 | `POST /huddles` | | startet ein Huddle in einer Unterhaltung oder nimmt am dort laufenden teil |
 | `POST /calls` | | ruft einen Menschen oder Agenten an |
+| `GET /calls` | | die Anrufe des Kontos, 50 je Seite, `?before=` die nächsten; mit dem Feature `ui` die Seite der Anrufe |
+| `POST /calls/seen` | | vermerkt die verpassten Anrufe des Kontos als gesehen |
+| `GET`, `PUT /settings` | | was das Konto für sich eingestellt hat; `ring_sound`: ob ein Anruf einen Ton spielt |
 | `GET /people` | | `?q=` bis zu 20 Menschen und Agenten, deren Namen passen und die das Konto einladen oder anrufen darf, höchstens 120 Suchen in der Minute |
 | `GET /recordings` | `ManageRecordings` | die Aufnahmen aller Besprechungen, 50 je Seite, `?before=` die nächsten |
 | `GET /transcripts` | | `?q=` die Zeilen jeder Mitschrift, die das Konto lesen darf, mit den Worten, 50 je Seite, `?before=` die nächsten; mit dem Feature `ui` die Seite der Mitschriften |
@@ -474,6 +498,9 @@ kein Agent.“ (`ONLY_THE_PERSON`); eine Einwilligung ablehnen oder widerrufen u
 | `meeting_get` | | zeigt eine Besprechung |
 | `meeting_create` | `Schedule`, außer für ein Huddle | plant eine Besprechung, mit `conversation` ein Huddle |
 | `meeting_call` | | ruft einen Menschen oder Agenten an |
+| `meeting_calls_list` | | listet die Anrufe des Inhabers und welche er verpasst und nicht gesehen hat |
+| `meeting_calls_seen` | | vermerkt die verpassten als gesehen |
+| `meeting_settings_get`, `meeting_settings_update` | | zeigt oder ändert, was der Inhaber für sich eingestellt hat, etwa seinen Klingelton |
 | `meeting_people` | | findet bis zu 20 Menschen und Agenten nach Namen, die der Inhaber einladen oder anrufen darf, mit ihren Schlüsseln |
 | `meeting_answer` | | nimmt einen Anruf an oder lehnt ihn ab |
 | `meeting_invite` | | lädt ein, als Leitung |
@@ -495,9 +522,11 @@ kein Agent.“ (`ONLY_THE_PERSON`); eine Einwilligung ablehnen oder widerrufen u
 
 Ein Werkzeug, das etwas ändert, sperrt zuerst die genannte Besprechung, fragt dann nach den Rechten, dann, ob der
 Inhaber teilnimmt und, wo es um Leitende geht, leitet, und liest erst danach seine Argumente. Ein Token, das nur liest,
-bekommt `meetings_list`, `meeting_get`, `meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search`
-und `meeting_transcript_read`. Die Beschreibungen und der Grund, mit dem ein Werkzeug den Inhaber abweist (`403`) oder
-den der Stand der Besprechung gerade nicht zulässt (`409`), kommen in der Sprache, die `McpHolder::speaking` setzt.
+bekommt `meetings_list`, `meeting_get`, `meeting_calls_list`, `meeting_settings_get`, `meeting_people`,
+`meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search` und `meeting_transcript_read`. Ein Feld,
+das ein Werkzeug nicht kennt, lehnt es mit dessen Namen ab. Die Beschreibungen und der Grund, mit dem ein Werkzeug den
+Inhaber abweist (`403`) oder den der Stand der Besprechung gerade nicht zulässt (`409`), kommen in der Sprache, die
+`McpHolder::speaking` setzt.
 
 ## Echtzeit
 
@@ -505,35 +534,38 @@ den der Stand der Besprechung gerade nicht zulässt (`409`), kommen in der Sprac
 Besprechungen nutzen darf. Jede Änderung meldet sich der Anwendung als Event, sobald ihre Transaktion festgeschrieben
 ist, gesendet auf den Kanälen der Mitglieder, die sie betrifft: `MeetingCreated`, `Invited`, `ParticipantRemoved`,
 `CallAnswered`, `ChatOpened`, `MeetingEnded`, `GuestWaiting`, `GuestAnswered` (an die Leitenden), `ConsentChanged` (eine
-Ablehnung nur an die Person selbst), `RecordingStarted`, `RecordingEnded` sowie `RecordingUnavailable` und
-`RecordingResumed` (an die Leitenden). `MeetingCreated` nennt, wie die Anwendung die Person zeigt, die sie angelegt hat
-(`by_profile`), damit eine Seite ohne Nachfrage zeigt, wer anruft. `AttendeeJoined` und `AttendeeLeft`, aus den
-Meldungen des Medienservers, `TrackRecordingStarted`, `TrackRecordingEnded`, `TrackLost`, `RecordingAccessed` und
-`RecordingDeleted` sowie `HostReplaced` und `MeetingDeleted`, nachdem ein Konto gelöscht wurde, sind für eigene Listener
-der Anwendung und werden nicht gesendet.
+Ablehnung nur an die Person selbst), `RecordingStarted`, `RecordingEnded`, `RecordingUnavailable` und `RecordingResumed`
+(an die Leitenden), `TranscriptReady` (an die Leitenden und alle, die im Raum waren und noch teilnehmen) und
+`MissedCallsSeen` (an die Person, die sie gesehen hat). `MeetingCreated` nennt, wie die Anwendung die Person zeigt, die
+sie angelegt hat (`by_profile`), damit eine Seite ohne Nachfrage zeigt, wer anruft. `AttendeeJoined` und `AttendeeLeft`,
+aus den Meldungen des Medienservers, `TrackRecordingStarted`, `TrackRecordingEnded`, `TrackLost`, `RecordingAccessed`
+und `RecordingDeleted` sowie `HostReplaced` und `MeetingDeleted`, nachdem ein Konto gelöscht wurde, sind für eigene
+Listener der Anwendung und werden nicht gesendet.
 
 ## Seiten
 
 Mit dem Feature `ui` schreibt `laravel meetings:ui` die Seiten und Komponenten in `resources/js` der Anwendung, wie
 `laravel chat:ui` die des Chats, und `assert_ui_current` lässt einen Test der Anwendung scheitern, bis der Befehl nach
 einem Update wieder lief. Sie nutzen die shadcn/ui-Komponenten der Anwendung und für den Raum livekit-client in genau
-`LIVEKIT_CLIENT` (2.26.3): Der Befehl schreibt nichts, solange `package.json` es nicht nennt
-(`npm install --save-exact livekit-client@2.26.3`). Nur der Chunk des Raums trägt den Client; die Lobby eines Gastes
-lädt ihn, sobald die Leitung ihn hereingelassen hat.
+`LIVEKIT_CLIENT` (2.26.3): Der Befehl schreibt nichts, solange `package.json` es nicht nennt (`npm install --save-exact
+livekit-client@2.26.3`), und ebenso sonner, den Toaster von shadcn/ui, dessen `<Toaster />` das Layout der Anwendung
+zeigt (`npx shadcn@latest add sonner`). Nur der Chunk des Raums trägt den Client; die Lobby eines Gastes lädt ihn,
+sobald die Leitung ihn hereingelassen hat.
 
 | Seite | Zeigt |
 |---|---|
 | `vendor/meetings/Index` | die Besprechungen der Person in einem Fach: offen, läuft gerade, vergangen; das Planen und Anrufen |
+| `vendor/meetings/Calls` | die Anrufe der Person, mit einem Knopf zum Zurückrufen, und den Schalter ihres Klingeltons; das Öffnen vermerkt die verpassten als gesehen |
 | `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung und am eigenen Namen das Verlassen nach Bestätigung, Gäste; ob die Person aufgenommen und mitgeschrieben werden darf, was sie hier auch nach der Besprechung widerruft; die Aufnahmen, die sie hören darf, mit Player, und für die Leitung Herunterladen, Löschen und das Löschen der Spuren einer Person auf Wunsch; die Mitschriften, die sie lesen darf, mit einer Suche in jeder und dem Text zum Herunterladen, und für die Leitung das Löschen |
 | `vendor/meetings/Transcripts` | die Mitschriften aller Besprechungen, die die Person lesen darf, und eine Suche durch alle |
 | `vendor/meetings/Recordings` | die Aufnahmen aller Besprechungen, für alle, die `ManageRecordings` dürfen |
 | `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen; während einer Aufnahme, dass sie läuft oder gestört ist, wer aufgenommen wird und wessen Worte mitgeschrieben werden, und die Frage, ob die Person dem zustimmt, was behalten wird; die Wahl der Leitung, was behalten wird |
 | `vendor/meetings/Guest` | Name und Einwilligung eines Gastes und, davon getrennt, ob er aufgenommen und mitgeschrieben werden darf, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
 
-`vendor/meetings/Show` bietet das Verlassen nur in einer geplanten Besprechung an, die nicht beendet ist; bei einem Anruf
-und einem Huddle gibt es den Knopf nicht. Wer sie leitet und allein darin ist, wird gefragt, ob sie endet oder offen
-bleibt: Offen läuft sie ohne jemanden bis zu ihrem geplanten Ende, und niemand kann die Person wieder einladen. Ein Gast
-im Raum zählt mit, ein wartender nicht.
+`vendor/meetings/Show` bietet das Verlassen nur in einer geplanten Besprechung an, die nicht beendet ist; bei einem
+Anruf und einem Huddle gibt es den Knopf nicht. Wer sie leitet und allein darin ist, wird gefragt, ob sie endet oder
+offen bleibt: Offen läuft sie ohne jemanden bis zu ihrem geplanten Ende, und niemand kann die Person wieder einladen.
+Ein Gast im Raum zählt mit, ein wartender nicht.
 
 Solange ein Anruf klingelt, sagt der Raum des Anrufers, bei wem, mit einem leisen Freizeichen (425 Hz, eine Sekunde von
 fünf, erst nach einer Aktion auf der Seite, wie Browser es verlangen) und einem Knopf, der für beide auflegt; auch das
@@ -551,7 +583,13 @@ Knopf dafür an; und der Bildschirm eines Handys bleibt an, solange der Raum off
 
 Was die Anwendung in ihren eigenen Rahmen setzt, kommt aus `resources/js/vendor/meetings/`:
 
-- `IncomingCall` (`ringing.tsx`): der Anruf, der klingelt, über jeder Seite, mit wer anruft; Annehmen öffnet den Raum.
+- `IncomingCall` (`ringing.tsx`): die Anrufe, die klingeln, über jeder Seite: ein Fenster in der Mitte, das zeigt, wer
+  anruft, und ein Toast mit denselben Knöpfen, der bleibt, wenn Escape das Fenster schließt. Annehmen öffnet den Raum.
+  Es klingelt mit Ton in einem der Tabs der Person, nach einer Aktion auf der Seite und solange sie ihn nicht
+  abgeschaltet hat, und vibriert, wo das Gerät es kann.
+- `RingtoneSetting` (`settings.tsx`): der Schalter dieses Tons, für die Einstellungen der Anwendung.
+- `TranscriptReadyToast` (`ready.tsx`): sagt, dass die Mitschrift einer Besprechung fertig ist, in der die Person war,
+  mit einem Knopf, der die Besprechung öffnet.
 - `RunningMeetings` (`running.tsx`): ein Banner, solange Besprechungen der Person laufen, aus
   `meetings_of(member, Shelf::Running, None)`, das die Anwendung ihren Seiten mitgibt; ihre Zahl neben dem
   Menüeintrag zeigt die Anwendung selbst, damit der Rahmen jeder Seite die Texte der Besprechungen nicht lädt.
@@ -560,7 +598,9 @@ Was die Anwendung in ihren eigenen Rahmen setzt, kommt aus `resources/js/vendor/
   Besprechungen keinen eigenen Chat mitbringen.
 
 Die Texte gibt es auf Deutsch und Englisch, und eine Anwendung überschreibt jeden unter demselben Schlüssel in den
-Übersetzungen, die sie ihren Seiten mitgibt.
+Übersetzungen, die sie ihren Seiten mitgibt. Mitglieder werden geduzt und Gäste gesiezt: Von einem Text, den beide
+sehen, etwa der Frage nach einer Einwilligung, überschreibt eine Anwendung den Wortlaut für Gäste unter dem Schlüssel
+mit `_guest`, etwa `meetings.recording.question_guest`.
 
 Was der Server sagt, die Prüfung eines Felds, eine Absage und die Beschreibungen der Werkzeuge, kommt in der Sprache der
 Anfrage, `APP_LOCALE` oder `lang::set_locale` des Frameworks. Deutsch bringt das Paket mit, `lang/de.json`, unter dem

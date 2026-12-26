@@ -4,6 +4,57 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.13.0 – 2026-12-26
+
+A call rings in the middle of the page, with a sound and a toast that stays, and a list keeps the calls and counts the
+missed ones. Who was in a meeting hears that its transcript is ready, and German addresses guests as “Sie”.
+
+### Upgrading
+
+1. Raise laravel-rust-chat to 0.10 and laravel-rust-mcp-access to 0.15.2 in the same step, as their upgrade notes
+   describe, and run `laravel migrate`: it adds `is_unseen` to `meeting_participants` and the table
+   `meeting_member_settings`. Calls missed before count as seen.
+2. Run `npx shadcn@latest add sonner switch`, unless the application has both, and show sonner's `<Toaster />` in its
+   layout. `laravel meetings:ui` writes nothing while `package.json` doesn't name sonner or the switch is missing.
+3. Run `laravel meetings:ui`. It adds `Calls.tsx`, `ready.tsx`, `settings.tsx`, `shelves.tsx` and `tones.ts` and takes
+   `ringback.ts` away.
+4. `TranscriptReady` is broadcast now, holds the meeting's title and its recipients, and is no longer `Copy`: a listener
+   that used it twice borrows or clones it.
+5. Put `TranscriptReadyToast` beside `IncomingCall` into the application's frame, and `unseen_missed_calls` beside the
+   menu entry, where the application wants them.
+
+### Added
+
+- The page `GET /calls` lists whom the reader called and who called them, how it went and which they missed, and calls
+  back. `calls_of`, `unseen_missed_calls` and `see_missed_calls` do it from Rust, `meeting_calls_list` and
+  `meeting_calls_seen` over MCP, and `MissedCallsSeen` tells the reader's other pages that they looked.
+- A missed call between two people stands in their direct conversation, once, written by the job `NoteMissedCall` after
+  the call ended.
+- A call rings with a sound, made by Web Audio without a file, in one of the reader's tabs and once they acted on the
+  page. Everyone turns it off for themselves: `settings_of`, `change_settings`, `GET` and `PUT /settings`,
+  `meeting_settings_get` and `meeting_settings_update`, and the component `RingtoneSetting`.
+- `TranscriptReady` reaches the hosts and who was in the room and still takes part, and `TranscriptReadyToast` shows it.
+  Who may read a transcript only because they manage recordings or moderate hears nothing.
+
+### Changed
+
+- `IncomingCall` shows a window in the middle, with the caller's picture, and a toast with the same buttons that stays
+  for as long as the call rings. The window takes the focus itself, so who is typing doesn't answer by accident; Escape
+  closes only the window. Two calls at once no longer hide each other, and the time counts from when the page shows the
+  call, not against the server's clock.
+- German addresses guests as “Sie”, on their page and in what the server says to them. A text members see, too, has a
+  wording of its own for guests, which an application overrides under the key with `_guest`.
+- Where a network keeps sound and picture from the media server, the room says that it probably only lets web pages
+  through. The README names the ports LiveKit needs.
+- A tool refuses a field it doesn't know, by its name.
+
+### Fixed
+
+- A call that a single person still takes part in ends, whether the other one left it or was taken out. Leaving the
+  room of a call that still rings hangs up before it disconnects, and a window that rings for someone taken out closes.
+- A refusal shows the reason the server gave in the reader's language, not only that it isn't allowed.
+- Deleting an account ends and deletes the open meetings it created and left as the last one.
+
 ## 0.12.0 – 2026-12-26
 
 The tools run on laravel-rust-mcp-access 0.15, whose areas are abilities with an English label made by `text!`, and on
