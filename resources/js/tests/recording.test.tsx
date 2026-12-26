@@ -20,6 +20,7 @@ import {
     ada,
     base,
     grace,
+    guestText,
     hear,
     inLocale,
     meeting,
@@ -76,9 +77,9 @@ async function connected() {
 describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
     const button = (key: MessageKey) => screen.getByRole('button', { name: text(locale, key) });
     const noButton = (key: MessageKey) => expect(screen.queryByRole('button', { name: text(locale, key) })).toBeNull();
-    const questions = () =>
+    const questions = (textFor = text) =>
         (['meetings.recording.question', 'meetings.transcript.question'] as const)
-            .map((key) => text(locale, key))
+            .map((key) => textFor(locale, key))
             .filter((question) => screen.queryByRole('group', { name: question }));
 
     it('asks the reader once the room is recorded, sends their answer, and says when it is over', async () => {
@@ -336,7 +337,7 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
             url: own.consents_url,
             data: { kind: 'recording', given: false },
         });
-        expect(screen.getByText(text(locale, 'meetings.recording.withdrawn'))).toBeTruthy();
+        expect(screen.getByText(guestText(locale, 'meetings.recording.withdrawn'))).toBeTruthy();
 
         await userEvent.click(button('meetings.recording.change'));
         await userEvent.click(button('meetings.recording.agree'));
@@ -344,7 +345,7 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         await screen.findByText(text(locale, 'meetings.lobby.left'));
         await userEvent.click(button('meetings.recording.withdraw'));
         expect(asked.at(-1)?.data).toEqual({ kind: 'recording', given: false });
-        expect(screen.getByText(text(locale, 'meetings.recording.withdrawn'))).toBeTruthy();
+        expect(screen.getByText(guestText(locale, 'meetings.recording.withdrawn'))).toBeTruthy();
     });
 
     it('asks a member nothing while the room isn’t recorded, nor ever in a meeting without recording', async () => {
@@ -384,12 +385,15 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
             await userEvent.click(screen.getByLabelText(text(locale, 'meetings.lobby.consent_without_notice')));
             await userEvent.click(button('meetings.lobby.ask'));
             await connected();
-            expect(questions()).toEqual([]);
+            expect(questions(guestText)).toEqual([]);
 
             act(() => FakeRoom.last.record([], false, 'sound_and_transcript'));
-            expect(questions()).toEqual(
+            expect(questions(guestText)).toEqual(
                 allows_recording
-                    ? [text(locale, 'meetings.recording.question'), text(locale, 'meetings.transcript.question')]
+                    ? [
+                          guestText(locale, 'meetings.recording.question'),
+                          guestText(locale, 'meetings.transcript.question'),
+                      ]
                     : [],
             );
         },
@@ -479,7 +483,9 @@ describe.each(['de', 'en'])('what a meeting says of the reader’s answers in %s
             can_transcribe: true,
             ...more,
         }) as PageProps<'vendor/meetings/Show'>;
-    const shown = (key: MessageKey) => screen.queryAllByText(text(locale, key)).length > 0;
+    // A guest reads some of them in another wording.
+    const shown = (key: MessageKey) =>
+        [text(locale, key), guestText(locale, key)].some((said) => screen.queryAllByText(said).length > 0);
     const said = () =>
         (
             [

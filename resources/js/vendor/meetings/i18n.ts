@@ -1,4 +1,5 @@
 import { usePage } from '@inertiajs/react';
+import { createContext, useContext } from 'react';
 
 import { toasts } from './toasts';
 
@@ -601,8 +602,8 @@ const de: Record<MessageKey, string> = {
     'meetings.huddle.join': 'Huddle beitreten',
     'meetings.lobby.title': ':title beitreten',
     'meetings.lobby.untitled': 'Dem Meeting beitreten',
-    'meetings.lobby.description': 'Gib deinen Namen an. Die Leitung lässt dich herein.',
-    'meetings.lobby.name': 'Dein Name',
+    'meetings.lobby.description': 'Geben Sie Ihren Namen an. Die Leitung lässt Sie herein.',
+    'meetings.lobby.name': 'Ihr Name',
     'meetings.lobby.consent':
         'Ich habe den Datenschutzhinweis gelesen und bin einverstanden, dass mein Name, Ton und Bild mit dem Meeting geteilt werden.',
     'meetings.lobby.consent_without_notice':
@@ -612,12 +613,12 @@ const de: Record<MessageKey, string> = {
     'meetings.lobby.transcript':
         'Wird dieses Meeting mitgeschrieben, darf auf diesem Server aufgeschrieben werden, was ich sage. Ich kann ohne Zustimmung teilnehmen und sie jederzeit widerrufen.',
     'meetings.lobby.ask': 'Beitritt anfragen',
-    'meetings.lobby.waiting': 'Warte, bis die Leitung dich hereinlässt…',
-    'meetings.lobby.turned_away': 'Die Leitung hat dich nicht hereingelassen.',
+    'meetings.lobby.waiting': 'Warten Sie, bis die Leitung Sie hereinlässt…',
+    'meetings.lobby.turned_away': 'Die Leitung hat Sie nicht hereingelassen.',
     'meetings.lobby.ended': 'Dieses Meeting ist beendet.',
-    'meetings.lobby.expired': 'Dieser Link ist abgelaufen. Bitte die Leitung um einen neuen.',
-    'meetings.lobby.left': 'Du hast das Meeting verlassen. Du kannst diese Seite schließen.',
-    'meetings.lobby.taken_out': 'Die Leitung hat dich aus dem Meeting genommen. Du kannst diese Seite schließen.',
+    'meetings.lobby.expired': 'Dieser Link ist abgelaufen. Bitten Sie die Leitung um einen neuen.',
+    'meetings.lobby.left': 'Sie haben das Meeting verlassen. Sie können diese Seite schließen.',
+    'meetings.lobby.taken_out': 'Die Leitung hat Sie aus dem Meeting genommen. Sie können diese Seite schließen.',
     'meetings.errors.member_invalid': 'Wähle eine Person oder einen Agenten.',
     'meetings.errors.member_unreachable': 'Wähle Menschen und Agenten, die du einladen darfst.',
     'meetings.errors.call_to_oneself': 'Wähle jemand anderen zum Anrufen.',
@@ -626,8 +627,9 @@ const de: Record<MessageKey, string> = {
     'meetings.errors.ends_before_start': 'Wähle ein Ende nach dem Beginn.',
     'meetings.errors.starts_too_late': 'Wähle einen Beginn höchstens 12 Monate ab heute.',
     'meetings.errors.lasts_too_long': 'Wähle ein Ende höchstens 24 Stunden nach dem Beginn.',
-    'meetings.errors.guest_name_invalid': 'Gib deinen Namen an, höchstens 80 Zeichen.',
-    'meetings.errors.guest_consent_required': 'Stimme zu, dass dein Name, Ton und Bild mit dem Meeting geteilt werden.',
+    'meetings.errors.guest_name_invalid': 'Geben Sie Ihren Namen an, höchstens 80 Zeichen.',
+    'meetings.errors.guest_consent_required':
+        'Stimmen Sie zu, dass Ihr Name, Ton und Bild mit dem Meeting geteilt werden.',
     'meetings.errors.guest_link_duration': 'Ein Gastlink gilt zwischen 1 und 168 Stunden.',
     'meetings.errors.consent_kind_invalid': 'Wähle Aufnahme oder Mitschrift.',
     'meetings.errors.answer_invalid': 'Wähle annehmen oder ablehnen.',
@@ -637,9 +639,9 @@ const de: Record<MessageKey, string> = {
     'meetings.errors.call_declined': 'Du hast diesen Anruf abgelehnt.',
     'meetings.errors.call_not_ringing': 'Dieser Anruf klingelt nicht mehr für dich.',
     'meetings.errors.guests_not_allowed': 'Dieses Meeting lässt keine Gäste herein.',
-    'meetings.errors.guest_waiting': 'Die Leitung hat dich noch nicht hereingelassen.',
-    'meetings.errors.guest_turned_away': 'Die Leitung hat dich nicht hereingelassen.',
-    'meetings.errors.guest_link_expired': 'Dieser Link ist abgelaufen. Bitte die Leitung um einen neuen.',
+    'meetings.errors.guest_waiting': 'Die Leitung hat Sie noch nicht hereingelassen.',
+    'meetings.errors.guest_turned_away': 'Die Leitung hat Sie nicht hereingelassen.',
+    'meetings.errors.guest_link_expired': 'Dieser Link ist abgelaufen. Bitten Sie die Leitung um einen neuen.',
     'meetings.errors.last_host': 'Ein Meeting behält mindestens eine Person in der Leitung.',
     'meetings.errors.recording_not_allowed': 'Dieses Meeting wurde ohne Aufnahme geplant.',
     'meetings.errors.recording_not_set_up': 'Die Aufnahme ist gerade nicht möglich.',
@@ -659,6 +661,43 @@ const de: Record<MessageKey, string> = {
 };
 
 export const messages: Record<string, Record<MessageKey, string>> = { en, de };
+
+// Members and guests share these texts, and German addresses a guest as “Sie”. An application overrides one of them
+// under its key with `_guest`; the texts only guests see have no such second wording.
+const deForGuests: Partial<Record<MessageKey, string>> = {
+    'meetings.you': 'Sie',
+    'meetings.devices.denied':
+        'Der Browser darf Kamera oder Mikrofon nicht nutzen. Erlauben Sie es in der Adressleiste.',
+    'meetings.devices.preview': 'Ihre Kamera',
+    'meetings.room.alone': 'Sie sind allein hier.',
+    'meetings.room.audio_blocked': 'Ihr Browser hält den Ton zurück, bis Sie ihn erlauben.',
+    'meetings.recording.question': 'Dürfen wir Sie aufnehmen?',
+    'meetings.recording.explained':
+        'Es wird alles aufgenommen, was Ihr Mikrofon hört. Das ist freiwillig: Ohne Ihre Zustimmung werden Sie nicht aufgenommen und nehmen trotzdem teil. Widerrufen können Sie jederzeit.',
+    'meetings.recording.given': 'Sie haben zugestimmt, aufgenommen zu werden.',
+    'meetings.recording.declined': 'Sie haben nicht zugestimmt und werden nicht aufgenommen.',
+    'meetings.recording.withdrawn':
+        'Sie haben Ihre Einwilligung widerrufen. Sie werden nicht aufgenommen, und was in diesem Meeting von Ihnen aufgenommen wurde, ist zum Löschen vorgemerkt.',
+    'meetings.recording.unanswered': 'Sie wurden nicht aufgenommen: Sie haben nicht zugestimmt.',
+    'meetings.transcript.question': 'Dürfen wir aufschreiben, was Sie sagen?',
+    'meetings.transcript.explained':
+        'Was Ihr Mikrofon hört, wird auf diesem Server mit Ihrem Namen und der Uhrzeit aufgeschrieben; nichts geht woandershin. Sie entscheiden: Ohne Ihre Zustimmung wird nichts von Ihnen aufgeschrieben, und Sie können sie jederzeit widerrufen.',
+    'meetings.transcript.given': 'Sie haben zugestimmt, dass aufgeschrieben wird, was Sie sagen.',
+    'meetings.transcript.declined': 'Sie haben nicht zugestimmt, darum wird nichts von Ihnen aufgeschrieben.',
+    'meetings.transcript.withdrawn':
+        'Sie haben Ihre Einwilligung widerrufen. Nichts von Ihnen wird aufgeschrieben, und Ihre Zeilen in den Mitschriften dieses Meetings werden gelöscht.',
+    'meetings.transcript.unanswered': 'Nichts von Ihnen wurde aufgeschrieben: Sie haben nicht zugestimmt.',
+    'meetings.errors.network': 'Keine Verbindung. Versuchen Sie es gleich noch einmal.',
+    'meetings.errors.forbidden': 'Das dürfen Sie nicht.',
+    'meetings.errors.not_found': 'Dieses Meeting gibt es nicht, oder Sie nehmen nicht daran teil.',
+    'meetings.errors.too_many': 'Zu viele Anfragen. Warten Sie einen Moment.',
+    'meetings.errors.unknown': 'Etwas ist schiefgegangen. Versuchen Sie es noch einmal.',
+};
+
+export const messagesForGuests: Record<string, Partial<Record<MessageKey, string>>> = { de: deForGuests };
+
+/** Whether the reader is a guest, whom the texts address as one. */
+export const ReaderIsGuest = createContext(false);
 
 function shared(translations: Translations | undefined, key: string): string | undefined {
     // laravel-rust-localization 0.9 shares every text by its whole key, earlier versions by groups.
@@ -681,10 +720,16 @@ export function useTranslation() {
     const { locale, translations } = usePage<{ locale?: string; translations?: Translations }>().props;
     // Laravel names locales with an underscore ("pt_BR"), BCP 47 with a hyphen ("pt-BR"): the language comes first.
     const language = locale?.split(/[-_]/)[0] || 'en';
+    const isGuest = useContext(ReaderIsGuest);
+    const forGuest = (key: MessageKey) =>
+        isGuest ? (shared(translations, `${key}_guest`) ?? messagesForGuests[language]?.[key]) : undefined;
     const t: Translate = (key, replace = {}) =>
-        (shared(translations, key) ?? (Object.hasOwn(messages, language) ? messages[language] : en)[key]).replace(
-            /:(\w+)/g,
-            (placeholder, name: string) => (Object.hasOwn(replace, name) ? String(replace[name]) : placeholder),
+        (
+            forGuest(key) ??
+            shared(translations, key) ??
+            (Object.hasOwn(messages, language) ? messages[language] : en)[key]
+        ).replace(/:(\w+)/g, (placeholder, name: string) =>
+            Object.hasOwn(replace, name) ? String(replace[name]) : placeholder,
         );
 
     return {

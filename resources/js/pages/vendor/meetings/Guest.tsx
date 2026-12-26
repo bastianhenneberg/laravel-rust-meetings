@@ -10,7 +10,7 @@ import { type ConsentKind, guestApi, MeetingRefusal } from '../../../vendor/meet
 import { type MeetingArrived } from '../../../vendor/meetings/answers';
 import { DeviceCheck } from '../../../vendor/meetings/devices';
 import { PageHeader } from '../../../vendor/meetings/frame';
-import { errorText, type MessageKey, useTranslation } from '../../../vendor/meetings/i18n';
+import { errorText, type MessageKey, ReaderIsGuest, useTranslation } from '../../../vendor/meetings/i18n';
 import {
     answerAfter,
     PrivacyNoticeLink,
@@ -50,7 +50,15 @@ function GuestFrame({ children, fill = false }: { children: ReactNode; fill?: bo
 }
 
 /** A guest's way into a meeting: their name, waiting until a host lets them in, then the room. */
-export default function Guest({ meeting, arrive_url, closed, privacy_notice_url }: PageProps<'vendor/meetings/Guest'>) {
+export default function Guest(props: PageProps<'vendor/meetings/Guest'>) {
+    return (
+        <ReaderIsGuest.Provider value>
+            <GuestLobby {...props} />
+        </ReaderIsGuest.Provider>
+    );
+}
+
+function GuestLobby({ meeting, arrive_url, closed, privacy_notice_url }: PageProps<'vendor/meetings/Guest'>) {
     const { t } = useTranslation();
     const [stage, setStage] = useState<Stage>(closed ?? 'arriving');
     const [arrived, setArrived] = useState<MeetingArrived | null>(null);

@@ -11,7 +11,7 @@ import {
     type MeetingPresent,
 } from '@/wayfinder/pages';
 
-import { type MessageKey, messages } from '../vendor/meetings/i18n';
+import { type MessageKey, messages, messagesForGuests } from '../vendor/meetings/i18n';
 import { type MeetingEvents } from '../vendor/meetings/realtime';
 
 export const ada: ChatMember = { kind: 'person', id: 1 };
@@ -84,6 +84,11 @@ export function text(locale: string, key: MessageKey, replace: Record<string, st
     return messages[locale][key].replace(/:(\w+)/g, (placeholder, name: string) =>
         Object.hasOwn(replace, name) ? String(replace[name]) : placeholder,
     );
+}
+
+/** The same, as a guest reads it. */
+export function guestText(locale: string, key: MessageKey): string {
+    return messagesForGuests[locale]?.[key] ?? text(locale, key);
 }
 
 type Asked = { method: string; url: string; data?: unknown };

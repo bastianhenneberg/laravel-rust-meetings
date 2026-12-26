@@ -534,7 +534,9 @@ What the application puts into its own frame comes from `resources/js/vendor/mee
   no chat of their own.
 
 The texts come in German and English, and an application overrides any of them under the same key in the
-translations it shares with its pages.
+translations it shares with its pages. German addresses members as “du” and guests as “Sie”: of a text both see, such
+as the question for a consent, an application overrides the guest's wording under the key with `_guest`, such as
+`meetings.recording.question_guest`.
 
 What the server says, a field's validation, a refusal and the tools' descriptions, comes in the request's language,
 the framework's `APP_LOCALE` or `lang::set_locale`. German comes with the package, `lang/de.json`, under the English
