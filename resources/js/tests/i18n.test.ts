@@ -98,6 +98,29 @@ describe('the wording', () => {
         expect(errorText(de, new MeetingRefusal(422, { title: ['Schon übersetzt.'] }, ''))).toBe('Schon übersetzt.');
     });
 
+    it('shows why the server refused, which it says in the reader’s language', () => {
+        const german = JSON.parse(serverGerman) as Record<string, string>;
+        const de = translate('de');
+
+        for (const [name, text] of serverMessages()) {
+            for (const status of [403, 409]) {
+                expect(errorText(de, new MeetingRefusal(status, {}, german[text])), name).toBe(german[text]);
+            }
+        }
+    });
+
+    it.each([
+        [403, '', 'meetings.errors.forbidden'],
+        [403, 'Forbidden', 'meetings.errors.forbidden'],
+        [403, 'This action is unauthorized.', 'meetings.errors.forbidden'],
+        [403, 'Invalid signature.', 'meetings.errors.forbidden'],
+        [409, 'Conflict', 'meetings.errors.unknown'],
+        [404, 'Not Found', 'meetings.errors.not_found'],
+        [500, 'Server Error', 'meetings.errors.unknown'],
+    ] as const)('shows no words of the framework for a %i that says “%s”', (status, message, said) => {
+        expect(errorText(translate('de'), new MeetingRefusal(status, {}, message))).toBe(messages.de[said]);
+    });
+
     it.each([
         [
             'by its whole key',

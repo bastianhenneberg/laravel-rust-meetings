@@ -635,3 +635,20 @@ async fn a_host_alone_in_a_planned_meeting_leaves_it_open(app: Application) -> l
     assert_eq!(meeting_column::<Timestamp>(m, "ended_at").await?, None);
     Ok(())
 }
+
+/// The pages show the reason of a refusal as it comes, and leave out the framework's word for one without any:
+/// `WITHOUT_A_REASON` in `i18n.ts`.
+#[laravel::test(app = web::create_app)]
+async fn a_refusal_without_a_reason_comes_with_the_word_the_pages_leave_out(app: Application) -> laravel::Result<()> {
+    let stranger = User::may_do("Alan", &[]).await?;
+
+    send(&app, "GET", "/meetings", Some(&stranger), None)
+        .await
+        .assert_status(403)
+        .assert_json_path("message", "Forbidden");
+    send(&app, "GET", "/meetings/guests/1?signature=wrong", None, None)
+        .await
+        .assert_status(403)
+        .assert_json_path("message", "Forbidden");
+    Ok(())
+}

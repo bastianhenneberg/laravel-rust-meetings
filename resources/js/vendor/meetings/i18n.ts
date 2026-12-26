@@ -665,6 +665,9 @@ const byServerText: Record<string, MessageKey> = Object.fromEntries(
         .map(([key, text]) => [text.replaceAll('’', "'"), key as MessageKey]),
 );
 
+// What the framework answers where nobody gave a reason, always in English: the status says it in the reader's language.
+const WITHOUT_A_REASON = ['Forbidden', 'This action is unauthorized.', 'Invalid signature.', 'Conflict'];
+
 /** What went wrong, in the reader's language: the first field's error, or why the request was refused. */
 export function errorText(
     t: Translate,
@@ -680,6 +683,10 @@ export function errorText(
     }
     if (reason.message && byServerText[reason.message]) {
         return t(byServerText[reason.message]);
+    }
+    // Only a refusal gives its reason; any other status answers with words of the framework.
+    if ([403, 409].includes(reason.status) && reason.message && !WITHOUT_A_REASON.includes(reason.message)) {
+        return reason.message;
     }
     switch (reason.status) {
         case 0:

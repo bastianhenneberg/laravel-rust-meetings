@@ -278,7 +278,7 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
 
     it('tells the last host they may not leave, and stays on the meeting', async () => {
         inLocale(locale);
-        // The server answers in the request's language, as it does today.
+        // The server answers in the request's language.
         const reason = {
             de: 'Ein Meeting behält mindestens eine Person in der Leitung.',
             en: 'A meeting keeps at least one host.',
@@ -292,12 +292,10 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
             within(screen.getByRole('dialog')).getByRole('button', { name: text(locale, 'meetings.show.leave') }),
         );
 
-        // A German answer is shown as a plain refusal: only the English sentence is known by the page.
-        const shown = locale === 'en' ? 'meetings.errors.last_host' : 'meetings.errors.forbidden';
         expect(toasts()).toHaveBeenCalledWith('toast', {
             type: 'error',
             message: 'meetings.toasts.refused',
-            replace: { reason: text(locale, shown) },
+            replace: { reason: text(locale, 'meetings.errors.last_host') },
         });
         expect(visited).not.toHaveBeenCalled();
     });
