@@ -621,7 +621,7 @@ pub mod mcp {
     use laravel::lang;
     use laravel::testing::TestResponse;
     use laravel::testing::prelude::*;
-    use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
+    use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER, text};
     use laravel_rust_mcp_access::{
         Access, Agent, Caller, McpAccessServiceProvider, McpArea, McpEntrance, McpHolder, NewToken, Notice, Reach,
         Tool, issue,
@@ -647,7 +647,7 @@ pub mod mcp {
         const ALL: &'static [Self] = &[Meetings];
 
         fn ability(self) -> Ability {
-            const MEETINGS: Ability = Ability::new("meetings", "Meetings").preselected();
+            const MEETINGS: Ability = Ability::new("meetings", text!("Meetings")).preselected();
             MEETINGS
         }
     }

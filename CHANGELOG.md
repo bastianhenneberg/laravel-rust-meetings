@@ -4,6 +4,20 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+The tools run on laravel-rust-mcp-access 0.15, whose areas are abilities with an English label made by `text!`, and on
+laravel-rust-chat 0.9.
+
+### Upgrading
+
+Raise laravel-rust-mcp-access to 0.15 together with laravel-rust-api-tokens 0.10, as their upgrade notes describe, and
+laravel-rust-chat to 0.9. The meetings' code stays the same.
+
+### Changed
+
+- Built on laravel-rust-mcp-access 0.15, laravel-rust-chat 0.9 and laravel-rust-support 0.2.1.
+
 ## 0.11.0 – 2026-12-25
 
 The tools run on laravel-rust-mcp-access 0.14, whose entrances let in agents the application checks itself, and on
