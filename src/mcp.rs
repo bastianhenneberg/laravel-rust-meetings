@@ -54,6 +54,10 @@ use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, Record
 /// ```
 ///
 /// The tools ask [`MeetingAccount::may`] of this account, not of the token, as the chat's tools do.
+///
+/// An agent at one of the application's MCP entrances (`McpEntrance`) calls without a token: a `may` that asks
+/// `laravel_rust_api_tokens::current_token()` gets `None` for it, as in the browser. Where its entrance's `caller`
+/// builds the holder, leave out whatever the person holds only in the browser, such as a super admin's powers.
 pub trait MeetingHolder: McpHolder {
     /// The account behind the token, a person or an agent; none for a holder meetings don't know, whom the tools
     /// answer "you may not do that".

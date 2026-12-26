@@ -4,7 +4,7 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.12.0 – 2026-12-26
 
 The tools run on laravel-rust-mcp-access 0.15, whose areas are abilities with an English label made by `text!`, and on
 laravel-rust-chat 0.9.
