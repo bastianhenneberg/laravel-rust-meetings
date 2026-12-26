@@ -334,7 +334,7 @@ impl Action {
         }
     }
 
-    /// The JSON Schema of its arguments.
+    /// The JSON Schema of its arguments, which takes no others.
     fn schema(self) -> Map<String, Value> {
         let (fields, required) = self.fields();
         let properties: Map<String, Value> = fields
@@ -345,6 +345,7 @@ impl Action {
         schema.insert("type".to_owned(), json!("object"));
         schema.insert("properties".to_owned(), Value::Object(properties));
         schema.insert("required".to_owned(), json!(required));
+        schema.insert("additionalProperties".to_owned(), json!(false));
         schema
     }
 

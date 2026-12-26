@@ -180,6 +180,12 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
     let german: serde_json::Map<String, Value> = serde_json::from_str(include_str!("../../lang/de.json"))?;
     for tool in all["result"]["tools"].as_array().unwrap() {
         assert_eq!(tool["inputSchema"]["type"], json!("object"), "{}", tool["name"]);
+        assert_eq!(
+            tool["inputSchema"]["additionalProperties"],
+            json!(false),
+            "{}",
+            tool["name"]
+        );
         assert!(
             german.contains_key(tool["description"].as_str().unwrap()),
             "{}",
@@ -656,6 +662,15 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
         if tool.starts_with("meeting_transcript_") {
             continue;
         }
+        // A field the tool doesn't have is refused by its name, and what the call did until then is undone.
+        let mut misspelled = arguments.clone();
+        misspelled["meting"] = json!(1);
+        assert_eq!(
+            invalid(&app, &token, tool, misspelled).await,
+            json!({ "meting": ["The tool has no such field."] }),
+            "{tool}"
+        );
+        pace(&app, &mut calls);
         answers.push((tool, done(&app, &token, tool, arguments).await));
         pace(&app, &mut calls);
     }
