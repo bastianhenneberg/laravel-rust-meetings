@@ -5,10 +5,13 @@ use std::sync::{Arc, Mutex};
 
 use laravel::broadcast;
 use laravel::db::{self, values};
+use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
-use laravel_rust_meetings::{MeetingAccount, NewMeeting, Shelf, join, meeting, meetings_of, schedule};
+use laravel_rust_meetings::{
+    MeetingAccount, NewMeeting, Shelf, call, calls_of, end, join, meeting, meetings_of, schedule, unseen_missed_calls,
+};
 
 use crate::web::{self, User};
 
@@ -88,5 +91,33 @@ async fn reading_takes_the_same_statements_for_many_meetings_and_participants(
         joining <= 6,
         "{joining}, the first join planning the meeting's end among them"
     );
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn the_calls_and_their_counter_take_one_statement_each_however_many_there_are(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let mut expected = 0;
+    for more in [1, 50] {
+        for _ in 0..more {
+            end(call(ada.member(), grace.member()).await?.id, &ada).await?;
+        }
+        expected += more;
+        let statements = recording();
+
+        let calls = calls_of(grace.member(), None).await?;
+        let listing = taken(&statements);
+        let unseen = unseen_missed_calls(grace.member()).await?;
+        let counting = taken(&statements);
+
+        assert_eq!(calls.len(), expected.min(50));
+        assert_eq!(unseen, expected as u64);
+        assert_eq!((listing, counting), (1, 1));
+    }
     Ok(())
 }

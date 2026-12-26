@@ -16,6 +16,7 @@ use laravel_rust_support::Pages;
 /// Every file the package writes, by its path under `resources/js`, the same in this repository and in the
 /// application. A test checks the list against the folders.
 const PAGES: Pages = laravel_rust_support::pages![
+    "pages/vendor/meetings/Calls.tsx",
     "pages/vendor/meetings/Guest.tsx",
     "pages/vendor/meetings/Index.tsx",
     "pages/vendor/meetings/Recordings.tsx",
@@ -40,6 +41,7 @@ const PAGES: Pages = laravel_rust_support::pages![
     "vendor/meetings/room.tsx",
     "vendor/meetings/running.tsx",
     "vendor/meetings/schedule.tsx",
+    "vendor/meetings/shelves.tsx",
     "vendor/meetings/shown.ts",
     "vendor/meetings/signals.ts",
     "vendor/meetings/slots.tsx",

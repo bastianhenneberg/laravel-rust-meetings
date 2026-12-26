@@ -348,6 +348,21 @@ pub struct AttendeeLeft {
     pub attendee: Attendee,
 }
 
+/// A member saw which calls they missed, such as in another window: a counter of theirs goes back to nothing.
+#[derive(Clone, Copy, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct MissedCallsSeen {
+    /// Who saw them, and hears of it.
+    pub member: Member,
+}
+
+impl Broadcast for MissedCallsSeen {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![member_channel(self.member)?])
+    }
+}
+
 macro_rules! heard_by_their_recipients {
     ($($event:ty),*) => {
         $(

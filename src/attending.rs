@@ -197,8 +197,10 @@ pub async fn invite(id: MeetingId, by: &impl MeetingAccount, members: &[Member])
     .await
 }
 
-/// Takes `member` out of the meeting `id`, as `by`: a host takes out anyone, a participant leaves. The media server
-/// takes them out of the room, too. A call that leaves one person alone in it ends, also while it rings.
+/// Takes `member` out of the meeting `id`, as `by`: a host takes out anyone, a participant leaves.
+///
+/// The media server takes them out of the room, too. A call that leaves one person alone in it ends, also while it
+/// rings.
 ///
 /// # Errors
 ///
@@ -374,7 +376,7 @@ pub(crate) async fn answered(
 ) -> laravel::Result<()> {
     db::table("meeting_participants")
         .filter(col("id").eq(participant.id))
-        .update(values! { call_state: state })
+        .update(values! { call_state: state, is_unseen: state == CallState::Missed })
         .await?;
     let callers: Vec<Member> = db::table("meeting_participants")
         .filter(col("meeting_id").eq(meeting.id))

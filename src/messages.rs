@@ -89,6 +89,11 @@ pub const TOOL_MEETING_CREATE: &str =
     "Schedules a meeting with a title, a time and people or agents, or starts a huddle in a conversation.";
 /// The description of the MCP tool `meeting_call`.
 pub const TOOL_MEETING_CALL: &str = "Calls a person or an agent; the call rings for 45 seconds.";
+/// The description of the MCP tool `meeting_calls_list`.
+pub const TOOL_MEETING_CALLS_LIST: &str = "Lists your calls, the newest first: whom you called or who called you, how it went, and which you missed and haven't seen.";
+/// The description of the MCP tool `meeting_calls_seen`.
+pub const TOOL_MEETING_CALLS_SEEN: &str =
+    "Notes that you saw which calls you missed, so that they are no longer counted as new.";
 /// The description of the MCP tool `meeting_people`.
 pub const TOOL_MEETING_PEOPLE: &str = "Finds up to twenty people and agents by name whom you may invite or call, with the key to name them, such as p:12.";
 /// The description of the MCP tool `meeting_answer`.

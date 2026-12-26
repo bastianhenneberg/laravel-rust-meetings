@@ -3,9 +3,12 @@
 
 use laravel::broadcast;
 use laravel::db::{self, col};
+use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::Title;
-use laravel_rust_meetings::{MeetingAbility, MeetingAccount, NewMeeting, end, join, schedule, start_huddle};
+use laravel_rust_meetings::{
+    MeetingAbility, MeetingAccount, NewMeeting, call, end, join, schedule, start_huddle, unseen_missed_calls,
+};
 use serde_json::{Value, json};
 
 use crate::guests::{link, open_to_guests};
@@ -82,6 +85,47 @@ async fn the_list_shows_the_shelf_with_who_created_each(app: Application) -> lar
         .etc();
 
     assert!(reading <= 3, "{reading} statements");
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn the_calls_name_the_other_one_and_say_which_are_new(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let missed = call(ada.member(), grace.member()).await?;
+    end(missed.id, &ada).await?;
+    let statements = recording();
+
+    app.get("/meetings/calls")
+        .acting_as(&grace)
+        .await
+        .assert_inertia()
+        .component("vendor/meetings/Calls")
+        .equals("me", person(&grace))
+        .has_count("calls", 1)
+        .equals("calls.0.meeting_id", missed.id.get())
+        .equals("calls.0.direction", "incoming")
+        .equals("calls.0.other", person(&ada))
+        .equals("calls.0.outcome", "missed")
+        .equals("calls.0.is_unseen", true)
+        .equals(
+            "people",
+            json!([{ "member": person(&ada), "name": "Ada", "avatar_url": null }]),
+        )
+        .equals("more", false)
+        .equals("people_url", "http://localhost/meetings/people")
+        .equals("base", "http://localhost/meetings")
+        .etc();
+    let reading = taken(&statements);
+
+    assert!(reading <= 3, "{reading} statements");
+    assert_eq!(
+        unseen_missed_calls(grace.member()).await?,
+        1,
+        "opening the page changes nothing by itself"
+    );
     Ok(())
 }
 

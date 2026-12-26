@@ -44,6 +44,7 @@
 
 mod application;
 mod attending;
+mod calls;
 mod consents;
 mod conversation;
 mod creating;
@@ -78,6 +79,7 @@ mod ui;
 
 pub use application::{MeetingAbility, MeetingAccount, MeetingDirectory, MeetingUser};
 pub use attending::{CallAnswer, JOIN_TOKEN_SECONDS, Joined, answer_call, end, invite, join, remove};
+pub use calls::{CallDirection, PlacedCall, calls_of, see_missed_calls, unseen_missed_calls};
 pub use consents::{
     Consent, ConsentAnswer, ConsentKind, Consented, give_consent, withdraw_consent, withdraw_consent_for,
 };
@@ -88,9 +90,9 @@ pub use creating::{
 };
 pub use events::{
     AttendanceExpired, AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered,
-    GuestWaiting, HostReplaced, Invited, MeetingCreated, MeetingDeleted, MeetingEnded, ParticipantRemoved,
-    RecordingAccessed, RecordingDeleted, RecordingEnded, RecordingResumed, RecordingStarted, RecordingUnavailable,
-    TrackLost, TrackRecordingEnded, TrackRecordingStarted, TranscriptAccessed, TranscriptDeleted,
+    GuestWaiting, HostReplaced, Invited, MeetingCreated, MeetingDeleted, MeetingEnded, MissedCallsSeen,
+    ParticipantRemoved, RecordingAccessed, RecordingDeleted, RecordingEnded, RecordingResumed, RecordingStarted,
+    RecordingUnavailable, TrackLost, TrackRecordingEnded, TrackRecordingStarted, TranscriptAccessed, TranscriptDeleted,
     TranscriptLinesDeleted, TranscriptPartFailed, TranscriptReady,
 };
 pub use expiring::PruneMeetings;
@@ -193,7 +195,12 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
                 .post("", meetings::store::<U>)
                 .middleware(Allows::<U>::to(Schedule));
             route.post("/huddles", meetings::store_huddle::<U>);
+            #[cfg(feature = "ui")]
+            route.get("/calls", http::pages::calls::<U>);
+            #[cfg(not(feature = "ui"))]
+            route.get("/calls", meetings::calls::<U>);
             route.post("/calls", meetings::store_call::<U>);
+            route.post("/calls/seen", meetings::store_calls_seen::<U>);
             route
                 .get("/people", meetings::people::<U>)
                 .middleware(Throttle::per_minute(PEOPLE_SEARCHES_PER_MINUTE).bucket("meetings.people"));

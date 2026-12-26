@@ -7,13 +7,13 @@ use laravel_rust_chat::{Embedded, Member, Profiled};
 use laravel_rust_wayfinder::Deferred;
 use serde::Serialize;
 
-use super::meetings::{ListQuery, application, listed};
+use super::meetings::{CallsQuery, ListQuery, application, listed};
 use super::transcripts::SearchQuery;
 use crate::kept::RecordedMeeting;
 use crate::media::Media;
 use crate::{
-    KeptRecording, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingRoutesUser, Present, RecordingId, Shelf,
-    Transcript, TranscriptHit,
+    KeptRecording, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingRoutesUser, PlacedCall, Present,
+    RecordingId, Shelf, Transcript, TranscriptHit,
 };
 
 /// `GET /`: the page of the user's meetings on the shelf the query names; as JSON, the meetings alone.
@@ -36,6 +36,32 @@ pub(crate) async fn index<U: MeetingRoutesUser>(
         people: laravel_rust_chat::profiled(&named).await?,
         meetings,
         abilities: abilities_of(&*user).await?,
+        people_url: route!(super::meetings::people::<U>)?,
+        base: route!(index::<U>)?,
+    }
+    .render()
+    .into_response())
+}
+
+/// `GET /calls`: the page of the user's calls; as JSON, the calls alone.
+pub(crate) async fn calls<U: MeetingRoutesUser>(
+    user: Authenticated<U>,
+    Query(CallsQuery { before }): Query<CallsQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let me = MeetingAccount::member(&*user);
+    let calls = crate::calls_of(me, before).await?;
+    if request.wants_json() {
+        return Ok(Json(calls).into_response());
+    }
+    let mut others: Vec<Member> = calls.iter().filter_map(|call| call.other).collect();
+    others.sort_unstable();
+    others.dedup();
+    Ok(CallsPage {
+        me,
+        people: laravel_rust_chat::profiled(&others).await?,
+        more: calls.len() as u64 == crate::PER_PAGE,
+        calls,
         people_url: route!(super::meetings::people::<U>)?,
         base: route!(index::<U>)?,
     }
@@ -308,6 +334,24 @@ struct IndexPage {
     /// What the reader may do besides using meetings.
     abilities: Vec<MeetingAbility>,
     /// Where the page finds people and agents to invite.
+    people_url: String,
+    /// Where the meetings' routes are, which the page's requests start with.
+    base: String,
+}
+
+/// The user's calls.
+#[derive(laravel_rust_wayfinder::Page)]
+#[page("vendor/meetings/Calls")]
+struct CallsPage {
+    /// Who reads.
+    me: Member,
+    /// A page of them, the newest first.
+    calls: Vec<PlacedCall>,
+    /// Whom they called and who called them, as the application shows them.
+    people: Vec<Profiled>,
+    /// Whether there are older ones.
+    more: bool,
+    /// Where the page finds people and agents to call.
     people_url: String,
     /// Where the meetings' routes are, which the page's requests start with.
     base: String,

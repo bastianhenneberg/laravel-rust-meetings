@@ -27,6 +27,7 @@ export type MeetingEvents = {
     RecordingEnded: { meeting_id: number; recording_id: number; by: ChatMember | null };
     RecordingUnavailable: { meeting_id: number };
     RecordingResumed: { meeting_id: number };
+    MissedCallsSeen: { member: ChatMember };
 };
 
 export type MeetingEvent = {
@@ -64,9 +65,13 @@ export function useMeetingEvents(me: ChatMember, on: (event: MeetingEvent) => vo
     useEvent(channel, 'RecordingEnded', heard);
     useEvent(channel, 'RecordingUnavailable', heard);
     useEvent(channel, 'RecordingResumed', heard);
+    useEvent(channel, 'MissedCallsSeen', heard);
 }
 
-/** The id of the meeting an event is about. */
-export function meetingOf(event: MeetingEvent): number {
-    return 'meeting' in event.payload ? event.payload.meeting.id : event.payload.meeting_id;
+/** The id of the meeting an event is about, unless it is about none. */
+export function meetingOf({ payload }: MeetingEvent): number | undefined {
+    if ('meeting' in payload) {
+        return payload.meeting.id;
+    }
+    return 'meeting_id' in payload ? payload.meeting_id : undefined;
 }

@@ -4,9 +4,11 @@ use laravel::broadcast;
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    CALL_TO_ONESELF, CallAnswer, CallAnswered, MarkMissed, MeetingAccount, MeetingEnded, MeetingKind, ONLY_HOSTS,
-    RING_SECONDS, TellMediaServer, answer_call, call, join, ringing_for,
+    CALL_TO_ONESELF, CallAnswer, CallAnswered, CallDirection, CallState, MarkMissed, MeetingAccount, MeetingEnded,
+    MeetingKind, MissedCallsSeen, NewMeeting, ONLY_HOSTS, RING_SECONDS, TellMediaServer, answer_call, call, calls_of,
+    end, invite, join, remove, ringing_for, schedule, see_missed_calls, unseen_missed_calls,
 };
 
 use crate::common::{assert_invalid, meeting_column, participant_column};
@@ -229,6 +231,114 @@ async fn a_page_that_opens_while_a_call_rings_learns_of_it_until_it_is_answered_
         ringing().await?,
         None,
         "a call older than its ring time, should its job be late"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn both_find_their_call_in_the_list_with_who_called_and_how_it_went(_app: Application) -> laravel::Result<()> {
+    use CallDirection::{Incoming, Outgoing};
+    use CallState::{Accepted, Declined, Missed, Ringing};
+
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let accepted = call(ada.member(), grace.member()).await?;
+    answer_call(accepted.id, grace.member(), CallAnswer::Accept).await?;
+    invite(accepted.id, &ada, &[alan.member()]).await?;
+    let declined = call(grace.member(), ada.member()).await?;
+    answer_call(declined.id, ada.member(), CallAnswer::Decline).await?;
+    let missed = call(ada.member(), grace.member()).await?;
+    end(missed.id, &ada).await?;
+    let ringing = call(ada.member(), grace.member()).await?;
+    schedule(
+        ada.member(),
+        NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]),
+    )
+    .await?;
+
+    let seen_by = async |user: &User| {
+        let calls = calls_of(user.member(), None).await?;
+        Ok::<_, laravel::Error>(
+            calls
+                .into_iter()
+                .map(|call| {
+                    (
+                        call.meeting_id,
+                        call.direction,
+                        call.other,
+                        call.outcome,
+                        call.is_unseen,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+
+    let (to_grace, to_ada) = (Some(grace.member()), Some(ada.member()));
+    assert_eq!(
+        seen_by(&ada).await?,
+        [
+            (ringing.id, Outgoing, to_grace, Some(Ringing), false),
+            (missed.id, Outgoing, to_grace, Some(Missed), false),
+            (declined.id, Incoming, to_grace, Some(Declined), false),
+            (accepted.id, Outgoing, to_grace, Some(Accepted), false),
+        ]
+    );
+    assert_eq!(
+        seen_by(&grace).await?,
+        [
+            (ringing.id, Incoming, to_ada, Some(Ringing), false),
+            (missed.id, Incoming, to_ada, Some(Missed), true),
+            (declined.id, Outgoing, to_ada, Some(Declined), false),
+            (accepted.id, Incoming, to_ada, Some(Accepted), false),
+        ]
+    );
+    assert_eq!(seen_by(&alan).await?, [], "invited into a call that ran");
+    assert_eq!(calls_of(grace.member(), Some(missed.id)).await?.len(), 2);
+    assert_eq!(calls_of(ada.member(), None).await?[0].called_at, ringing.created_at);
+
+    remove(ringing.id, &grace, grace.member()).await?;
+    assert_eq!(
+        seen_by(&ada).await?[0],
+        (ringing.id, Outgoing, None, None, false),
+        "who left the call is no longer named"
+    );
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_missed_call_counts_as_new_until_the_one_called_saw_it(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let missed = call(ada.member(), grace.member()).await?;
+    end(missed.id, &ada).await?;
+    let declined = call(ada.member(), grace.member()).await?;
+    answer_call(declined.id, grace.member(), CallAnswer::Decline).await?;
+    let ringing = call(ada.member(), grace.member()).await?;
+
+    assert_eq!(unseen_missed_calls(grace.member()).await?, 1);
+    assert_eq!(unseen_missed_calls(ada.member()).await?, 0);
+    see_missed_calls(ada.member()).await?;
+    assert_eq!(unseen_missed_calls(grace.member()).await?, 1, "another one saw theirs");
+    broadcasts.assert_not_broadcasted::<MissedCallsSeen>();
+
+    send(&app, "POST", "/meetings/calls/seen", Some(&grace), None)
+        .await
+        .assert_no_content();
+    assert_eq!(unseen_missed_calls(grace.member()).await?, 0);
+    let own_channel = format!("private-meetings.members.person.{}", grace.id);
+    broadcasts.assert_broadcasted_where::<MissedCallsSeen>(|event| event.channels == [own_channel.clone()]);
+
+    app.job(MarkMissed::of(ringing.id)).await.assert_succeeded();
+    assert_eq!(
+        unseen_missed_calls(grace.member()).await?,
+        1,
+        "it rang when Grace looked at the list, and was missed only then"
     );
     Ok(())
 }

@@ -41,9 +41,12 @@ export function plannedTime(t: Translate, locale: string, meeting: Meeting): str
 
 /** When a call or a huddle took place: when it started, or was placed, in the reader's language and time zone. */
 export function heldTime(locale: string, meeting: Meeting): string {
-    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(
-        new Date(meeting.started_at ?? meeting.created_at),
-    );
+    return shownTime(locale, meeting.started_at ?? meeting.created_at);
+}
+
+/** The day and time `at`, in the reader's language and time zone. */
+export function shownTime(locale: string, at: string): string {
+    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(at));
 }
 
 /** Says in a toast why a request of the page failed. */

@@ -60,6 +60,8 @@ impl Scene {
                 json!({ "title": "Planning", "members": [grace.member().to_string()] }),
             ),
             ("meeting_call", json!({ "member": grace.member().to_string() })),
+            ("meeting_calls_list", json!({})),
+            ("meeting_calls_seen", json!({})),
             ("meeting_people", json!({ "name": "Gra" })),
             (
                 "meeting_answer",
@@ -152,12 +154,13 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 24);
+    assert_eq!(names(&all).len(), 26);
     assert_eq!(
         names(&read),
         [
             "meetings_list",
             "meeting_get",
+            "meeting_calls_list",
             "meeting_people",
             "meeting_guests_list",
             "meeting_recordings_list",
@@ -645,6 +648,17 @@ async fn a_meeting_created_by_a_tool_keeps_to_the_limits_of_its_time(app: Applic
     Ok(())
 }
 
+/// A field `tool` doesn't have is refused by its name, and what the call did until then is undone.
+async fn refuses_a_misspelled_field(app: &Application, token: &str, tool: &str, arguments: &Value) {
+    let mut misspelled = arguments.clone();
+    misspelled["meting"] = json!(1);
+    assert_eq!(
+        invalid(app, token, tool, misspelled).await,
+        json!({ "meting": ["The tool has no such field."] }),
+        "{tool}"
+    );
+}
+
 #[laravel::test(app = create_app)]
 async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
@@ -662,14 +676,7 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
         if tool.starts_with("meeting_transcript_") {
             continue;
         }
-        // A field the tool doesn't have is refused by its name, and what the call did until then is undone.
-        let mut misspelled = arguments.clone();
-        misspelled["meting"] = json!(1);
-        assert_eq!(
-            invalid(&app, &token, tool, misspelled).await,
-            json!({ "meting": ["The tool has no such field."] }),
-            "{tool}"
-        );
+        refuses_a_misspelled_field(&app, &token, tool, &arguments).await;
         pace(&app, &mut calls);
         answers.push((tool, done(&app, &token, tool, arguments).await));
         pace(&app, &mut calls);
@@ -749,6 +756,32 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
     );
     assert!(meeting_column::<Timestamp>(scene.meeting, "ended_at").await?.is_some());
     queue.assert_pushed_times::<laravel_rust_meetings::TellMediaServer>(3);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn the_holder_lists_their_own_calls_and_sees_what_they_missed(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let missed = call(ada.member(), grace.member()).await?;
+    laravel_rust_meetings::end(missed.id, &ada).await?;
+    let token = token(&grace).await?;
+
+    let listed = done(&app, &token, "meeting_calls_list", json!({})).await;
+    done(&app, &token, "meeting_calls_seen", json!({})).await;
+
+    assert_eq!(listed["calls"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["calls"][0]["meeting_id"], missed.id.get());
+    assert_eq!(listed["calls"][0]["direction"], "incoming");
+    assert_eq!(listed["calls"][0]["outcome"], "missed");
+    assert_eq!(listed["calls"][0]["is_unseen"], true);
+    assert_eq!(laravel_rust_meetings::unseen_missed_calls(grace.member()).await?, 0);
+    let older = done(&app, &token, "meeting_calls_list", json!({ "before": missed.id.get() })).await;
+    assert_eq!(older, json!({ "calls": [] }));
+    let invalid = invalid(&app, &token, "meeting_calls_list", json!({ "before": "yesterday" })).await;
+    assert!(invalid["before"].is_array(), "{invalid}");
     Ok(())
 }
 

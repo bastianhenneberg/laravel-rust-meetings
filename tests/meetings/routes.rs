@@ -52,6 +52,8 @@ fn every_route(m: MeetingId) -> Vec<Route> {
             false,
             Some(json!({ "member": "x:1" })),
         ),
+        route("GET", "/meetings/calls".into(), false, None),
+        route("POST", "/meetings/calls/seen".into(), false, None),
         route("GET", "/meetings/people?q=%20".into(), false, None),
         route("GET", format!("/meetings/{m}"), true, None),
         route("POST", format!("/meetings/{m}/token"), true, None),

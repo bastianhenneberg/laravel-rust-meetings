@@ -89,11 +89,14 @@ export type ConsentKind = 'recording' | 'transcript';
 export function meetingsApi(base: string) {
     const of = (id: number) => `${base}/${id}`;
     return {
+        meetingsUrl: base,
         meetingUrl: of,
+        callsUrl: `${base}/calls`,
         roomUrl: (id: number) => `${of(id)}/room`,
         schedule: (input: NewMeetingInput) => request<Meeting>('post', base, input),
         huddle: (conversation: number) => request<MeetingStarted>('post', `${base}/huddles`, { conversation }),
         call: (member: ChatMember) => request<Meeting>('post', `${base}/calls`, { member: memberKey(member) }),
+        seeCalls: () => request<null>('post', `${base}/calls/seen`),
         token: (id: number) => request<MeetingJoined>('post', `${of(id)}/token`),
         answer: (id: number, answer: 'accept' | 'decline') => request<null>('put', `${of(id)}/answer`, { answer }),
         invite: (id: number, members: ChatMember[]) =>

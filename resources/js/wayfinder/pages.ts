@@ -635,6 +635,11 @@ created_at: string, };
 export type MeetingAbility = "use" | "schedule" | "invite_guests" | "moderate" | "record" | "manage_recordings" | "chat";
 
 /**
+ * Who placed a call, as one of the two sees it.
+ */
+export type MeetingCallDirection = "incoming" | "outgoing";
+
+/**
  * Where a call stands for whom it rings.
  */
 export type MeetingCallState = "ringing" | "accepted" | "declined" | "missed";
@@ -813,6 +818,35 @@ left_at: string | null,
  * Whether they are in the room now.
  */
 is_present: boolean, };
+
+/**
+ * A call as one of the two sees it in their list.
+ */
+export type MeetingPlacedCall = { 
+/**
+ * The call.
+ */
+meeting_id: number, 
+/**
+ * Who placed it.
+ */
+direction: MeetingCallDirection, 
+/**
+ * Whom the member called, or who called them; nobody once they left the call or their account is gone.
+ */
+other: ChatMember | null, 
+/**
+ * How it went for whom it rang; nothing when that was the other one and they are gone.
+ */
+outcome: MeetingCallState | null, 
+/**
+ * When it was placed.
+ */
+called_at: string, 
+/**
+ * Whether the member missed it and hasn't seen so yet.
+ */
+is_unseen: boolean, };
 
 /**
  * A meeting as one of its participants sees it.
@@ -1065,6 +1099,22 @@ export type VendorChatIndex = {
     base: string;
 };
 
+/** The user's calls. */
+export type VendorMeetingsCalls = {
+    /** Who reads. */
+    me: ChatMember;
+    /** A page of them, the newest first. */
+    calls: Array<MeetingPlacedCall>;
+    /** Whom they called and who called them, as the application shows them. */
+    people: Array<ChatProfiled>;
+    /** Whether there are older ones. */
+    more: boolean;
+    /** Where the page finds people and agents to call. */
+    people_url: string;
+    /** Where the meetings' routes are, which the page's requests start with. */
+    base: string;
+};
+
 /** A guest's lobby. */
 export type VendorMeetingsGuest = {
     /** The meeting the link leads to, unless the link ran out. */
@@ -1172,6 +1222,7 @@ export type VendorMeetingsTranscripts = {
 /** Each page's props, by the page's component. */
 export type PagePropsByComponent = {
     'vendor/chat/Index': VendorChatIndex;
+    'vendor/meetings/Calls': VendorMeetingsCalls;
     'vendor/meetings/Guest': VendorMeetingsGuest;
     'vendor/meetings/Index': VendorMeetingsIndex;
     'vendor/meetings/Recordings': VendorMeetingsRecordings;

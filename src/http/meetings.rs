@@ -156,6 +156,28 @@ pub(crate) async fn called(account: &impl MeetingAccount, input: CallInput) -> l
     crate::call(by, callee).await
 }
 
+/// Which calls of the list: those before the call `before`.
+#[laravel::query]
+pub(crate) struct CallsQuery {
+    /// The last call of the page before.
+    pub(crate) before: Option<MeetingId>,
+}
+
+/// `GET /calls`: a page of the user's calls, the newest first.
+#[cfg(not(feature = "ui"))]
+pub(crate) async fn calls<U: MeetingUser>(
+    user: Authenticated<U>,
+    Query(CallsQuery { before }): Query<CallsQuery>,
+) -> laravel::Result<Json<Vec<crate::PlacedCall>>> {
+    Ok(Json(crate::calls_of(user.member(), before).await?))
+}
+
+/// `POST /calls/seen`: the user saw which calls they missed.
+pub(crate) async fn store_calls_seen<U: MeetingUser>(user: Authenticated<U>) -> laravel::Result<NoContent> {
+    crate::see_missed_calls(user.member()).await?;
+    Ok(NoContent)
+}
+
 /// Whom to find.
 #[laravel::query]
 pub(crate) struct PeopleQuery {

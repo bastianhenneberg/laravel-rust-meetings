@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { type Meeting, type MeetingShelf, type PageProps } from '@/wayfinder/pages';
+import { type Meeting, type PageProps } from '@/wayfinder/pages';
 
 import { meetingsApi } from '../../../vendor/meetings/api';
 import { PlaceCall } from '../../../vendor/meetings/call';
@@ -13,9 +13,8 @@ import { useTranslation } from '../../../vendor/meetings/i18n';
 import { useMeetingEvents } from '../../../vendor/meetings/realtime';
 import { useJoin } from '../../../vendor/meetings/running';
 import { ScheduleMeeting } from '../../../vendor/meetings/schedule';
+import { Shelves } from '../../../vendor/meetings/shelves';
 import { byKey, heldTime, meetingName, plannedTime } from '../../../vendor/meetings/shown';
-
-const SHELVES: MeetingShelf[] = ['open', 'running', 'past'];
 
 /** How many meetings the server sends at a time, as the crate's `PER_PAGE`: a full page may have more after it. */
 const PER_PAGE = 50;
@@ -73,18 +72,7 @@ export default function Index({
                     </div>
                 }
             />
-            <nav aria-label={t('meetings.shelves.label')} className="flex flex-wrap gap-2">
-                {SHELVES.map((each) => (
-                    <Button key={each} asChild variant={each === shelf ? 'secondary' : 'ghost'} size="sm">
-                        <Link
-                            href={each === 'open' ? base : `${base}?shelf=${each}`}
-                            aria-current={each === shelf ? 'page' : undefined}
-                        >
-                            {t(`meetings.shelves.${each}`)}
-                        </Link>
-                    </Button>
-                ))}
-            </nav>
+            <Shelves api={api} current={shelf} />
             {meetings.length === 0 ? (
                 <Empty>
                     <EmptyHeader>
