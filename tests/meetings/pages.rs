@@ -115,12 +115,13 @@ async fn the_calls_name_the_other_one_and_say_which_are_new(app: Application) ->
             json!([{ "member": person(&ada), "name": "Ada", "avatar_url": null }]),
         )
         .equals("more", false)
+        .equals("settings", json!({ "ring_sound": true }))
         .equals("people_url", "http://localhost/meetings/people")
         .equals("base", "http://localhost/meetings")
         .etc();
     let reading = taken(&statements);
 
-    assert!(reading <= 3, "{reading} statements");
+    assert!(reading <= 4, "{reading} statements");
     assert_eq!(
         unseen_missed_calls(grace.member()).await?,
         1,

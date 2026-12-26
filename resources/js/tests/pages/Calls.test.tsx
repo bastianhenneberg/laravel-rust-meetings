@@ -34,7 +34,15 @@ function call(id: number, change: Partial<MeetingPlacedCall> = {}): MeetingPlace
 }
 
 function props(calls: MeetingPlacedCall[], more = false): PageProps<'vendor/meetings/Calls'> {
-    return { me: ada, calls, people, more, people_url: peopleUrl, base } as PageProps<'vendor/meetings/Calls'>;
+    return {
+        me: ada,
+        calls,
+        people,
+        more,
+        settings: { ring_sound: true },
+        people_url: peopleUrl,
+        base,
+    } as PageProps<'vendor/meetings/Calls'>;
 }
 
 describe.each(['de', 'en'])('the calls in %s', (locale) => {

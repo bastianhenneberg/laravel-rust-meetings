@@ -31,6 +31,8 @@ const en = {
     'meetings.toasts.transcript_withdrawn':
         'Consent withdrawn. Nothing you say is written down any more, and your lines in this meeting are deleted.',
     'meetings.toasts.transcript_deleted': 'Transcript deleted.',
+    'meetings.toasts.ringtone_on': 'Calls ring with sound.',
+    'meetings.toasts.ringtone_off': 'Calls ring without sound.',
     'meetings.toasts.refused': ':reason',
 };
 
@@ -69,6 +71,8 @@ const de: Record<ToastKey, string> = {
     'meetings.toasts.transcript_withdrawn':
         'Einwilligung widerrufen. Nichts von dir wird mehr aufgeschrieben, und deine Zeilen in diesem Meeting werden gelöscht.',
     'meetings.toasts.transcript_deleted': 'Mitschrift gelöscht.',
+    'meetings.toasts.ringtone_on': 'Anrufe klingeln mit Ton.',
+    'meetings.toasts.ringtone_off': 'Anrufe klingeln ohne Ton.',
     'meetings.toasts.refused': ':reason',
 };
 

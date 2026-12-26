@@ -71,6 +71,7 @@ mod reports;
 mod restoring;
 mod rows;
 mod sealing;
+mod settings;
 mod storing;
 mod transcribing;
 mod transcripts;
@@ -123,6 +124,7 @@ pub use recordings::{
 pub use refused::{NotNow, Refused};
 pub use restoring::{Erased, Erasure, erase_again};
 pub use rows::{HUDDLE_OR_CALL_HOURS, UNTOUCHED_DAYS};
+pub use settings::{MeetingSettings, change_settings, settings_of};
 pub use storing::{PruneRecordings, RecordingStore, RetentionDays, RetentionInvalid, StoreRecordings};
 pub use transcribing::{
     Language, Segment, Segments, TranscribeTrack, Transcriber, TranscriberError, TranscriptionRequest,
@@ -201,6 +203,8 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             route.get("/calls", meetings::calls::<U>);
             route.post("/calls", meetings::store_call::<U>);
             route.post("/calls/seen", meetings::store_calls_seen::<U>);
+            route.get("/settings", meetings::settings::<U>);
+            route.put("/settings", meetings::update_settings::<U>);
             route
                 .get("/people", meetings::people::<U>)
                 .middleware(Throttle::per_minute(PEOPLE_SEARCHES_PER_MINUTE).bucket("meetings.people"));

@@ -38,6 +38,8 @@
     "Calls a person or an agent; the call rings for 45 seconds.": "Ruft eine Person oder einen Agenten an; der Anruf klingelt 45 Sekunden.",
     "Lists your calls, the newest first: whom you called or who called you, how it went, and which you missed and haven't seen.": "Listet deine Anrufe auf, die neuesten zuerst: wen du angerufen hast oder wer dich, wie es ausging und welche du verpasst und noch nicht gesehen hast.",
     "Notes that you saw which calls you missed, so that they are no longer counted as new.": "Vermerkt, dass du deine verpassten Anrufe gesehen hast; sie zählen dann nicht mehr als neu.",
+    "Shows what you set for yourself in meetings, such as whether a call plays a sound.": "Zeigt, was du für dich in Meetings eingestellt hast, etwa ob ein Anruf klingelt.",
+    "Changes what you set for yourself in meetings, such as whether a call plays a sound.": "Ändert, was du für dich in Meetings eingestellt hast, etwa ob ein Anruf klingelt.",
     "Finds up to twenty people and agents by name whom you may invite or call, with the key to name them, such as p:12.": "Findet bis zu zwanzig Personen und Agenten nach Namen, die du einladen oder anrufen darfst, mit dem Schlüssel, unter dem du sie nennst, etwa p:12.",
     "Accepts or declines a call that rings for the token's holder.": "Nimmt einen Anruf an, der für den Token-Inhaber klingelt, oder lehnt ihn ab.",
     "Invites people and agents to a meeting, as a host.": "Lädt Personen und Agenten in ein Meeting ein, als Leitung.",

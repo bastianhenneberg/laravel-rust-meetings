@@ -12,9 +12,9 @@ type Shelf = MeetingShelf | 'calls';
 export function Shelves({ api, current }: { api: MeetingsApi; current: Shelf }) {
     const { t } = useTranslation();
     const shelves: [Shelf, string][] = [
-        ['open', api.meetingsUrl],
-        ['running', `${api.meetingsUrl}?shelf=running`],
-        ['past', `${api.meetingsUrl}?shelf=past`],
+        ['open', api.base],
+        ['running', `${api.base}?shelf=running`],
+        ['past', `${api.base}?shelf=past`],
         ['calls', api.callsUrl],
     ];
 

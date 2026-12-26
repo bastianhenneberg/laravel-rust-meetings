@@ -28,6 +28,7 @@ mod restoring;
 mod routes;
 mod scene;
 mod scheduling;
+mod settings;
 mod stopping;
 mod sweeping;
 mod transcripts;

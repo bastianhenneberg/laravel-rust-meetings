@@ -12,8 +12,8 @@ use super::transcripts::SearchQuery;
 use crate::kept::RecordedMeeting;
 use crate::media::Media;
 use crate::{
-    KeptRecording, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingRoutesUser, PlacedCall, Present,
-    RecordingId, Shelf, Transcript, TranscriptHit,
+    KeptRecording, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingRoutesUser, MeetingSettings, PlacedCall,
+    Present, RecordingId, Shelf, Transcript, TranscriptHit,
 };
 
 /// `GET /`: the page of the user's meetings on the shelf the query names; as JSON, the meetings alone.
@@ -62,6 +62,7 @@ pub(crate) async fn calls<U: MeetingRoutesUser>(
         people: laravel_rust_chat::profiled(&others).await?,
         more: calls.len() as u64 == crate::PER_PAGE,
         calls,
+        settings: crate::settings_of(me).await?,
         people_url: route!(super::meetings::people::<U>)?,
         base: route!(index::<U>)?,
     }
@@ -351,6 +352,8 @@ struct CallsPage {
     people: Vec<Profiled>,
     /// Whether there are older ones.
     more: bool,
+    /// What the reader set for themselves.
+    settings: MeetingSettings,
     /// Where the page finds people and agents to call.
     people_url: String,
     /// Where the meetings' routes are, which the page's requests start with.

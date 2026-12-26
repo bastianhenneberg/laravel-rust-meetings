@@ -20,10 +20,10 @@ import { RecordIcon } from '../../../vendor/meetings/icons';
 import { Guests, Participants } from '../../../vendor/meetings/people';
 import { meetingOf, useMeetingEvents } from '../../../vendor/meetings/realtime';
 import { answers } from '../../../vendor/meetings/recording';
-import { useRingback } from '../../../vendor/meetings/ringback';
 import { MeetingRoom } from '../../../vendor/meetings/room';
 import { byKey, meetingName, nameOf, useRefusalToast } from '../../../vendor/meetings/shown';
 import { useMeetingSlots } from '../../../vendor/meetings/slots';
+import { useRingback } from '../../../vendor/meetings/tones';
 
 /** Where the first message of a call is written: the call has no chat until then. */
 function FirstMessage({ meetingId, api, onSent }: { meetingId: number; api: MeetingsApi; onSent: () => void }) {

@@ -17,8 +17,8 @@ use crate::messages::{ANSWER_INVALID, CALL_TO_ONESELF, CONTEXT_INCOMPLETE, RECOR
 use crate::refused::invalid;
 use crate::rows::MeetingRow;
 use crate::{
-    Attendee, CallAnswer, Guest, GuestId, Joined, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingUser,
-    NameSearch, NewMeeting, Recording, Records, Shelf, Started,
+    Attendee, CallAnswer, Guest, GuestId, Joined, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingSettings,
+    MeetingUser, NameSearch, NewMeeting, Recording, Records, Shelf, Started,
 };
 
 /// Which meetings of the list: the open ones, the past ones or those that run now, and before which.
@@ -176,6 +176,33 @@ pub(crate) async fn calls<U: MeetingUser>(
 pub(crate) async fn store_calls_seen<U: MeetingUser>(user: Authenticated<U>) -> laravel::Result<NoContent> {
     crate::see_missed_calls(user.member()).await?;
     Ok(NoContent)
+}
+
+/// `GET /settings`: what the user set for themselves.
+pub(crate) async fn settings<U: MeetingUser>(user: Authenticated<U>) -> laravel::Result<Json<MeetingSettings>> {
+    Ok(Json(crate::settings_of(user.member()).await?))
+}
+
+/// What the user sets for themselves.
+#[laravel::input]
+pub(crate) struct SettingsInput {
+    /// Whether a call that rings for them plays a sound.
+    #[validate(required)]
+    ring_sound: bool,
+}
+
+/// `PUT /settings`: changes what the user set for themselves.
+pub(crate) async fn update_settings<U: MeetingUser>(
+    user: Authenticated<U>,
+    request: Request,
+) -> laravel::Result<NoContent> {
+    settings_changed(user.member(), request.parse()?).await?;
+    Ok(NoContent)
+}
+
+pub(crate) async fn settings_changed(member: Member, input: SettingsInput) -> laravel::Result<()> {
+    let settings = MeetingSettings::default().with_ring_sound(input.ring_sound);
+    crate::change_settings(member, settings).await
 }
 
 /// Whom to find.

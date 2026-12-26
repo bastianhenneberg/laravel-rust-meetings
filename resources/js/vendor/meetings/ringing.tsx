@@ -9,6 +9,7 @@ import { useTranslation } from './i18n';
 import { PhoneIcon } from './icons';
 import { type MeetingEvent, meetingOf, useMeetingEvents } from './realtime';
 import { useRefusalToast } from './shown';
+import { useRingtone } from './tones';
 
 /** A call that rings for the reader, and who calls, as the application knows them. */
 export type RingingCall = { meeting: Meeting; caller: ChatProfiled | null };
@@ -58,6 +59,8 @@ export function IncomingCall({
             setRinging(null);
         }
     });
+
+    useRingtone(ringing !== null, api);
 
     useEffect(() => {
         if (!ringing) {

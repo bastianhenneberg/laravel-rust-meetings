@@ -62,6 +62,8 @@ impl Scene {
             ("meeting_call", json!({ "member": grace.member().to_string() })),
             ("meeting_calls_list", json!({})),
             ("meeting_calls_seen", json!({})),
+            ("meeting_settings_update", json!({ "ring_sound": false })),
+            ("meeting_settings_get", json!({})),
             ("meeting_people", json!({ "name": "Gra" })),
             (
                 "meeting_answer",
@@ -154,13 +156,14 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 26);
+    assert_eq!(names(&all).len(), 28);
     assert_eq!(
         names(&read),
         [
             "meetings_list",
             "meeting_get",
             "meeting_calls_list",
+            "meeting_settings_get",
             "meeting_people",
             "meeting_guests_list",
             "meeting_recordings_list",
@@ -685,6 +688,7 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
     let answer = |name: &str| answers.iter().rev().find(|(tool, _)| *tool == name).unwrap().1.clone();
     assert_eq!(answer("meetings_list")["meetings"].as_array().unwrap().len(), 2);
     assert_eq!(answer("meeting_get")["role"], "host");
+    assert_eq!(answer("meeting_settings_get"), json!({ "ring_sound": false }));
     assert_eq!(
         answer("meeting_people"),
         json!({ "people": [{ "key": grace.member().to_string(), "name": "Grace" }] })

@@ -957,6 +957,15 @@ export type MeetingRecords = "sound" | "transcript" | "sound_and_transcript";
 export type MeetingRole = "host" | "member";
 
 /**
+ * What a member set for themselves; until they do, what [`Default`] says.
+ */
+export type MeetingSettings = { 
+/**
+ * Whether a call that rings for them plays a sound.
+ */
+ring_sound: boolean, };
+
+/**
  * Which of a member's meetings a list shows.
  */
 export type MeetingShelf = "open" | "past" | "running";
@@ -1109,6 +1118,8 @@ export type VendorMeetingsCalls = {
     people: Array<ChatProfiled>;
     /** Whether there are older ones. */
     more: boolean;
+    /** What the reader set for themselves. */
+    settings: MeetingSettings;
     /** Where the page finds people and agents to call. */
     people_url: string;
     /** Where the meetings' routes are, which the page's requests start with. */

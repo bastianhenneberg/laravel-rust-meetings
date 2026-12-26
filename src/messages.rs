@@ -94,6 +94,12 @@ pub const TOOL_MEETING_CALLS_LIST: &str = "Lists your calls, the newest first: w
 /// The description of the MCP tool `meeting_calls_seen`.
 pub const TOOL_MEETING_CALLS_SEEN: &str =
     "Notes that you saw which calls you missed, so that they are no longer counted as new.";
+/// The description of the MCP tool `meeting_settings_get`.
+pub const TOOL_MEETING_SETTINGS_GET: &str =
+    "Shows what you set for yourself in meetings, such as whether a call plays a sound.";
+/// The description of the MCP tool `meeting_settings_update`.
+pub const TOOL_MEETING_SETTINGS_UPDATE: &str =
+    "Changes what you set for yourself in meetings, such as whether a call plays a sound.";
 /// The description of the MCP tool `meeting_people`.
 pub const TOOL_MEETING_PEOPLE: &str = "Finds up to twenty people and agents by name whom you may invite or call, with the key to name them, such as p:12.";
 /// The description of the MCP tool `meeting_answer`.

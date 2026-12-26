@@ -11,11 +11,20 @@ import { PlaceCall, useCalling } from '../../../vendor/meetings/call';
 import { PageHeader } from '../../../vendor/meetings/frame';
 import { useTranslation } from '../../../vendor/meetings/i18n';
 import { useMeetingEvents } from '../../../vendor/meetings/realtime';
+import { RingtoneSetting } from '../../../vendor/meetings/settings';
 import { Shelves } from '../../../vendor/meetings/shelves';
 import { byKey, nameOf, shownTime, useRefusalToast } from '../../../vendor/meetings/shown';
 
 /** The reader's calls, the newest first, fifty at a time; those they missed are new until they opened this page. */
-export default function Calls({ me, calls, people, more, people_url, base }: PageProps<'vendor/meetings/Calls'>) {
+export default function Calls({
+    me,
+    calls,
+    people,
+    more,
+    settings,
+    people_url,
+    base,
+}: PageProps<'vendor/meetings/Calls'>) {
     const { t, locale } = useTranslation();
     const api = useMemo(() => meetingsApi(base), [base]);
     const names = useMemo(() => byKey(people), [people]);
@@ -47,9 +56,12 @@ export default function Calls({ me, calls, people, more, people_url, base }: Pag
                 title={t('meetings.calls.title')}
                 description={t('meetings.calls.description')}
                 actions={
-                    <Button type="button" variant="outline" onClick={() => setCalling(true)}>
-                        {t('meetings.call.open')}
-                    </Button>
+                    <>
+                        <RingtoneSetting base={base} settings={settings} />
+                        <Button type="button" variant="outline" onClick={() => setCalling(true)}>
+                            {t('meetings.call.open')}
+                        </Button>
+                    </>
                 }
             />
             <Shelves api={api} current="calls" />

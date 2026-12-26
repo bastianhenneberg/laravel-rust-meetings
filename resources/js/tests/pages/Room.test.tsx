@@ -25,6 +25,7 @@ import {
     toasts,
     visits,
 } from '../meetings';
+import { FakeAudioContext, playsSound } from '../sound';
 
 vi.mock('livekit-client', async () => (await import('../livekit')).livekit);
 
@@ -50,38 +51,6 @@ function call(state: MeetingCallState) {
             { ...participant(ada, 'host'), call_state: 'accepted' },
             { ...participant(grace, 'member'), call_state: state },
         ],
-    });
-}
-
-/** Web Audio as far as the ringback uses it, keeping every context it made. */
-class FakeAudioContext {
-    static made: FakeAudioContext[] = [];
-    readonly currentTime = 0;
-    readonly destination = {};
-    readonly close = vi.fn(async () => undefined);
-    readonly volume = { gain: { value: 0, setValueAtTime: vi.fn() }, connect: vi.fn() };
-
-    constructor() {
-        FakeAudioContext.made.push(this);
-    }
-
-    createGain() {
-        return this.volume;
-    }
-
-    createOscillator() {
-        return { frequency: { value: 0 }, connect: vi.fn(), start: vi.fn() };
-    }
-}
-
-/** A browser that plays sound, once the reader acted on the page when `active`. */
-function playsSound(active: boolean) {
-    FakeAudioContext.made = [];
-    vi.stubGlobal('AudioContext', FakeAudioContext);
-    Object.defineProperty(navigator, 'userActivation', { value: { hasBeenActive: active }, configurable: true });
-    onTestFinished(() => {
-        vi.unstubAllGlobals();
-        Reflect.deleteProperty(navigator, 'userActivation');
     });
 }
 

@@ -54,7 +54,7 @@ impl ForgetMember {
 #[job(name = "meetings.forget_member", tries = 5, backoff = [5.seconds(), 30.seconds(), 2.minutes()])]
 impl ForgetMember {
     async fn handle(self) -> laravel::Result<()> {
-        let mut result = Ok(());
+        let mut result = crate::settings::forget(self.member).await;
         let mut abandoned_records = false;
         for id in meetings_with(self.member).await? {
             let withdrawn = withdraw_in(id, self.member).await;
