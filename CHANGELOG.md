@@ -18,6 +18,11 @@ laravel-rust-chat to 0.9. The meetings' code stays the same.
 
 - Built on laravel-rust-mcp-access 0.15, laravel-rust-chat 0.9 and laravel-rust-support 0.2.1.
 
+### Documentation
+
+- `mcp::tools` names the three tools an agent at an MCP entrance can't use: `meeting_consent_give`,
+  `meeting_join_token` and `meeting_guest_admit`.
+
 ## 0.11.0 – 2026-12-25
 
 The tools run on laravel-rust-mcp-access 0.14, whose entrances let in agents the application checks itself, and on

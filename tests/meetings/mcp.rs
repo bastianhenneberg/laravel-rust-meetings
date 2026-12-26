@@ -387,6 +387,12 @@ async fn an_entrances_agent_does_not_let_itself_in_as_a_guest_but_turns_guests_a
     let admitted = call_as_agent(&app, &agent, "meeting_guest_admit", guest.clone()).await;
 
     assert_eq!(admitted["result"]["content"][0]["text"], json!(ONLY_THE_PERSON));
+    let logged: Option<String> = laravel::db::table("mcp_actions")
+        .filter(laravel::db::col("agent_principal").eq("assistant"))
+        .filter(laravel::db::col("tool").eq("meeting_guest_admit"))
+        .value("outcome")
+        .await?;
+    assert_eq!(logged.as_deref(), Some("denied"));
     let token = path_of(arrived["token_url"].as_str().unwrap());
     app.post(&token).await.assert_status(409);
     done(&app, &self::token(&ada).await?, "meeting_guest_admit", guest).await;

@@ -89,6 +89,10 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_transcript_read` | | reads the transcripts of a meeting the holder may read |
 /// | `meeting_transcript_delete` | | deletes a transcript with all its lines, as a host |
 ///
+/// An agent at one of the application's MCP entrances (`McpEntrance`) acts for its person, but three tools stay closed
+/// to it and answer [`ONLY_THE_PERSON`]: `meeting_consent_give`, `meeting_join_token` and `meeting_guest_admit`. Only
+/// the person gives their consent, joins under their name, or lets a guest in.
+///
 /// ```ignore
 /// let tools = laravel_rust_meetings::mcp::tools::<User>(Area::Meetings);
 /// ```
