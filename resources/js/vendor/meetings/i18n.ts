@@ -150,7 +150,7 @@ const en = {
     'meetings.room.send': 'Send',
     'meetings.room.failed': 'Could not join the room.',
     'meetings.room.blocked':
-        "The media server answered, but sound and picture didn't get through to it. In another network it may work.",
+        "Sound and picture don't get through to the media server. This network probably only lets web pages through. In another network, such as your phone's, it may work.",
     'meetings.room.retry': 'Try again',
     'meetings.room.lost': 'The connection broke off.',
     'meetings.room.reconnect': 'Reconnect',
@@ -477,7 +477,7 @@ const de: Record<MessageKey, string> = {
     'meetings.room.send': 'Senden',
     'meetings.room.failed': 'Der Raum ließ sich nicht betreten.',
     'meetings.room.blocked':
-        'Der Medienserver hat geantwortet, aber Ton und Bild kamen nicht zu ihm durch. In einem anderen Netz kann es klappen.',
+        'Ton und Bild kommen nicht zum Medienserver durch. Vermutlich lässt dieses Netz nur Web-Seiten zu. In einem anderen Netz, etwa über das Handy, kann es klappen.',
     'meetings.room.retry': 'Nochmal versuchen',
     'meetings.room.lost': 'Die Verbindung ist abgebrochen.',
     'meetings.room.reconnect': 'Neu verbinden',

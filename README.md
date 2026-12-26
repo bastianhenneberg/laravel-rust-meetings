@@ -317,6 +317,11 @@ room:
   auto_create: false
 ```
 
+The browsers send sound and picture to LiveKit themselves, over UDP: open its range of ports, 50000 to 60000 unless the
+configuration names another. Where a network blocks UDP, they fall back to TCP on port 7881 (`rtc.tcp_port`), and
+LiveKit's own TURN server on port 5349 (`turn.tls_port`) carries them over TLS. Who sits in a network that lets only web
+pages through reaches none of the three: the room says so, and that another network may work.
+
 With `auto_create: false`, LiveKit opens only the rooms the package opens, so a token kept from before doesn't open the
 room of a meeting that ended. A webhook passes only with a token of that key, neither expired nor early, whose claim
 `sha256` is the SHA-256 of the body it came with; anything else answers `401` and changes nothing. A report comes once
