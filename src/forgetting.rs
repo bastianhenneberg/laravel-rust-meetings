@@ -4,12 +4,12 @@ use laravel::db::{self, col, values};
 use laravel::queue::{self, Queueable, job};
 use laravel_rust_chat::Member;
 
-use crate::attending::{Ending, end_now, hosts_of, members_of, participant, take_out};
+use crate::attending::{Ending, end_now, hosts_of, leaves_nobody_to_call, members_of, participant, take_out};
 use crate::consents;
 use crate::events::{HostReplaced, MeetingDeleted};
 use crate::locking::{ATTEMPTS, locked_if_there};
 use crate::rows::{MeetingRow, is_member};
-use crate::{MeetingId, MeetingKind, PruneMeetings, PruneRecordings, PruneTranscripts, Role};
+use crate::{MeetingId, PruneMeetings, PruneRecordings, PruneTranscripts, Role};
 
 /// Forgets a member whose account the application deleted, in every meeting: for wherever it deletes one, in the same
 /// transaction.
@@ -134,7 +134,7 @@ async fn leave(id: MeetingId, member: Member) -> laravel::Result<Left> {
 async fn go_on_without(meeting: &MeetingRow, gone: Member) -> laravel::Result<Left> {
     let left = members_of(meeting.id).await?;
     if meeting.ended_at.is_none() {
-        if left.is_empty() || (meeting.kind == MeetingKind::Call && left.len() == 1) {
+        if left.is_empty() || leaves_nobody_to_call(meeting, &left) {
             end_now(meeting, Ending::By(gone)).await?;
         } else if hosts_of(meeting.id).await?.is_empty() {
             let person = left.iter().find(|member| matches!(member, Member::Person(_)));

@@ -198,7 +198,7 @@ pub async fn invite(id: MeetingId, by: &impl MeetingAccount, members: &[Member])
 }
 
 /// Takes `member` out of the meeting `id`, as `by`: a host takes out anyone, a participant leaves. The media server
-/// takes them out of the room, too.
+/// takes them out of the room, too. A call that leaves one person alone in it ends, also while it rings.
 ///
 /// # Errors
 ///
@@ -233,9 +233,17 @@ pub async fn remove(id: MeetingId, by: &impl MeetingAccount, member: Member) -> 
         {
             crate::conversation::removed(conversation, by_member, member).await?;
         }
+        if meeting.ended_at.is_none() && leaves_nobody_to_call(&meeting, &members_of(id).await?) {
+            end_now(&meeting, Ending::By(by_member)).await?;
+        }
         Ok(())
     }))
     .await
+}
+
+/// Whether `meeting` is a call in which `left`, who still take part in it, have nobody to talk to.
+pub(crate) fn leaves_nobody_to_call(meeting: &MeetingRow, left: &[Member]) -> bool {
+    meeting.kind == MeetingKind::Call && left.len() <= 1
 }
 
 /// Takes the participant `removed` out of `meeting`, whose row the caller locked, and out of its room.

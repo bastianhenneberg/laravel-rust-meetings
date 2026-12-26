@@ -175,6 +175,38 @@ async fn declining_ends_the_call_and_keeps_the_callee_out(_app: Application) -> 
 }
 
 #[laravel::test(app = web::create_app)]
+async fn leaving_a_call_or_being_taken_out_of_it_ends_it_for_the_one_left(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let left = call(ada.member(), grace.member()).await?;
+    let taken_out = call(ada.member(), grace.member()).await?;
+    let accepted = call(ada.member(), grace.member()).await?;
+    answer_call(accepted.id, grace.member(), CallAnswer::Accept).await?;
+
+    for (id, by) in [(left.id, &grace), (taken_out.id, &ada), (accepted.id, &grace)] {
+        send(
+            &app,
+            "DELETE",
+            &format!("/meetings/{id}/participants/p:{}", grace.id),
+            Some(by),
+            None,
+        )
+        .await
+        .assert_no_content();
+
+        assert!(meeting_column::<Timestamp>(id, "ended_at").await?.is_some());
+        let callers_channel = format!("private-meetings.members.person.{}", ada.id);
+        broadcasts.assert_broadcasted_where::<MeetingEnded>(|event| {
+            event.payload["meeting_id"] == id.get() && event.channels == [callers_channel.clone()]
+        });
+    }
+    queue.assert_pushed_where::<TellMediaServer>(|job| job.job().closes());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
 async fn a_page_that_opens_while_a_call_rings_learns_of_it_until_it_is_answered_or_rang_out(
     app: Application,
 ) -> laravel::Result<()> {

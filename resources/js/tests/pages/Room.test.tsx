@@ -749,6 +749,45 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(visited).toHaveBeenCalledWith(`${base}/5`);
     });
 
+    it('hangs up a call that rings when the caller leaves before their own connection stands', async () => {
+        inLocale(locale);
+        const asked = serve((request) =>
+            request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 204 },
+        );
+        const visited = visits();
+        FakeRoom.failNextConnect = true;
+        render(<Room {...props({ present: call('ringing') })} />);
+        await screen.findByText(text(locale, 'meetings.room.failed'));
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.leave') }));
+
+        await waitFor(() => expect(visited).toHaveBeenCalledWith(`${base}/5`));
+        expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/end`, data: undefined });
+    });
+
+    it('keeps the caller in the room when hanging up fails, and says why', async () => {
+        inLocale(locale);
+        serve((request) => (request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 500 }));
+        const visited = visits();
+        visited.mockClear();
+        render(<Room {...props({ present: call('ringing') })} />);
+        await connected();
+
+        await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.leave') }));
+
+        await waitFor(() =>
+            expect(toasts()).toHaveBeenCalledWith('toast', {
+                type: 'error',
+                message: 'meetings.toasts.refused',
+                replace: { reason: text(locale, 'meetings.errors.unknown') },
+            }),
+        );
+        expect(FakeRoom.last.disconnect).not.toHaveBeenCalled();
+        expect(visited).not.toHaveBeenCalled();
+        expect(sessionStorage.getItem('meetings.hung_up')).toBeNull();
+        expect(screen.getByText(text(locale, 'meetings.room.ringing', { name: 'Grace Hopper' }))).toBeTruthy();
+    });
+
     it('only leaves a call once the one called came in, before the page heard that they answered', async () => {
         inLocale(locale);
         const asked = serve((request) =>

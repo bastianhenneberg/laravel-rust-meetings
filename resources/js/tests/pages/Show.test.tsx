@@ -253,6 +253,19 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
         expect(screen.queryByText(text(locale, 'meetings.call.missed', { name: 'Grace Hopper' }))).toBeNull();
     });
 
+    it.each<['declined' | 'missed', string, 'meetings.call.declined' | 'meetings.call.missed']>([
+        ['missed', '4', 'meetings.call.missed'],
+        ['declined', '5', 'meetings.call.declined'],
+    ])('says the call was %s to who hung up call %s', (state, hungUp, said) => {
+        inLocale(locale);
+        serve();
+        sessionStorage.setItem('meetings.hung_up', hungUp);
+        render(<Show {...props({ present: endedCall(state) })} />);
+
+        expect(screen.getByRole('region', { name: text(locale, said, { name: 'Grace Hopper' }) })).toBeTruthy();
+        expect(screen.queryByText(text(locale, 'meetings.call.hung_up', { name: 'Grace Hopper' }))).toBeNull();
+    });
+
     it('offers no call again to who was called, nor after a call that was answered', () => {
         inLocale(locale);
         serve();

@@ -225,8 +225,8 @@ function useSpeaker(room: Room): Participant {
  * the guests a host could let in, who are shown above the videos until the people beside them are. Who may not share
  * a screen, as a guest, gets no button for it: `sharesScreens` is false. `consents` ask the reader whether they may
  * be recorded, and whether their words may be written down, while the room's recording keeps either. `calling` stands
- * where the room says that the reader is alone, and goes once anyone else comes in; while it stands, leaving runs
- * `onHangUp` in place of `onLeft`, and the host's actions wait.
+ * where the room says that the reader is alone, and goes for good once anyone else comes in. Until someone does, leaving
+ * runs `onHangUp` in place of `onLeft`, also before the reader's own connection stands, and the host's actions wait.
  */
 export function MeetingRoom({
     title,
@@ -256,7 +256,13 @@ export function MeetingRoom({
     const { t } = useTranslation();
     const { room, connection, retry, refresh, leave } = useLiveRoom(join, onLeft);
     const alone = connection === 'connected' && room.remoteParticipants.size === 0;
-    const ringing = alone && Boolean(calling);
+    // Whom the call rings for came in once anyone did, whatever `calling` still says; until then it rings, also while
+    // the reader's own connection isn't there yet or failed.
+    const met = useRef(false);
+    if (room.remoteParticipants.size > 0) {
+        met.current = true;
+    }
+    const ringing = Boolean(calling) && !met.current;
     const signals = useSignals(room);
     const speaker = useSpeaker(room);
     useScreenAwake(connection === 'connected');
@@ -368,7 +374,9 @@ export function MeetingRoom({
                         />
                     )}
                     {alone &&
-                        (calling || (
+                        (ringing ? (
+                            calling
+                        ) : (
                             <p className="mt-3 text-center text-sm text-muted-foreground">{t('meetings.room.alone')}</p>
                         ))}
                     <Sounds participants={[...room.remoteParticipants.values()]} />
@@ -551,7 +559,12 @@ export function MeetingRoom({
                         type="button"
                         variant="destructive"
                         onClick={() => {
-                            void leave().then(ringing && onHangUp ? onHangUp : onLeft);
+                            // Hanging up may fail, and then the reader is still in the room; its end closes the room.
+                            if (ringing && onHangUp) {
+                                onHangUp();
+                            } else {
+                                void leave().then(onLeft);
+                            }
                         }}
                     >
                         <PhoneIcon hangUp />
