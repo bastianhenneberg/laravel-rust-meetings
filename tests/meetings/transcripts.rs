@@ -253,8 +253,13 @@ async fn the_lines_of_everyone_who_consented_read_as_one_conversation(app: Appli
     );
     let ready: Option<Timestamp> = db::table("meeting_transcripts").value("ready_at").await?;
     assert!(ready.is_some());
+    // Lin takes part, but never came into the room.
+    let Scene { ada, grace, alan, .. } = &written.scene;
     events.assert_dispatched_where::<TranscriptReady>(|ready| {
-        ready.transcript_id == written.transcript && ready.missing_parts == 0
+        ready.transcript_id == written.transcript
+            && ready.title.as_deref() == Some("Review")
+            && ready.missing_parts == 0
+            && ready.recipients == [ada.member(), grace.member(), alan.member()]
     });
     events.assert_dispatched_where::<RecordingStarted>(|started| started.records == Records::SoundAndTranscript);
     // Grace's sound was recorded for the transcript alone: it is in no mix and goes once written down.
@@ -839,6 +844,23 @@ async fn withdrawing_the_last_track_that_waits_makes_the_transcript_ready(app: A
     });
     let shown = laravel_rust_meetings::transcripts_of(written.scene.id, &written.scene.ada).await?;
     assert_eq!((shown[0].waiting_parts, shown[0].missing_parts), (0, 0));
+    Ok(())
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn who_was_taken_out_of_the_meeting_hears_nothing_of_its_transcript(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let written = Written::new(&app, Heard::Says(ADA_SAYS.to_vec()), Heard::Says(GRACE_SAYS.to_vec())).await?;
+    let Scene {
+        id, ada, grace, alan, ..
+    } = &written.scene;
+    laravel_rust_meetings::remove(*id, ada, alan.member()).await?;
+
+    written.transcribes(&app).await.assert_succeeded();
+
+    events.assert_dispatched_where::<TranscriptReady>(|ready| ready.recipients == [ada.member(), grace.member()]);
     Ok(())
 }
 

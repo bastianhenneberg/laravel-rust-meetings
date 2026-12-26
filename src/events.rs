@@ -363,6 +363,25 @@ impl Broadcast for MissedCallsSeen {
     }
 }
 
+/// Every track of a transcript was written down or given up: it can be read in full.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct TranscriptReady {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// The meeting's title, if it has one.
+    pub title: Option<String>,
+    /// The transcript.
+    pub transcript_id: TranscriptId,
+    /// How many tracks couldn't be written down.
+    pub missing_parts: i32,
+    /// Who hears of it: the meeting's hosts, and who was in the room and still takes part. Who may read it only
+    /// because they manage recordings or moderate does not, or they would hear of every transcript.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
 macro_rules! heard_by_their_recipients {
     ($($event:ty),*) => {
         $(
@@ -388,7 +407,8 @@ heard_by_their_recipients!(
     RecordingStarted,
     RecordingEnded,
     RecordingUnavailable,
-    RecordingResumed
+    RecordingResumed,
+    TranscriptReady
 );
 
 /// The own channel of `member`.
@@ -399,18 +419,6 @@ pub(crate) fn member_channel(member: Member) -> laravel::Result<Channel> {
         MemberKind::Agent => "agent",
     };
     Channel::private(format!("meetings.members.{kind}.{id}"))
-}
-
-/// Every track of a transcript was written down or given up: it can be read in full, for the application's log.
-#[derive(Clone, Copy, Debug, Event)]
-#[non_exhaustive]
-pub struct TranscriptReady {
-    /// The meeting.
-    pub meeting_id: MeetingId,
-    /// The transcript.
-    pub transcript_id: TranscriptId,
-    /// How many tracks couldn't be written down.
-    pub missing_parts: i32,
 }
 
 /// The track of an attendee couldn't be written down, such as because its sound couldn't be read, for the

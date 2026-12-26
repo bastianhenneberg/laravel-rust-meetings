@@ -33,6 +33,7 @@ const PAGES: Pages = laravel_rust_support::pages![
     "vendor/meetings/icons.tsx",
     "vendor/meetings/kept.tsx",
     "vendor/meetings/people.tsx",
+    "vendor/meetings/ready.tsx",
     "vendor/meetings/realtime.ts",
     "vendor/meetings/recording.tsx",
     "vendor/meetings/ringing.tsx",

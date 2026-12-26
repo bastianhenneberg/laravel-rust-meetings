@@ -20,10 +20,11 @@ use crate::events::{TranscriptAccessed, TranscriptDeleted, TranscriptLinesDelete
 use crate::expiring::abandoned;
 use crate::kept::{Reach, reach};
 use crate::locking::{ATTEMPTS, locked, locked_if_there, now};
+use crate::meeting::Role;
 use crate::messages::{ONLY_HOSTS, QUERY_TOO_LONG, TRANSCRIPT_RUNNING};
 use crate::recordings::RecordingId;
 use crate::refused::{invalid, not_now, refused};
-use crate::rows::{MemberKind, columns_of};
+use crate::rows::{MemberKind, ParticipantRow, columns_of, member_from};
 use crate::storing::RetentionDays;
 use crate::transcribing::TranscriptState;
 use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId};
@@ -224,11 +225,43 @@ pub(crate) async fn settle(id: MeetingId, recording: RecordingId) -> laravel::Re
         .await?;
     TranscriptReady {
         meeting_id: id,
+        title: db::table("meetings").filter(col("id").eq(id)).value("title").await?,
         transcript_id: transcript.id,
         missing_parts: transcript.missing_parts,
+        recipients: told_of(id, transcript.id).await?,
     }
     .dispatch()
     .await
+}
+
+/// Who hears that `transcript` of the meeting `id` is ready: its hosts, and who was in the room and still takes part.
+async fn told_of(id: MeetingId, transcript: TranscriptId) -> laravel::Result<Vec<Member>> {
+    let read_it: Vec<ReaderRow> = db::table("meeting_transcript_readers")
+        .select(["member_kind", "member_id"])
+        .filter(col("transcript_id").eq(transcript))
+        .get()
+        .await?;
+    let participants: Vec<ParticipantRow> = db::table("meeting_participants")
+        .filter(col("meeting_id").eq(id))
+        .order_by(col("id").asc())
+        .get()
+        .await?;
+    Ok(participants
+        .iter()
+        .filter(|own| {
+            own.role == Role::Host
+                || read_it
+                    .iter()
+                    .any(|reader| member_from(reader.member_kind, reader.member_id) == own.member())
+        })
+        .map(ParticipantRow::member)
+        .collect())
+}
+
+#[derive(FromRow)]
+struct ReaderRow {
+    member_kind: MemberKind,
+    member_id: i64,
 }
 
 /// Takes back that the transcript of `recording` is ready: a part of it waits to be written down again.
