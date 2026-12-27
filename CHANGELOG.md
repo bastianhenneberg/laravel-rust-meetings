@@ -14,8 +14,8 @@ missed ones. Who was in a meeting hears that its transcript is ready, and German
 1. Raise laravel-rust-chat to 0.10 and laravel-rust-mcp-access to 0.15.2 in the same step, as their upgrade notes
    describe, and run `laravel migrate`: it adds `is_unseen` to `meeting_participants` and the table
    `meeting_member_settings`. Calls missed before count as seen.
-2. Run `npx shadcn@latest add sonner switch`, unless the application has both, and show sonner's `<Toaster />` in its
-   layout. `laravel meetings:ui` writes nothing while `package.json` doesn't name sonner or the switch is missing.
+2. Run `npx shadcn@latest add sonner switch avatar`, unless the application has them, and show sonner's `<Toaster />` in
+   its layout. `laravel meetings:ui` writes nothing while `package.json` doesn't name sonner or the switch is missing.
 3. Run `laravel meetings:ui`. It adds `Calls.tsx`, `ready.tsx`, `settings.tsx`, `shelves.tsx` and `tones.ts` and takes
    `ringback.ts` away.
 4. `TranscriptReady` is broadcast now, holds the meeting's title and its recipients, and is no longer `Copy`: a listener
