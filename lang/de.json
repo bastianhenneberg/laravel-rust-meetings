@@ -46,6 +46,7 @@
     "Writes in a meeting's chat, as a participant; a call's first message opens its chat.": "Schreibt in den Chat eines Meetings, als Teilnehmende; die erste Nachricht eines Anrufs eröffnet seinen Chat.",
     "Takes a participant out of a meeting, as a host, or leaves it.": "Nimmt jemanden aus einem Meeting heraus, als Leitung, oder verlässt es.",
     "Gives the media server's address and a token, valid for a minute, to join a meeting the holder takes part in.": "Gibt die Adresse des Medienservers und ein Token, eine Minute gültig, um einem Meeting beizutreten, an dem der Inhaber teilnimmt.",
+    "Hangs up a call the holder takes part in: a call between two ends for both, one with more people goes on.": "Legt einen Anruf auf, an dem der Inhaber teilnimmt: Ein Anruf zu zweit endet für beide, einer mit mehr Personen läuft weiter.",
     "Ends a meeting for everyone, as a host.": "Beendet ein Meeting für alle, als Leitung.",
     "Gives a signed link that lets guests ask to join a meeting, as a host.": "Gibt einen signierten Link, mit dem Gäste um Einlass in ein Meeting bitten, als Leitung.",
     "Lists the guests of a meeting and whether they wait, were let in or turned away, as a host.": "Listet die Gäste eines Meetings und ob sie warten, hereingelassen oder abgewiesen wurden, als Leitung.",

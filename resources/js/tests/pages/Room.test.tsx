@@ -135,12 +135,13 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
 
     it('goes back to the meeting when the reader leaves, or the media server lets them go', async () => {
         inLocale(locale);
-        serve(() => ({ status: 200, body: joined }));
+        const asked = serve(() => ({ status: 200, body: joined }));
         render(<Room {...props()} />);
         await connected();
 
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.leave') }));
         expect(visits()).toHaveBeenCalledWith(`${base}/5`);
+        expect(asked.map((request) => request.url)).toEqual([`${base}/5/token`]);
 
         visits().mockClear();
         render(<Room {...props()} />);
@@ -757,21 +758,77 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
         expect(screen.getByText(text(locale, 'meetings.room.ringing', { name: 'Grace Hopper' }))).toBeTruthy();
     });
 
-    it('only leaves a call once the one called came in, before the page heard that they answered', async () => {
-        inLocale(locale);
-        const asked = serve((request) =>
-            request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 204 },
-        );
-        const visited = visits();
-        render(<Room {...props({ present: call('ringing') })} />);
-        await connected();
-        act(() => FakeRoom.last.arrive('p:2'));
+    it.each([true, false])(
+        'hangs up an answered call as the reader leaves, and says that it ended only if it did: %s',
+        async (ended) => {
+            inLocale(locale);
+            const asked = serve((request) => ({
+                status: 200,
+                body: request.url.endsWith('/token') ? joined : { ended },
+            }));
+            const visited = visits();
+            // The page didn't hear yet that they answered.
+            render(<Room {...props({ present: call('ringing') })} />);
+            await connected();
+            act(() => FakeRoom.last.arrive('p:2'));
 
-        expect(screen.getByRole('button', { name: text(locale, 'meetings.show.end') })).toBeTruthy();
+            expect(screen.getByRole('button', { name: text(locale, 'meetings.show.end') })).toBeTruthy();
+            await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.leave') }));
+
+            await waitFor(() => expect(visited).toHaveBeenCalledWith(`${base}/5`));
+            expect(FakeRoom.last.disconnect).toHaveBeenCalled();
+            expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/hang-up`, data: undefined });
+            expect(toasts().mock.calls).toEqual(
+                ended ? [['toast', { type: 'success', message: 'meetings.toasts.call_ended', replace: {} }]] : [],
+            );
+        },
+    );
+
+    it('lets the reader out of an answered call even when hanging up fails, and says why', async () => {
+        inLocale(locale);
+        serve((request) => (request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 500 }));
+        const visited = visits();
+        render(<Room {...props({ present: call('accepted') })} />);
+        await connected();
+
         await userEvent.click(screen.getByRole('button', { name: text(locale, 'meetings.room.leave') }));
 
         await waitFor(() => expect(visited).toHaveBeenCalledWith(`${base}/5`));
-        expect(asked.some((request) => request.url.endsWith('/end'))).toBe(false);
+        expect(FakeRoom.last.disconnect).toHaveBeenCalled();
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'error',
+            message: 'meetings.toasts.refused',
+            replace: { reason: text(locale, 'meetings.errors.unknown') },
+        });
+    });
+
+    it('hangs up nothing when the media server lets the reader go, as for a second tab', async () => {
+        inLocale(locale);
+        const asked = serve(() => ({ status: 200, body: joined }));
+        const visited = visits();
+        render(<Room {...props({ present: call('accepted') })} />);
+        await connected();
+
+        act(() => FakeRoom.last.emit('disconnected', DisconnectReason.DUPLICATE_IDENTITY));
+
+        expect(visited).toHaveBeenCalledWith(`${base}/5`);
+        expect(asked.some((request) => request.url.endsWith('/hang-up'))).toBe(false);
+    });
+
+    it.each([
+        [grace, 'meetings.toasts.call_ended_by', { name: 'Grace Hopper' }],
+        [null, 'meetings.toasts.call_ended', {}],
+    ] as const)('says who ended the call, and leads to its page', async (by, message, replace) => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        const visited = visits();
+        render(<Room {...props({ present: call('accepted') })} />);
+        await connected();
+
+        await hear('MeetingEnded', { meeting_id: 5, by });
+
+        expect(toasts().mock.calls).toEqual([['toast', { type: 'success', message, replace }]]);
+        expect(visited).toHaveBeenCalledWith(`${base}/5`);
     });
 
     it('falls silent and says no more that it rings once the call is answered', async () => {

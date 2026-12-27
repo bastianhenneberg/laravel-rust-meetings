@@ -114,6 +114,9 @@ pub const TOOL_MEETING_REMOVE: &str = "Takes a participant out of a meeting, as 
 /// The description of the MCP tool `meeting_join_token`.
 pub const TOOL_MEETING_JOIN_TOKEN: &str =
     "Gives the media server's address and a token, valid for a minute, to join a meeting the holder takes part in.";
+/// The description of the MCP tool `meeting_hang_up`.
+pub const TOOL_MEETING_HANG_UP: &str =
+    "Hangs up a call the holder takes part in: a call between two ends for both, one with more people goes on.";
 /// The description of the MCP tool `meeting_end`.
 pub const TOOL_MEETING_END: &str = "Ends a meeting for everyone, as a host.";
 /// The description of the MCP tool `meeting_guest_link`.

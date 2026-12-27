@@ -12,6 +12,9 @@ export type MeetingStarted = { meeting: Meeting; is_new: boolean };
 /** `POST /{meeting}/participants`: who was invited now. */
 export type MeetingInvitedNow = { invited: ChatMember[] };
 
+/** `POST /{meeting}/hang-up`: whether the call is over; it goes on where more than two take part. */
+export type MeetingHungUp = { ended: boolean };
+
 /** `POST /{meeting}/guest-link`: the signed link, and when it runs out. */
 export type MeetingGuestLink = { url: string; expires_at: string };
 

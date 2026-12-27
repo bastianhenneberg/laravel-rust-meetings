@@ -496,6 +496,10 @@ async fn the_answers_the_pages_read_are_declared_as_they_are_sent(app: Applicati
             .await,
         ),
         (
+            "MeetingHungUp",
+            call("POST", format!("/meetings/{id}/hang-up"), None).await,
+        ),
+        (
             "MeetingGuestLink",
             call("POST", format!("/meetings/{id}/guest-link"), Some(json!({}))).await,
         ),

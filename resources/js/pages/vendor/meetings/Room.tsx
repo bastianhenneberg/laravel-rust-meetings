@@ -11,7 +11,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { type MeetingRecords, type PageProps } from '@/wayfinder/pages';
+import { type ChatMember, type MeetingRecords, type PageProps } from '@/wayfinder/pages';
 
 import { type MeetingsApi, meetingsApi, memberKey, toast } from '../../../vendor/meetings/api';
 import { rememberHangUp } from '../../../vendor/meetings/call';
@@ -245,6 +245,16 @@ export default function Room({
         router.visit(api.meetingUrl(meeting.id));
     };
 
+    const tellEnd = (by: ChatMember | null) => {
+        if (meeting.kind !== 'call') {
+            toast('success', 'meetings.toasts.ended_by_host');
+        } else if (by) {
+            toast('success', 'meetings.toasts.call_ended_by', { name: names[memberKey(by)] ?? t('meetings.someone') });
+        } else {
+            toast('success', 'meetings.toasts.call_ended');
+        }
+    };
+
     useMeetingEvents(me, (event) => {
         if (meetingOf(event) !== meeting.id || leaving.current) {
             return;
@@ -255,7 +265,7 @@ export default function Room({
                 return;
             }
             if (!toldUnanswered.current) {
-                toast('success', 'meetings.toasts.ended_by_host');
+                tellEnd(event.payload.by);
             }
             toMeeting();
             return;
@@ -318,6 +328,19 @@ export default function Room({
     };
     // Leaving a call that still rings hangs it up: nobody would be left in it to answer.
     const hangUp = () => void end('meetings.toasts.call_ended', () => rememberHangUp(meeting.id));
+    // Leaving a call between two ends it for both. The server knows how many take part; the reader is out of the room
+    // before it answers, so that nobody hears them any more, even if it doesn't.
+    const leaveCall = async () => {
+        try {
+            const { ended } = await api.hangUp(meeting.id);
+            if (ended && !leaving.current) {
+                toast('success', 'meetings.toasts.call_ended');
+            }
+        } catch (error) {
+            refused(error);
+        }
+        toMeeting();
+    };
 
     return (
         <div className="h-[calc(100dvh-8rem)] min-h-96">
@@ -330,6 +353,7 @@ export default function Room({
                 waiting={waiting}
                 calling={ringing && <Ringing name={names[memberKey(ringing.member)]} onHangUp={hangUp} />}
                 onHangUp={hangUp}
+                onLeave={meeting.kind === 'call' ? () => void leaveCall() : toMeeting}
                 consents={
                     meeting.allows_recording
                         ? [

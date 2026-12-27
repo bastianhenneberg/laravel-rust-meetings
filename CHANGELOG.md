@@ -42,6 +42,10 @@ missed ones. Who was in a meeting hears that its transcript is ready, and German
   for as long as the call rings. The window takes the focus itself, so who is typing doesn't answer by accident; Escape
   closes only the window. Two calls at once no longer hide each other, and the time counts from when the page shows the
   call, not against the server's clock.
+- Leaving the room of a call between two hangs up for both, whoever of them leaves, and the other one's page says who
+  ended it. In a call with more people, in a huddle and in a planned meeting, one still only leaves the room. `hang_up`
+  does it from Rust, `POST /{meeting}/hang-up` over HTTP and `meeting_hang_up` over MCP; closing the tab hangs up
+  nothing.
 - German addresses guests as “Sie”, on their page and in what the server says to them. A text members see, too, has a
   wording of its own for guests, which an application overrides under the key with `_guest`.
 - Where a network keeps sound and picture from the media server, the room says that it probably only lets web pages

@@ -12,7 +12,7 @@ use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     Attendee, CallAnswer, ConsentKind, GuestName, GuestState, MarkMissed, MeetingAccount, MeetingId, Microphone,
     NewMeeting, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive, call, end, give_consent,
-    guest_state, join, remove, schedule, start_huddle, start_recording, turn_away, withdraw_consent,
+    guest_state, hang_up, invite, join, remove, schedule, start_huddle, start_recording, turn_away, withdraw_consent,
 };
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
@@ -255,6 +255,38 @@ async fn a_call_accepted_as_its_callee_is_taken_out_ends_without_them(app: Appli
         );
         assert!(
             meeting_column::<Timestamp>(called.id, "ended_at").await?.is_some(),
+            "round {round}"
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn a_call_hung_up_as_a_third_is_invited_ends_or_goes_on_with_them(app: Application) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+
+    for round in 0..ROUNDS {
+        let called = call(ada.member(), grace.member()).await?;
+        answer_call(called.id, grace.member(), CallAnswer::Accept).await?;
+        let third = [alan.member()];
+        let (ended, invited) = tokio::join!(hang_up(called.id, grace.member()), invite(called.id, &ada, &third));
+        let ended = ended?;
+        match invited {
+            Ok(_) => assert!(!ended, "round {round}"),
+            Err(error) => {
+                assert_eq!(error.status(), StatusCode::CONFLICT, "round {round}");
+                assert!(ended, "round {round}");
+            }
+        }
+        assert_eq!(
+            meeting_column::<Timestamp>(called.id, "ended_at").await?.is_some(),
+            ended,
             "round {round}"
         );
     }

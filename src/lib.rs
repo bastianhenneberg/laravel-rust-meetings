@@ -79,7 +79,7 @@ mod transcripts;
 mod ui;
 
 pub use application::{MeetingAbility, MeetingAccount, MeetingDirectory, MeetingUser};
-pub use attending::{CallAnswer, JOIN_TOKEN_SECONDS, Joined, answer_call, end, invite, join, remove};
+pub use attending::{CallAnswer, JOIN_TOKEN_SECONDS, Joined, answer_call, end, hang_up, invite, join, remove};
 pub use calls::{CallDirection, PlacedCall, calls_of, see_missed_calls, unseen_missed_calls};
 pub use consents::{
     Consent, ConsentAnswer, ConsentKind, Consented, give_consent, withdraw_consent, withdraw_consent_for,
@@ -232,6 +232,7 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
                 .post("/{meeting}/messages", meetings::store_message::<U>)
                 .middleware(Allows::<U>::to(Chat));
             route.delete("/{meeting}/participants/{member}", meetings::destroy_participant::<U>);
+            route.post("/{meeting}/hang-up", meetings::store_hang_up::<U>);
             route.post("/{meeting}/end", meetings::store_end::<U>);
             route
                 .post("/{meeting}/recording", meetings::store_recording::<U>)

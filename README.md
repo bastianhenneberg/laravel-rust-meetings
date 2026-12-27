@@ -39,8 +39,9 @@ A meeting is one of three kinds, each with a room of its own on the media server
   `allowing_recording()`, its hosts may [record](#recording) it.
 - A **call** rings for one person or agent for `RING_SECONDS` (45 s): `call(caller, callee)`. The callee accepts or
   declines (`answer_call`), or joins, which accepts. A call nobody answers is missed, and a call to one person that is
-  declined or missed ends, as does one that a single person still takes part in. Who only leaves its room can come
-  back, until the room is empty.
+  declined or missed ends, as does one that a single person still takes part in. Hanging up (`hang_up`), as leaving
+  its room does, ends a call between two for both; from a call that more people were invited to, one only leaves the
+  room and can come back until it is empty.
 
 Whoever creates a meeting hosts it. A host invites (`invite`), takes participants out (`remove`), lets guests in and
 ends the meeting (`end`); a participant leaves with `remove` of themselves. A meeting keeps at least one host while
@@ -423,6 +424,7 @@ pass answers `422` under its field, with one of the package's messages in the re
 | `POST /{meeting}/participants` | | invites, as a host |
 | `POST /{meeting}/messages` | `Chat` | writes in the meeting's chat; a call's first message opens it |
 | `DELETE /{meeting}/participants/{member}` | | takes out, as a host, or leaves |
+| `POST /{meeting}/hang-up` | | hangs up: a call between two ends for both, one with more people goes on; answers `ended` |
 | `POST /{meeting}/end` | | ends the meeting, as a host |
 | `POST /{meeting}/recording` | `Record` | starts recording, as a host; `records`: `sound`, `transcript` or `sound_and_transcript` |
 | `DELETE /{meeting}/recording` | `Use` | stops recording, as a host |
@@ -478,6 +480,7 @@ it could let itself in as a guest. An agent hears "Only the person themselves ca
 | `meeting_message` | `Chat` | writes in the meeting's chat; a call's first message opens it |
 | `meeting_remove` | | takes out, as a host, or leaves |
 | `meeting_join_token` | | the media server's address and a token |
+| `meeting_hang_up` | | hangs up a call, which ends one between two for both |
 | `meeting_end` | | ends a meeting, as a host |
 | `meeting_recording_start` | `Record` | starts recording, as a host |
 | `meeting_recording_stop` | `Use` | stops recording, as a host |

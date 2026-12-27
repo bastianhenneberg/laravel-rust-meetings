@@ -291,6 +291,35 @@ pub async fn end(id: MeetingId, by: &impl MeetingAccount) -> laravel::Result<()>
     .await
 }
 
+/// Hangs up the call `id` for `by`, as leaving its room does: a call between two ends for both, whoever of them hangs
+/// up, and who hangs up while it rings for them declines it.
+///
+/// Answers whether the meeting is over now. A call more people take part in goes on without a change, as does any other
+/// meeting: who leaves its room may come back.
+///
+/// # Errors
+///
+/// - `404` when the meeting isn't there or `by` doesn't take part in it.
+/// - The database's error.
+pub async fn hang_up(id: MeetingId, by: Member) -> laravel::Result<bool> {
+    db::transaction_with_attempts(ATTEMPTS, async move |_| {
+        let meeting = locked(id).await?;
+        let own = participant(id, by).await?.or_abort(404)?;
+        if meeting.ended_at.is_some() {
+            return Ok(true);
+        }
+        if meeting.kind != MeetingKind::Call || participants(id).await? > 2 {
+            return Ok(false);
+        }
+        if own.call_state == Some(CallState::Ringing) {
+            answered(&meeting, &own, CallState::Declined).await?;
+        }
+        end_now(&meeting, Ending::By(by)).await?;
+        Ok(true)
+    })
+    .await
+}
+
 /// Lets `member` take part in the huddle `id`, which runs in a conversation they are a member of; they keep their place
 /// when they took part already.
 pub(crate) async fn take_part_in_huddle(id: MeetingId, member: Member) -> laravel::Result<Meeting> {
@@ -307,7 +336,7 @@ pub(crate) async fn take_part_in_huddle(id: MeetingId, member: Member) -> larave
 /// Why a meeting ends.
 #[derive(Clone, Copy)]
 pub(crate) enum Ending {
-    /// A participant ended it, or declined the call.
+    /// A participant ended it, or declined or hung up the call.
     By(Member),
     /// Its call rang out.
     RangOut,

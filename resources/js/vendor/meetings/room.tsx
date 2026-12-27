@@ -227,6 +227,7 @@ function useSpeaker(room: Room): Participant {
  * be recorded, and whether their words may be written down, while the room's recording keeps either. `calling` stands
  * where the room says that the reader is alone, and goes for good once anyone else comes in. Until someone does, leaving
  * runs `onHangUp` in place of `onLeft`, also before the reader's own connection stands, and the host's actions wait.
+ * `onLeave` runs in place of `onLeft` once the reader left with the button, not when the media server let them go.
  */
 export function MeetingRoom({
     title,
@@ -240,6 +241,7 @@ export function MeetingRoom({
     consents = [],
     calling,
     onHangUp,
+    onLeave = onLeft,
 }: {
     title: string;
     join: () => Promise<MeetingJoined>;
@@ -252,6 +254,7 @@ export function MeetingRoom({
     consents?: RecordingConsent[];
     calling?: ReactNode;
     onHangUp?: () => void;
+    onLeave?: () => void;
 }) {
     const { t } = useTranslation();
     const { room, connection, retry, refresh, leave } = useLiveRoom(join, onLeft);
@@ -563,7 +566,7 @@ export function MeetingRoom({
                             if (ringing && onHangUp) {
                                 onHangUp();
                             } else {
-                                void leave().then(onLeft);
+                                void leave().then(onLeave);
                             }
                         }}
                     >

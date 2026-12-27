@@ -97,6 +97,7 @@ impl Scene {
             ("meeting_transcript_read", json!({ "meeting": m, "transcript": 1 })),
             ("meeting_transcript_delete", json!({ "meeting": m, "transcript": 1 })),
             ("meeting_create", json!({ "conversation": self.conversation.get() })),
+            ("meeting_hang_up", json!({ "meeting": m })),
             ("meeting_end", json!({ "meeting": m })),
         ]
     }
@@ -156,7 +157,7 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 28);
+    assert_eq!(names(&all).len(), 29);
     assert_eq!(
         names(&read),
         [
@@ -705,6 +706,7 @@ async fn every_tool_does_what_its_route_does(app: Application) -> laravel::Resul
     let recordings: Vec<String> = laravel::db::table("meeting_recordings").pluck("state").await?;
     assert_eq!(recordings, ["ended"]);
     assert_eq!(answer("meeting_create")["is_new"], true);
+    assert_eq!(answer("meeting_hang_up"), json!({ "ended": false }));
     assert_eq!(answer("meeting_invite")["invited"][0]["id"], alan.id);
     assert_eq!(
         answer("meeting_message")["conversation_id"],

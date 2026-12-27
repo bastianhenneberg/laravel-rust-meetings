@@ -33,11 +33,11 @@ use crate::messages::{
     ATTENDEE_INVALID, ONLY_THE_PERSON, TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CALLS_LIST,
     TOOL_MEETING_CALLS_SEEN, TOOL_MEETING_CONSENT_GIVE, TOOL_MEETING_CONSENT_WITHDRAW, TOOL_MEETING_CREATE,
     TOOL_MEETING_END, TOOL_MEETING_GET, TOOL_MEETING_GUEST_ADMIT, TOOL_MEETING_GUEST_LINK,
-    TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_INVITE, TOOL_MEETING_JOIN_TOKEN,
-    TOOL_MEETING_MESSAGE, TOOL_MEETING_PEOPLE, TOOL_MEETING_RECORDING_DELETE, TOOL_MEETING_RECORDING_START,
-    TOOL_MEETING_RECORDING_STOP, TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE, TOOL_MEETING_SETTINGS_GET,
-    TOOL_MEETING_SETTINGS_UPDATE, TOOL_MEETING_TRANSCRIPT_DELETE, TOOL_MEETING_TRANSCRIPT_READ,
-    TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
+    TOOL_MEETING_GUEST_TURN_AWAY, TOOL_MEETING_GUESTS_LIST, TOOL_MEETING_HANG_UP, TOOL_MEETING_INVITE,
+    TOOL_MEETING_JOIN_TOKEN, TOOL_MEETING_MESSAGE, TOOL_MEETING_PEOPLE, TOOL_MEETING_RECORDING_DELETE,
+    TOOL_MEETING_RECORDING_START, TOOL_MEETING_RECORDING_STOP, TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE,
+    TOOL_MEETING_SETTINGS_GET, TOOL_MEETING_SETTINGS_UPDATE, TOOL_MEETING_TRANSCRIPT_DELETE,
+    TOOL_MEETING_TRANSCRIPT_READ, TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
 };
 use crate::refused::{invalid, refused};
 use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, RecordingId, TranscriptId};
@@ -84,6 +84,7 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_message` | `Chat` | writes in the meeting's chat; a call's first message opens it |
 /// | `meeting_remove` | | takes a participant out, as a host, or leaves |
 /// | `meeting_join_token` | | gives the media server's address and a token to join |
+/// | `meeting_hang_up` | | hangs up a call, which ends one between two for both |
 /// | `meeting_end` | | ends a meeting for everyone, as a host |
 /// | `meeting_guest_link` | `InviteGuests` | gives a signed link for guests, as a host |
 /// | `meeting_guests_list` | | lists the guests, as a host |
@@ -136,6 +137,7 @@ enum Action {
     MeetingMessage,
     MeetingRemove,
     MeetingJoinToken,
+    MeetingHangUp,
     MeetingEnd,
     MeetingGuestLink,
     MeetingGuestsList,
@@ -153,7 +155,7 @@ enum Action {
 }
 
 impl Action {
-    const ALL: [Self; 28] = [
+    const ALL: [Self; 29] = [
         Self::MeetingsList,
         Self::MeetingGet,
         Self::MeetingCreate,
@@ -168,6 +170,7 @@ impl Action {
         Self::MeetingMessage,
         Self::MeetingRemove,
         Self::MeetingJoinToken,
+        Self::MeetingHangUp,
         Self::MeetingEnd,
         Self::MeetingGuestLink,
         Self::MeetingGuestsList,
@@ -200,6 +203,7 @@ impl Action {
             Self::MeetingMessage => "meeting_message",
             Self::MeetingRemove => "meeting_remove",
             Self::MeetingJoinToken => "meeting_join_token",
+            Self::MeetingHangUp => "meeting_hang_up",
             Self::MeetingEnd => "meeting_end",
             Self::MeetingGuestLink => "meeting_guest_link",
             Self::MeetingGuestsList => "meeting_guests_list",
@@ -233,6 +237,7 @@ impl Action {
             Self::MeetingMessage => TOOL_MEETING_MESSAGE,
             Self::MeetingRemove => TOOL_MEETING_REMOVE,
             Self::MeetingJoinToken => TOOL_MEETING_JOIN_TOKEN,
+            Self::MeetingHangUp => TOOL_MEETING_HANG_UP,
             Self::MeetingEnd => TOOL_MEETING_END,
             Self::MeetingGuestLink => TOOL_MEETING_GUEST_LINK,
             Self::MeetingGuestsList => TOOL_MEETING_GUESTS_LIST,
@@ -285,6 +290,7 @@ impl Action {
             | Self::MeetingRecordingStop
             | Self::MeetingConsentGive => Effect::Updates,
             Self::MeetingRemove
+            | Self::MeetingHangUp
             | Self::MeetingEnd
             | Self::MeetingConsentWithdraw
             | Self::MeetingRecordingDelete
@@ -328,6 +334,7 @@ impl Action {
             Self::MeetingsList => (&["shelf", "before"], &[]),
             Self::MeetingGet
             | Self::MeetingJoinToken
+            | Self::MeetingHangUp
             | Self::MeetingEnd
             | Self::MeetingGuestsList
             | Self::MeetingRecordingStop => (MEETING, MEETING),
@@ -482,6 +489,7 @@ impl Action {
         match self {
             Self::MeetingGet => answer(&crate::meeting(id, user).await?),
             Self::MeetingJoinToken => answer(&crate::join(id, user).await?),
+            Self::MeetingHangUp => answer(&routes::hung_up(id, member).await?),
             Self::MeetingEnd => crate::end(id, user).await.map(nothing),
             Self::MeetingGuestsList => answer(&Guests {
                 guests: crate::guests_of(id, user).await?,

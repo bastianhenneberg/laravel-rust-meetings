@@ -9,8 +9,8 @@ use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     CALL_TO_ONESELF, CallAnswer, CallAnswered, CallDirection, CallState, MarkMissed, MeetingAccount, MeetingEnded,
     MeetingId, MeetingKind, MissedCallsSeen, NewMeeting, NoteMissedCall, ONLY_HOSTS, RING_SECONDS, TellMediaServer,
-    answer_call, call, calls_of, end, invite, join, remove, ringing_for, schedule, see_missed_calls,
-    unseen_missed_calls,
+    answer_call, call, calls_of, end, hang_up, invite, join, remove, ringing_for, schedule, see_missed_calls,
+    start_huddle, unseen_missed_calls,
 };
 
 use crate::common::{assert_invalid, count, meeting_column, participant_column};
@@ -207,6 +207,109 @@ async fn leaving_a_call_or_being_taken_out_of_it_ends_it_for_the_one_left(app: A
         });
     }
     queue.assert_pushed_where::<TellMediaServer>(|job| job.job().closes());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn either_of_two_hangs_up_an_answered_call_for_both(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let stranger = User::using("Alan").await?;
+
+    for by in [&ada, &grace] {
+        let id = call(ada.member(), grace.member()).await?.id;
+        answer_call(id, grace.member(), CallAnswer::Accept).await?;
+        let path = format!("/meetings/{id}/hang-up");
+        send(&app, "POST", &path, None, None).await.assert_status(401);
+        send(&app, "POST", &path, Some(&stranger), None)
+            .await
+            .assert_status(404);
+        assert_eq!(meeting_column::<Timestamp>(id, "ended_at").await?, None);
+
+        // Both may press it at once: the second one finds the call over.
+        for _ in 0..2 {
+            send(&app, "POST", &path, Some(by), None)
+                .await
+                .assert_ok()
+                .assert_json_path("ended", true);
+        }
+
+        assert!(meeting_column::<Timestamp>(id, "ended_at").await?.is_some());
+        assert_eq!(
+            participant_column::<String>(id, grace.member(), "call_state").await?,
+            Some("accepted".to_owned())
+        );
+        broadcasts.assert_broadcasted_where::<MeetingEnded>(|event| {
+            event.payload["meeting_id"] == id.get()
+                && event.payload["by"]["id"] == by.id
+                && [&ada, &grace].iter().all(|user| {
+                    event
+                        .channels
+                        .contains(&format!("private-meetings.members.person.{}", user.id))
+                })
+        });
+    }
+    broadcasts.assert_broadcasted_times::<MeetingEnded>(2);
+    queue.assert_pushed_times::<TellMediaServer>(2);
+    queue.assert_pushed_where::<TellMediaServer>(|job| job.job().closes());
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn hanging_up_ends_neither_a_call_of_three_nor_another_meeting(app: Application) -> laravel::Result<()> {
+    let broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let of_three = call(ada.member(), grace.member()).await?.id;
+    answer_call(of_three, grace.member(), CallAnswer::Accept).await?;
+    invite(of_three, &ada, &[alan.member()]).await?;
+    let review = NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]);
+    let planned = schedule(ada.member(), review).await?.id;
+    let conversation = crate::common::group_of(&ada, &[&grace]).await?;
+    let huddle = start_huddle(conversation, ada.member()).await?.meeting.id;
+    join(huddle, &grace).await?;
+
+    for id in [of_three, planned, huddle] {
+        for by in [&ada, &grace] {
+            send(&app, "POST", &format!("/meetings/{id}/hang-up"), Some(by), None)
+                .await
+                .assert_ok()
+                .assert_json_path("ended", false);
+        }
+        assert_eq!(meeting_column::<Timestamp>(id, "ended_at").await?, None);
+        assert!(
+            participant_column::<String>(id, grace.member(), "role")
+                .await?
+                .is_some()
+        );
+    }
+    broadcasts.assert_not_broadcasted::<MeetingEnded>();
+
+    remove(of_three, &ada, alan.member()).await?;
+    assert!(hang_up(of_three, grace.member()).await?, "two are left");
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn who_hangs_up_a_call_that_rings_for_them_declines_it(_app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let called = call(ada.member(), grace.member()).await?;
+
+    assert!(hang_up(called.id, grace.member()).await?);
+
+    assert_eq!(
+        participant_column::<String>(called.id, grace.member(), "call_state").await?,
+        Some("declined".to_owned())
+    );
+    assert_eq!(unseen_missed_calls(grace.member()).await?, 0);
+    queue.assert_not_pushed::<NoteMissedCall>();
     Ok(())
 }
 

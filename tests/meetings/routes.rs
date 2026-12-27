@@ -81,6 +81,7 @@ fn every_route(m: MeetingId) -> Vec<Route> {
                 Some(json!({ "body": "" })),
             )
         },
+        route("POST", format!("/meetings/{m}/hang-up"), true, None),
         route("POST", format!("/meetings/{m}/end"), true, None),
         Route {
             ability: MeetingAbility::InviteGuests,

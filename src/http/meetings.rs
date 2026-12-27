@@ -343,6 +343,27 @@ pub(crate) async fn destroy_participant<U: MeetingUser>(
     Ok(NoContent)
 }
 
+/// What hanging up came to.
+#[derive(Serialize)]
+pub(crate) struct HungUp {
+    /// Whether the call is over; it goes on where more than two take part.
+    ended: bool,
+}
+
+/// `POST /{meeting}/hang-up`: hangs up, which ends a call between two for both.
+pub(crate) async fn store_hang_up<U: MeetingUser>(
+    user: Authenticated<U>,
+    Params(id): Params<MeetingId>,
+) -> laravel::Result<Json<HungUp>> {
+    Ok(Json(hung_up(id, user.member()).await?))
+}
+
+pub(crate) async fn hung_up(id: MeetingId, member: Member) -> laravel::Result<HungUp> {
+    Ok(HungUp {
+        ended: crate::hang_up(id, member).await?,
+    })
+}
+
 /// `POST /{meeting}/end`: ends the meeting for everyone, as a host.
 pub(crate) async fn store_end<U: MeetingUser>(
     user: Authenticated<U>,

@@ -13,6 +13,7 @@ import {
 import {
     type MeetingArrived,
     type MeetingGuestLink,
+    type MeetingHungUp,
     type MeetingInvitedNow,
     type MeetingJoined,
     type MeetingStanding,
@@ -107,6 +108,7 @@ export function meetingsApi(base: string) {
         write: (id: number, body: string) => request<unknown>('post', `${of(id)}/messages`, { body }),
         remove: (id: number, member: ChatMember) =>
             request<null>('delete', `${of(id)}/participants/${memberKey(member)}`),
+        hangUp: (id: number) => request<MeetingHungUp>('post', `${of(id)}/hang-up`),
         end: (id: number) => request<null>('post', `${of(id)}/end`),
         startRecording: (id: number, records: MeetingRecords) =>
             request<MeetingRecording>('post', `${of(id)}/recording`, { records }),

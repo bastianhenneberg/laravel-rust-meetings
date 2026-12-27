@@ -43,7 +43,8 @@ Eine Besprechung ist eine von drei Arten, jede mit einem eigenen Raum auf dem Me
 - Ein **Anruf** klingelt `RING_SECONDS` (45 s) lang bei einem Menschen oder Agenten: `call(caller, callee)`. Wer
   angerufen wird, nimmt an oder lehnt ab (`answer_call`), oder tritt bei, was annimmt. Ein Anruf, den niemand annimmt,
   ist verpasst, und ein abgelehnter oder verpasster Anruf an eine Person endet, ebenso einer, an dem nur noch eine
-  Person teilnimmt. Wer nur seinen Raum verlässt, kann zurück, bis der Raum leer ist.
+  Person teilnimmt. Auflegen (`hang_up`), wie es das Verlassen des Raums tut, beendet einen Anruf zu zweit für beide;
+  aus einem Anruf, zu dem mehr Personen eingeladen wurden, geht man nur aus dem Raum und kann zurück, bis er leer ist.
 
 Wer eine Besprechung anlegt, leitet sie. Wer leitet, lädt ein (`invite`), nimmt Teilnehmende heraus (`remove`), lässt
 Gäste ein und beendet die Besprechung (`end`); Teilnehmende gehen mit `remove` ihrer selbst. Eine Besprechung behält
@@ -452,6 +453,7 @@ Feld, mit einer Meldung des Pakets in der Sprache der Anfrage.
 | `POST /{meeting}/participants` | | lädt ein, als Leitung |
 | `POST /{meeting}/messages` | `Chat` | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
 | `DELETE /{meeting}/participants/{member}` | | nimmt heraus, als Leitung, oder geht |
+| `POST /{meeting}/hang-up` | | legt auf: Ein Anruf zu zweit endet für beide, einer mit mehr Personen läuft weiter; antwortet mit `ended` |
 | `POST /{meeting}/end` | | beendet die Besprechung, als Leitung |
 | `POST /{meeting}/recording` | `Record` | startet die Aufnahme, als Leitung; `records`: `sound`, `transcript` oder `sound_and_transcript` |
 | `DELETE /{meeting}/recording` | `Use` | beendet die Aufnahme, als Leitung |
@@ -507,6 +509,7 @@ kein Agent.“ (`ONLY_THE_PERSON`); eine Einwilligung ablehnen oder widerrufen u
 | `meeting_message` | `Chat` | schreibt in den Chat der Besprechung; die erste Nachricht eines Anrufs eröffnet ihn |
 | `meeting_remove` | | nimmt heraus, als Leitung, oder geht |
 | `meeting_join_token` | | die Adresse des Medienservers und ein Token |
+| `meeting_hang_up` | | legt einen Anruf auf; einer zu zweit endet damit für beide |
 | `meeting_end` | | beendet eine Besprechung, als Leitung |
 | `meeting_recording_start` | `Record` | startet die Aufnahme, als Leitung |
 | `meeting_recording_stop` | `Use` | beendet die Aufnahme, als Leitung |
