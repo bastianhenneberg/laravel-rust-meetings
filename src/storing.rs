@@ -233,8 +233,8 @@ pub(crate) fn to_forget() -> db::Condition {
 /// Takes what the media server recorded of a meeting into the store, deletes what was withdrawn, and mixes each
 /// recording that is complete.
 ///
-/// The package dispatches it when a track ends, when a consent is withdrawn, and when the sweep finds work left; an
-/// application runs it on its queue worker.
+/// The package dispatches it when a track ends, when the media server reports its file as written, when a consent is
+/// withdrawn, and when the sweep finds work left; an application runs it on its queue worker.
 #[derive(Clone, Debug, Queueable)]
 pub struct StoreRecordings {
     meeting_id: MeetingId,
@@ -292,10 +292,10 @@ async fn tracks_to_keep(id: MeetingId) -> laravel::Result<Vec<KeptTrack>> {
         .await
 }
 
-/// Takes the file of `track` into the store. A file that hasn't arrived yet is left to the next run, which
-/// [`SweepRecordings`](crate::SweepRecordings) starts; one that hasn't in time, the track is lost for, until it comes,
-/// and then it is written down after all. An empty file is no more than none: the media server leaves one for a track
-/// it got no sound for, and it goes once the track is lost.
+/// Takes the file of `track` into the store. A file that hasn't arrived yet is left to the next run, which the media
+/// server's report of it starts, or [`SweepRecordings`](crate::SweepRecordings) should that not come; one that hasn't in
+/// time, the track is lost for, until it comes, and then it is written down after all. An empty file is no more than
+/// none: the media server leaves one for a track it got no sound for, and it goes once the track is lost.
 async fn take(id: MeetingId, track: &KeptTrack, store: &RecordingStore) -> laravel::Result<()> {
     let plain = store.inbox_path(&track.file)?;
     if !arrived(&plain).await? {

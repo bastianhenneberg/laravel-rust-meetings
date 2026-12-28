@@ -147,6 +147,23 @@ impl Kept {
         send(app, "DELETE", &path, user, None).await
     }
 
+    /// The media server reports that it is done with the file of a track in `state`.
+    async fn reports_written(&self, app: &Application, state: &str) -> laravel::Result<()> {
+        let track = |column: &str| {
+            db::table("meeting_recording_tracks")
+                .filter(col("state").eq(state))
+                .value::<String>(column)
+        };
+        let (capture, track) = (
+            track("capture_id").await?.unwrap(),
+            track("media_track_id").await?.unwrap(),
+        );
+        report(app, &format!("over {} {capture} {track}", self.scene.room))
+            .await
+            .assert_no_content();
+        Ok(())
+    }
+
     /// The files kept on the store disk.
     pub async fn kept_files(&self) -> laravel::Result<Vec<String>> {
         files(STORE).await
@@ -929,6 +946,67 @@ async fn the_disks_are_compared_where_the_framework_opens_them() {
             "{inbox}: {error:?}"
         );
     }
+}
+
+/// Grace's file is done only `later` than the run that was to keep it, which left her track in `state`: the media
+/// server's report has it kept.
+async fn kept_once_reported(app: &Application, later: laravel::time::Span, state: &str) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let kept = Kept::leaving_out(app, &["grace"]).await?;
+    app.travel(later);
+    app.job(StoreRecordings::of(kept.scene.id)).await.assert_succeeded();
+    assert_eq!(states().await?, ["stored", state]);
+    storage::disk(INBOX)?
+        .put(&file_of(state).await?, "sound of grace;")
+        .await?;
+    let stores = queue.pushed::<StoreRecordings>().len();
+
+    kept.reports_written(app, state).await?;
+
+    queue.assert_pushed_times::<StoreRecordings>(stores + 1);
+    // The sweep may find the same file at the same moment.
+    let (reported, swept) = tokio::join!(
+        app.job(StoreRecordings::of(kept.scene.id)),
+        app.job(StoreRecordings::of(kept.scene.id))
+    );
+    reported.assert_succeeded();
+    swept.assert_succeeded();
+    assert_eq!(states().await?, ["stored", "stored"]);
+    assert_eq!(kept.kept_files().await?.len(), 3, "both tracks and one mix");
+    assert_eq!(
+        kept.listens(app, &kept.scene.ada).await.text(),
+        "sound of ada;sound of grace;"
+    );
+    Ok(())
+}
+
+// The media server finishes a file moments after it is told to stop, often after the run that is to keep it.
+#[laravel::test(app = crate::web::create_app)]
+async fn a_file_done_after_the_stop_is_kept_as_soon_as_the_media_server_says_so(
+    app: Application,
+) -> laravel::Result<()> {
+    kept_once_reported(&app, 1.seconds(), "ended").await
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_file_done_after_its_track_was_lost_is_kept_as_soon_as_the_media_server_says_so(
+    app: Application,
+) -> laravel::Result<()> {
+    kept_once_reported(&app, 3.minutes(), "lost").await
+}
+
+#[laravel::test(app = crate::web::create_app)]
+async fn a_report_of_a_file_already_kept_starts_nothing(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let kept = Kept::new(&app).await?;
+    let stores = queue.pushed::<StoreRecordings>().len();
+
+    kept.reports_written(&app, "stored").await?;
+
+    queue.assert_pushed_times::<StoreRecordings>(stores);
+    Ok(())
 }
 
 async fn file_of(state: &str) -> laravel::Result<String> {

@@ -393,7 +393,7 @@ async fn a_track_given_up_for_its_lost_answer_and_recorded_after_all_is_written_
 ) -> laravel::Result<()> {
     let _disks = fake_disks();
     let _broadcasts = broadcast::fake();
-    let _queue = queue::fake();
+    let queue = queue::fake();
     let scene = Scene::new().await?;
     let ada = attending(&scene.ada);
     scene.microphone(ada, "ada");
@@ -411,8 +411,10 @@ async fn a_track_given_up_for_its_lost_answer_and_recorded_after_all_is_written_
     assert_eq!(tracks().await?, [track("failed", false)]);
 
     let over = format!("over {} {} {}", scene.room, capture.id.as_str(), capture.track.as_str());
+    let stores = queue.pushed::<StoreRecordings>().len();
     report(&app, &over).await.assert_no_content();
 
+    queue.assert_pushed_times::<StoreRecordings>(stores + 1);
     assert_eq!(tracks().await?, [track("pending", false)]);
     let shown = laravel_rust_meetings::transcripts_of(scene.id, &scene.ada).await?;
     assert_eq!((shown[0].waiting_parts, shown[0].missing_parts), (1, 0));

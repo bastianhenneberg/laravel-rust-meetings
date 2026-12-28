@@ -1108,7 +1108,12 @@ pub(crate) async fn captured(id: MeetingId, capture: Capture, state: CaptureStat
             }
             // Its answer got lost, and the media server had taken it on: its file is there.
             (CaptureState::Ended, TrackState::Failed) if track.capture_id.is_none() => {
-                closed_as(id, &track, TrackState::Ended, &capture.id).await
+                closed_as(id, &track, TrackState::Ended, &capture.id).await?;
+                StoreRecordings::of(id).dispatch().await.map(drop)
+            }
+            // Stopped here first, and its file was still being written when it was to be kept: now it is there.
+            (CaptureState::Ended, TrackState::Ended | TrackState::Lost) => {
+                StoreRecordings::of(id).dispatch().await.map(drop)
             }
             // Stopped here so soon that the media server had nothing to write, as when a consent to the transcript
             // follows the one to the recording within moments and a track of both replaces it.
