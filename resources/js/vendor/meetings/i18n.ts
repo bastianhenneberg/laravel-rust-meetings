@@ -203,7 +203,7 @@ const en = {
     'meetings.recording.records.sound_and_transcript_explained': 'Both; everyone agrees to each on its own.',
     'meetings.transcript.title': 'Transcripts',
     'meetings.transcript.description':
-        'What was said, written down on this server under each speaker’s name. Who was in the room while it ran may read, search and download it; hosts delete it.',
+        'What was said, written down on this server under each speaker’s name. Who was in the room while it ran may read, search and download it; hosts delete it, or whoever started the recording in a call or a huddle.',
     'meetings.transcript.question': 'May we write down what you say?',
     'meetings.transcript.explained':
         'What your microphone hears is written down on this server, with your name and the time; nothing is sent elsewhere. It’s your choice: without your consent nothing you say is written down, and you can withdraw it at any time.',
@@ -240,7 +240,7 @@ const en = {
     'meetings.transcript.older': 'Older transcripts',
     'meetings.kept.title': 'Recordings',
     'meetings.kept.description':
-        'The sound of each recording, mixed from everyone who agreed. Who was in the room while it ran may listen to it; hosts download and delete it.',
+        'The sound of each recording, mixed from everyone who agreed. Who was in the room while it ran may listen to it; hosts download and delete it, or whoever started it in a call or a huddle.',
     'meetings.kept.none': 'Nothing has been recorded yet.',
     'meetings.kept.states.recording': 'Running',
     'meetings.kept.states.processing': 'Being processed',
@@ -315,6 +315,7 @@ const en = {
     'meetings.errors.last_host': 'A meeting keeps at least one host.',
     'meetings.errors.recording_not_allowed': 'This meeting was scheduled without recording.',
     'meetings.errors.conversation_not_recorded': 'This conversation can’t be recorded.',
+    'meetings.errors.only_who_started_it': 'Only whoever started this recording can do that.',
     'meetings.errors.only_who_records': 'Only someone who may record can do that.',
     'meetings.errors.not_in_the_room': 'Join the room before you record.',
     'meetings.errors.recording_not_set_up': 'Recording isn’t possible right now.',
@@ -535,7 +536,7 @@ const de: Record<MessageKey, string> = {
     'meetings.recording.records.sound_and_transcript_explained': 'Beides; jede Person stimmt jedem einzeln zu.',
     'meetings.transcript.title': 'Mitschriften',
     'meetings.transcript.description':
-        'Was gesagt wurde, auf diesem Server unter dem Namen der sprechenden Person aufgeschrieben. Wer im Raum war, während sie lief, darf sie lesen, durchsuchen und herunterladen; die Leitung löscht sie.',
+        'Was gesagt wurde, auf diesem Server unter dem Namen der sprechenden Person aufgeschrieben. Wer im Raum war, während sie lief, darf sie lesen, durchsuchen und herunterladen. Löschen kann sie die Leitung, in Anruf und Huddle, wer die Aufnahme gestartet hat.',
     'meetings.transcript.question': 'Dürfen wir aufschreiben, was du sagst?',
     'meetings.transcript.explained':
         'Was dein Mikrofon hört, wird auf diesem Server mit deinem Namen und der Uhrzeit aufgeschrieben; nichts geht woandershin. Du entscheidest: Ohne deine Zustimmung wird nichts von dir aufgeschrieben, und du kannst sie jederzeit widerrufen.',
@@ -572,7 +573,7 @@ const de: Record<MessageKey, string> = {
     'meetings.transcript.older': 'Ältere Mitschriften',
     'meetings.kept.title': 'Aufnahmen',
     'meetings.kept.description':
-        'Der Ton jeder Aufnahme, gemischt aus allen, die zugestimmt haben. Wer während der Aufnahme im Raum war, darf sie anhören; die Leitung lädt sie herunter und löscht sie.',
+        'Der Ton jeder Aufnahme, gemischt aus allen, die zugestimmt haben. Wer während der Aufnahme im Raum war, darf sie anhören. Herunterladen und löschen kann sie die Leitung, in Anruf und Huddle, wer sie gestartet hat.',
     'meetings.kept.none': 'Noch nichts aufgenommen.',
     'meetings.kept.states.recording': 'Läuft',
     'meetings.kept.states.processing': 'Wird verarbeitet',
@@ -650,6 +651,7 @@ const de: Record<MessageKey, string> = {
     'meetings.errors.last_host': 'Ein Meeting behält mindestens eine Person in der Leitung.',
     'meetings.errors.recording_not_allowed': 'Dieses Meeting wurde ohne Aufnahme geplant.',
     'meetings.errors.conversation_not_recorded': 'Dieses Gespräch lässt sich nicht aufnehmen.',
+    'meetings.errors.only_who_started_it': 'Das kann nur, wer diese Aufnahme gestartet hat.',
     'meetings.errors.only_who_records': 'Das kann nur, wer aufnehmen darf.',
     'meetings.errors.not_in_the_room': 'Tritt dem Raum bei, bevor du aufnimmst.',
     'meetings.errors.recording_not_set_up': 'Die Aufnahme ist gerade nicht möglich.',

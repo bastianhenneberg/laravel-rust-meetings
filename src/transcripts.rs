@@ -3,8 +3,9 @@
 //! their time is up, a host deletes them, or someone withdraws their consent.
 //!
 //! Who was in the room while a recording ran may read its transcript, as they may listen to its sound, and for as long
-//! as it is kept: a year by default, a month for the sound. Hosts, and accounts that
-//! [may manage recordings](MeetingAbility::ManageRecordings), read every one and delete it.
+//! as it is kept: a year by default, a month for the sound. A scheduled meeting's hosts, and accounts that
+//! [may manage recordings](MeetingAbility::ManageRecordings), read every one and delete it; one of a call or a huddle,
+//! whoever started its recording deletes.
 
 use std::fmt::Write as _;
 
@@ -21,13 +22,13 @@ use crate::expiring::abandoned;
 use crate::kept::{Reach, reach};
 use crate::locking::{ATTEMPTS, locked, locked_if_there, now};
 use crate::meeting::Role;
-use crate::messages::{ONLY_HOSTS, QUERY_TOO_LONG, TRANSCRIPT_RUNNING};
+use crate::messages::{QUERY_TOO_LONG, TRANSCRIPT_RUNNING};
 use crate::recordings::RecordingId;
-use crate::refused::{invalid, not_now, refused};
+use crate::refused::{invalid, not_now};
 use crate::rows::{MemberKind, ParticipantRow, columns_of, member_from};
 use crate::storing::RetentionDays;
 use crate::transcribing::TranscriptState;
-use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId};
+use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, MeetingKind};
 
 /// The key of a meeting's transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Newtype)]
@@ -170,12 +171,35 @@ pub(crate) struct TranscriptRow {
     ended_at: Option<Timestamp>,
     ready_at: Option<Timestamp>,
     pub(crate) missing_parts: i32,
+    started_by_kind: Option<MemberKind>,
+    started_by_id: Option<i64>,
 }
 
-/// Opens the transcript of `recording` in the meeting `id`, which starts `started_at`.
-pub(crate) async fn begin(id: MeetingId, recording: RecordingId, started_at: Timestamp) -> laravel::Result<()> {
+impl TranscriptRow {
+    /// Who started its recording, unless it is from before that was kept.
+    fn started_by(&self) -> Option<Member> {
+        self.started_by_kind
+            .zip(self.started_by_id)
+            .map(|(kind, id)| member_from(kind, id))
+    }
+}
+
+/// Opens the transcript of `recording` in the meeting `id`, which `started_by` starts at `started_at`.
+pub(crate) async fn begin(
+    id: MeetingId,
+    recording: RecordingId,
+    started_by: Member,
+    started_at: Timestamp,
+) -> laravel::Result<()> {
+    let (started_by_kind, started_by_id) = columns_of(started_by)?;
     db::table("meeting_transcripts")
-        .insert(values! { meeting_id: id, recording_id: recording, started_at: started_at })
+        .insert(values! {
+            meeting_id: id,
+            recording_id: recording,
+            started_by_kind: started_by_kind,
+            started_by_id: started_by_id,
+            started_at: started_at,
+        })
         .await
         .map(drop)
 }
@@ -205,6 +229,11 @@ pub(crate) async fn reading(recording: RecordingId, kind: MemberKind, member_id:
 /// Marks the transcript of `recording` in the meeting `id`, whose row the caller locked, as ready, once its recording
 /// stopped and no track of it waits to be written down.
 pub(crate) async fn settle(id: MeetingId, recording: RecordingId) -> laravel::Result<()> {
+    #[derive(FromRow)]
+    struct Named {
+        kind: MeetingKind,
+        title: Option<String>,
+    }
     let waiting = db::table("meeting_recording_tracks")
         .filter(col("recording_id").eq(recording))
         .filter(col("transcript_state").eq(TranscriptState::Pending))
@@ -223,19 +252,26 @@ pub(crate) async fn settle(id: MeetingId, recording: RecordingId) -> laravel::Re
         .filter(col("id").eq(transcript.id))
         .update(values! { ready_at: now()? })
         .await?;
+    let Named { kind, title } = db::table("meetings")
+        .select(["kind", "title"])
+        .filter(col("id").eq(id))
+        .first()
+        .await?
+        .or_abort(404)?;
     TranscriptReady {
         meeting_id: id,
-        title: db::table("meetings").filter(col("id").eq(id)).value("title").await?,
+        title,
         transcript_id: transcript.id,
         missing_parts: transcript.missing_parts,
-        recipients: told_of(id, transcript.id).await?,
+        recipients: told_of(id, kind, transcript.id).await?,
     }
     .dispatch()
     .await
 }
 
-/// Who hears that `transcript` of the meeting `id` is ready: its hosts, and who was in the room and still takes part.
-async fn told_of(id: MeetingId, transcript: TranscriptId) -> laravel::Result<Vec<Member>> {
+/// Who hears that `transcript` of the meeting `id`, one of `kind`, is ready: a scheduled meeting's hosts, and who was in
+/// the room and still takes part.
+async fn told_of(id: MeetingId, kind: MeetingKind, transcript: TranscriptId) -> laravel::Result<Vec<Member>> {
     let read_it: Vec<ReaderRow> = db::table("meeting_transcript_readers")
         .select(["member_kind", "member_id"])
         .filter(col("transcript_id").eq(transcript))
@@ -249,7 +285,7 @@ async fn told_of(id: MeetingId, transcript: TranscriptId) -> laravel::Result<Vec
     Ok(participants
         .iter()
         .filter(|own| {
-            own.role == Role::Host
+            (kind == MeetingKind::Scheduled && own.role == Role::Host)
                 || read_it
                     .iter()
                     .any(|reader| member_from(reader.member_kind, reader.member_id) == own.member())
@@ -388,7 +424,7 @@ pub(crate) async fn forget_lines_of(id: MeetingId, attendee: Attendee, by: Optio
 
 /// Only the transcripts `reach` may read.
 fn readable(query: db::Builder, reach: Reach) -> laravel::Result<db::Builder> {
-    let Reach::Heard(member) = reach else {
+    let Some(member) = reach.only_heard_by() else {
         return Ok(query);
     };
     Ok(query.filter(col("meeting_transcripts.id").is_in(read_by(member)?)))
@@ -423,11 +459,11 @@ pub(crate) async fn transcripts_in(id: MeetingId, reach: Reach) -> laravel::Resu
     .order_by(col("id").desc())
     .get()
     .await?;
-    described(rows, reach == Reach::All).await
+    described(rows, reach).await
 }
 
-/// `rows` as a reader sees them, who may delete them with `can_manage`: three queries, however many there are.
-async fn described(rows: Vec<TranscriptRow>, can_manage: bool) -> laravel::Result<Vec<Transcript>> {
+/// `rows` as `reach` sees them, and which of them it may delete: three queries, however many there are.
+async fn described(rows: Vec<TranscriptRow>, reach: Reach) -> laravel::Result<Vec<Transcript>> {
     #[derive(FromRow)]
     struct SpeakerRow {
         id: i64,
@@ -465,6 +501,7 @@ async fn described(rows: Vec<TranscriptRow>, can_manage: bool) -> laravel::Resul
                 .filter(|track| Some(track.recording_id) == row.recording_id)
                 .count();
             Transcript {
+                can_manage: reach.manages(row.started_by()),
                 id: row.id,
                 meeting_id: row.meeting_id,
                 started_at: row.started_at,
@@ -485,7 +522,6 @@ async fn described(rows: Vec<TranscriptRow>, can_manage: bool) -> laravel::Resul
                     })
                     .collect(),
                 deleted_at: row.ended_at.and_then(|ended| ended.checked_add(hours.hours()).ok()),
-                can_manage,
             }
         })
         .collect())
@@ -633,7 +669,7 @@ pub async fn transcript_text(
 /// lines of; neither the query nor the lines are. Each of these [`TranscriptAccessed`] is one more statement where the
 /// application writes its log, at most one for each of the [`TRANSCRIPT_HITS_PER_PAGE`] lines.
 ///
-/// `viewer` may read the transcripts of the meetings they host, or of all they take part in when they
+/// `viewer` may read the transcripts of the scheduled meetings they host, or of all they take part in when they
 /// [moderate](MeetingAbility::Moderate), and those they were in the room for while they still take part in the
 /// meeting; of every meeting when they [manage recordings](MeetingAbility::ManageRecordings).
 ///
@@ -745,7 +781,8 @@ pub async fn search_transcripts(
         .collect())
 }
 
-/// The condition that `viewer` may read a transcript: of the meetings they host, or of all they take part in when they
+/// The condition that `viewer` may read a transcript: of the scheduled meetings they host, or of all they take part in
+/// when they
 /// [moderate](MeetingAbility::Moderate), and those they were in the room for while they still take part in its
 /// meeting, as for its recordings; none when they [manage recordings](MeetingAbility::ManageRecordings), who read
 /// every one.
@@ -760,7 +797,12 @@ async fn readable_by(viewer: &impl MeetingAccount) -> laravel::Result<Option<Con
         .filter(col("member_id").eq(member_id));
     let mut hosted = taking_part.clone();
     if !viewer.may(MeetingAbility::Moderate).await? {
-        hosted = hosted.filter(col("role").eq(crate::Role::Host));
+        let scheduled = db::table("meetings")
+            .select(["id"])
+            .filter(col("kind").eq(MeetingKind::Scheduled));
+        hosted = hosted
+            .filter(col("role").eq(Role::Host))
+            .filter(col("meeting_id").is_in(scheduled));
     }
     Ok(Some(
         col("meeting_transcripts.meeting_id").is_in(hosted)
@@ -795,7 +837,7 @@ pub async fn all_transcripts(
         .get()
         .await?;
     // Who may delete each is the page of its meeting's to say.
-    described(rows, false).await
+    described(rows, Reach::Heard(viewer.member())).await
 }
 
 /// Deletes the transcript `transcript` of the meeting `id` with all its lines, as `by`.
@@ -803,8 +845,8 @@ pub async fn all_transcripts(
 /// # Errors
 ///
 /// - `404` when the meeting or the transcript isn't there, or `by` may not read it.
-/// - [`Refused`](crate::Refused) (`403`) when `by` may read it but neither hosts the meeting nor
-///   [manages recordings](MeetingAbility::ManageRecordings).
+/// - [`Refused`](crate::Refused) (`403`) when `by` may read it but neither hosts the scheduled meeting, or started the
+///   recording of the call or the huddle, nor [manages recordings](MeetingAbility::ManageRecordings).
 /// - [`NotNow`](crate::NotNow) (`409`) while its recording runs.
 /// - The database's error.
 pub async fn delete_transcript(
@@ -817,9 +859,7 @@ pub async fn delete_transcript(
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         locked(id).await?;
         let row = readable_row(id, transcript, reach).await?;
-        if reach != Reach::All {
-            return Err(refused(ONLY_HOSTS));
-        }
+        reach.check_manages(row.started_by())?;
         if row.ended_at.is_none() {
             return Err(not_now(TRANSCRIPT_RUNNING));
         }

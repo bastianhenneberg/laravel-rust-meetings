@@ -8,8 +8,9 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::{ConversationId, Title};
 use laravel_rust_meetings::{
     CallAnswer, GuestId, GuestName, LASTS_TOO_LONG, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, MEETING_ENDED, MeetingAbility,
-    MeetingAccount, MeetingId, NOT_IN_THE_ROOM, NewMeeting, ONLY_HOSTS, ONLY_THE_PERSON, RECORDING_NOT_ALLOWED,
-    STARTS_TOO_LATE, answer_call, arrive, call, join, schedule,
+    MeetingAccount, MeetingId, NOT_IN_THE_ROOM, NewMeeting, ONLY_HOSTS, ONLY_THE_PERSON, ONLY_WHO_STARTED_IT,
+    RECORDING_NOT_ALLOWED, Records, STARTS_TOO_LATE, answer_call, arrive, call, join, schedule, start_recording,
+    stop_recording,
 };
 use serde_json::{Value, json};
 
@@ -1277,5 +1278,38 @@ async fn an_agent_records_no_call_it_isnt_in(app: Application) -> laravel::Resul
 
     assert_eq!(answer, NOT_IN_THE_ROOM);
     assert_eq!(count("meeting_recordings").await?, 0);
+    Ok(())
+}
+
+/// Grace recorded the call Ada made: who only called is refused before their arguments are read.
+#[laravel::test(app = create_app_that_records_conversations)]
+async fn the_tools_delete_what_was_recorded_of_a_call_for_whoever_recorded_it(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::recorder("Grace").await?;
+    let stranger = User::recorder("Alan").await?;
+    let called = accepted_call(&app, &ada, &grace, &[&ada, &grace]).await?;
+    start_recording(called, &grace, Records::SoundAndTranscript).await?;
+    stop_recording(called, &grace).await?;
+    let (adas, graces, strangers) = (token(&ada).await?, token(&grace).await?, token(&stranger).await?);
+
+    for (tool, what, table) in [
+        ("meeting_recording_delete", "recording", "meeting_recordings"),
+        ("meeting_transcript_delete", "transcript", "meeting_transcripts"),
+    ] {
+        let unread = json!({ "meeting": called.get(), what: "x" });
+        assert_eq!(refused(&app, &strangers, tool, unread.clone()).await, NOT_FOUND);
+        assert_eq!(refused(&app, &adas, tool, unread.clone()).await, ONLY_WHO_STARTED_IT);
+        invalid(&app, &graces, tool, unread).await;
+        assert_eq!(count(table).await?, 1);
+
+        let id: i64 = laravel::db::table(table).value("id").await?.unwrap();
+        done(&app, &graces, tool, json!({ "meeting": called.get(), what: id })).await;
+        assert_eq!(count(table).await?, 0);
+    }
+    let on_request = json!({ "meeting": called.get(), "kind": 7, "attendee": 7 });
+    let withdraw = "meeting_consent_withdraw";
+    assert_eq!(refused(&app, &adas, withdraw, on_request).await, ONLY_WHO_STARTED_IT);
     Ok(())
 }

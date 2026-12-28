@@ -81,7 +81,7 @@ pub(crate) async fn show<U: MeetingRoutesUser>(
     if request.wants_json() {
         return Ok(Json(present).into_response());
     }
-    let reach = crate::kept::reach_as(present.role, &*user).await?;
+    let reach = crate::kept::reach_as(present.meeting.kind, present.role, &*user).await?;
     let allows_recording = present.meeting.allows_recording;
     Ok(ShowPage {
         me: MeetingAccount::member(&*user),

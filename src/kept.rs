@@ -2,8 +2,9 @@
 //! point.
 //!
 //! Who was in the room while a recording ran may listen to it, the voices of the others who consented included: they
-//! heard them then. Hosts, and accounts that [may manage recordings](MeetingAbility::ManageRecordings), listen,
-//! download and delete.
+//! heard them then. A scheduled meeting's hosts, and accounts that
+//! [may manage recordings](MeetingAbility::ManageRecordings), listen, download and delete. A call or a huddle has no
+//! one who leads it: there, whoever started a recording downloads and deletes it.
 
 use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow, col};
@@ -12,18 +13,17 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::Member;
 use serde::Serialize;
 
-use crate::attending::participant;
 use crate::consents::attendees_of;
 use crate::events::RecordingAccessed;
 use crate::media::Media;
 use crate::meeting::Role;
-use crate::messages::{ONLY_HOSTS, RECORDING_RUNNING};
+use crate::messages::{ONLY_HOSTS, ONLY_WHO_STARTED_IT, RECORDING_RUNNING};
 use crate::recordings::{RecordingId, TrackState};
 use crate::refused::{not_now, refused};
-use crate::rows::{MemberKind, columns_of};
+use crate::rows::{MemberKind, columns_of, is_member, member_from};
 use crate::sealing::{FileKey, Sealed};
 use crate::storing::{RecordingStore, delete};
-use crate::{Attendee, MeetingAbility, MeetingAccount, MeetingId};
+use crate::{Attendee, MeetingAbility, MeetingAccount, MeetingId, MeetingKind};
 
 /// Where the sound of a kept recording stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -82,6 +82,43 @@ pub(crate) enum Reach {
     All,
     /// Listen to those `Member` was in the room for.
     Heard(Member),
+    /// In a call or a huddle: listen to those `Member` was in the room for, and download and delete those they started.
+    Shared(Member),
+}
+
+impl Reach {
+    /// Whether it may download and delete what `started_by` started.
+    pub(crate) fn manages(self, started_by: Option<Member>) -> bool {
+        match self {
+            Self::All => true,
+            Self::Heard(_) => false,
+            Self::Shared(member) => started_by == Some(member),
+        }
+    }
+
+    /// Refuses to download and delete what `started_by` started unless it [may](Self::manages).
+    pub(crate) fn check_manages(self, started_by: Option<Member>) -> laravel::Result<()> {
+        if self.manages(started_by) {
+            Ok(())
+        } else {
+            Err(self.refusal())
+        }
+    }
+
+    fn refusal(self) -> laravel::Error {
+        refused(match self {
+            Self::Shared(_) => ONLY_WHO_STARTED_IT,
+            Self::All | Self::Heard(_) => ONLY_HOSTS,
+        })
+    }
+
+    /// Whom it lets listen to and read only what they were in the room for; nobody when it reaches everything.
+    pub(crate) const fn only_heard_by(self) -> Option<Member> {
+        match self {
+            Self::All => None,
+            Self::Heard(member) | Self::Shared(member) => Some(member),
+        }
+    }
 }
 
 /// What `account` may do with the recordings of the meeting `id`: `404` when nothing, so that a meeting or a recording
@@ -90,34 +127,66 @@ pub(crate) async fn reach(id: MeetingId, account: &impl MeetingAccount) -> larav
     if account.may(MeetingAbility::ManageRecordings).await? {
         return Ok(Reach::All);
     }
-    let own = participant(id, account.member()).await?.or_abort(404)?;
-    reach_as(own.role, account).await
+    let place: Place = db::table("meeting_participants")
+        .select(["meeting_participants.role", "meetings.kind"])
+        .join(
+            "meetings",
+            col("meetings.id").eq(col("meeting_participants.meeting_id")),
+        )
+        .filter(col("meeting_participants.meeting_id").eq(id))
+        .filter(is_member(account.member(), "meeting_participants.member")?)
+        .first()
+        .await?
+        .or_abort(404)?;
+    reach_as(place.kind, place.role, account).await
 }
 
-/// What `account`, taking part in a meeting as `role`, may do with its recordings.
-pub(crate) async fn reach_as(role: Role, account: &impl MeetingAccount) -> laravel::Result<Reach> {
-    if role == Role::Host
+/// How someone takes part in a meeting.
+#[derive(FromRow)]
+struct Place {
+    role: Role,
+    kind: MeetingKind,
+}
+
+/// What `account`, taking part as `role` in a meeting of `kind`, may do with its recordings.
+pub(crate) async fn reach_as(kind: MeetingKind, role: Role, account: &impl MeetingAccount) -> laravel::Result<Reach> {
+    if (kind == MeetingKind::Scheduled && role == Role::Host)
         || account.may(MeetingAbility::Moderate).await?
         || account.may(MeetingAbility::ManageRecordings).await?
     {
         return Ok(Reach::All);
     }
-    Ok(Reach::Heard(account.member()))
+    Ok(if kind == MeetingKind::Scheduled {
+        Reach::Heard(account.member())
+    } else {
+        Reach::Shared(account.member())
+    })
 }
 
 /// `404` unless `account` takes part in the meeting `id` or [may manage recordings](MeetingAbility::ManageRecordings),
-/// [`Refused`](crate::Refused) unless they host it or may: what a tool checks before it reads its input.
-#[cfg(feature = "mcp")]
+/// [`Refused`](crate::Refused) unless they host it or may, or recorded something of a call or a huddle: what a tool
+/// checks before it reads its input, and who withdraws someone's consent on their request.
 pub(crate) async fn manages_recordings(id: MeetingId, account: &impl MeetingAccount) -> laravel::Result<()> {
     match reach(id, account).await? {
         Reach::All => Ok(()),
-        Reach::Heard(_) => Err(refused(ONLY_HOSTS)),
+        Reach::Shared(member) if recorded_by(id, member).await? => Ok(()),
+        reach => Err(reach.refusal()),
     }
+}
+
+/// Whether `member` started something that is kept of the meeting `id`: a recording, or a transcript that outlived it.
+async fn recorded_by(id: MeetingId, member: Member) -> laravel::Result<bool> {
+    let started = |table: &str| -> laravel::Result<db::Builder> {
+        Ok(db::table(table)
+            .filter(col("meeting_id").eq(id))
+            .filter(is_member(member, "started_by")?))
+    };
+    Ok(started("meeting_recordings")?.exists().await? || started("meeting_transcripts")?.exists().await?)
 }
 
 /// Only the recordings `reach` may listen to.
 fn heard(query: db::Builder, reach: Reach) -> laravel::Result<db::Builder> {
-    let Reach::Heard(member) = reach else {
+    let Some(member) = reach.only_heard_by() else {
         return Ok(query);
     };
     let (kind, member_id): (MemberKind, i64) = columns_of(member)?;
@@ -137,6 +206,14 @@ struct KeptRow {
     duration_ms: Option<i64>,
     mix_file: Option<String>,
     needs_mix: bool,
+    started_by_kind: MemberKind,
+    started_by_id: i64,
+}
+
+impl KeptRow {
+    const fn started_by(&self) -> Member {
+        member_from(self.started_by_kind, self.started_by_id)
+    }
 }
 
 #[derive(FromRow)]
@@ -165,7 +242,7 @@ pub(crate) async fn recordings_in(id: MeetingId, reach: Reach) -> laravel::Resul
         .order_by(col("id").desc())
         .get()
         .await?;
-    kept(rows, reach == Reach::All).await
+    kept(rows, reach).await
 }
 
 /// What the list of every recording shows of a meeting.
@@ -218,10 +295,10 @@ pub async fn all_recordings(
         .limit(RECORDINGS_PER_PAGE)
         .get()
         .await?;
-    kept(rows, true).await
+    kept(rows, Reach::All).await
 }
 
-async fn kept(rows: Vec<KeptRow>, can_manage: bool) -> laravel::Result<Vec<KeptRecording>> {
+async fn kept(rows: Vec<KeptRow>, reach: Reach) -> laravel::Result<Vec<KeptRecording>> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -264,6 +341,7 @@ async fn kept(rows: Vec<KeptRow>, can_manage: bool) -> laravel::Result<Vec<KeptR
                 (Some(_), None) => KeptState::Empty,
             };
             KeptRecording {
+                can_manage: reach.manages(Some(row.started_by())),
                 id: row.id,
                 meeting_id: row.meeting_id,
                 started_at: row.started_at,
@@ -278,7 +356,6 @@ async fn kept(rows: Vec<KeptRow>, can_manage: bool) -> laravel::Result<Vec<KeptR
                     .ended_at
                     .zip(retention)
                     .and_then(|(ended, hours)| ended.checked_add(hours.hours()).ok()),
-                can_manage,
             }
         })
         .collect())
@@ -290,7 +367,8 @@ async fn kept(rows: Vec<KeptRow>, can_manage: bool) -> laravel::Result<Vec<KeptR
 ///
 /// - `404` when the meeting or the recording isn't there, or `by` neither takes part in the meeting nor
 ///   [may manage recordings](MeetingAbility::ManageRecordings).
-/// - [`Refused`](crate::Refused) (`403`) when `by` takes part but doesn't host it.
+/// - [`Refused`](crate::Refused) (`403`) when `by` takes part but doesn't host it, or didn't start this recording of a
+///   call or a huddle.
 /// - [`NotNow`](crate::NotNow) (`409`) while it runs.
 /// - The database's error, or the disk's.
 pub async fn delete_recording(id: MeetingId, recording: RecordingId, by: &impl MeetingAccount) -> laravel::Result<()> {
@@ -301,9 +379,7 @@ pub async fn delete_recording(id: MeetingId, recording: RecordingId, by: &impl M
         .first()
         .await?
         .or_abort(404)?;
-    if reach != Reach::All {
-        return Err(refused(ONLY_HOSTS));
-    }
+    reach.check_manages(Some(row.started_by()))?;
     if row.ended_at.is_none() {
         return Err(not_now(RECORDING_RUNNING));
     }
@@ -314,6 +390,8 @@ pub async fn delete_recording(id: MeetingId, recording: RecordingId, by: &impl M
 
 #[derive(FromRow)]
 struct SoundRow {
+    started_by_kind: MemberKind,
+    started_by_id: i64,
     mix_file: Option<String>,
     mix_key: Option<Encrypted<String>>,
 }
@@ -369,14 +447,14 @@ pub(crate) async fn sound(
 ) -> laravel::Result<Response> {
     let reach = reach(id, viewer).await?;
     let row: SoundRow = heard(db::table("meeting_recordings"), reach)?
-        .select(["mix_file", "mix_key"])
+        .select(["started_by_kind", "started_by_id", "mix_file", "mix_key"])
         .filter(col("id").eq(recording))
         .filter(col("meeting_id").eq(id))
         .first()
         .await?
         .or_abort(404)?;
-    if download && reach != Reach::All {
-        return Err(refused(ONLY_HOSTS));
+    if download {
+        reach.check_manages(Some(member_from(row.started_by_kind, row.started_by_id)))?;
     }
     let (Some(file), Some(key)) = (row.mix_file, row.mix_key) else {
         return Err(laravel::abort(404));

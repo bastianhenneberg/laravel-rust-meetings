@@ -71,6 +71,8 @@ pub const LAST_HOST: &str = "A meeting keeps at least one host.";
 pub const RECORDING_NOT_ALLOWED: &str = "This meeting was scheduled without recording.";
 /// The refusal of a recording in a call or a huddle that can't be recorded, as the application doesn't let them be.
 pub const CONVERSATION_NOT_RECORDED: &str = "This conversation can't be recorded.";
+/// The refusal to download or delete a recording or a transcript of a call or a huddle by someone who didn't start it.
+pub const ONLY_WHO_STARTED_IT: &str = "Only whoever started this recording can do that.";
 /// The refusal to start or stop recording a call or a huddle by someone who neither may record nor hosts it.
 pub const ONLY_WHO_RECORDS: &str = "Only someone who may record can do that.";
 /// The answer to a recording of a call or a huddle by someone who isn't in its room.
@@ -143,8 +145,7 @@ pub const TOOL_MEETING_RECORDING_START: &str = "Starts recording a meeting, as a
 /// The description of the MCP tool `meeting_recordings_list`.
 pub const TOOL_MEETING_RECORDINGS_LIST: &str = "Lists the kept recordings of a meeting the holder may listen to, or with the right to manage recordings those of every meeting, newest first; when each is deleted, and whose sound is in it.";
 /// The description of the MCP tool `meeting_recording_delete`.
-pub const TOOL_MEETING_RECORDING_DELETE: &str =
-    "Deletes a recording with all its files, as a host or with the right to manage recordings.";
+pub const TOOL_MEETING_RECORDING_DELETE: &str = "Deletes a recording with all its files, as a host, as whoever started it in a call or a huddle, or with the right to manage recordings.";
 /// The description of the MCP tool `meeting_recording_stop`.
 pub const TOOL_MEETING_RECORDING_STOP: &str =
     "Stops recording a meeting, as a host, or a call or a huddle, with the right to record; it goes on.";
@@ -153,9 +154,8 @@ pub const TOOL_MEETING_TRANSCRIPTS_SEARCH: &str = "Searches the transcripts the 
 /// The description of the MCP tool `meeting_transcript_read`.
 pub const TOOL_MEETING_TRANSCRIPT_READ: &str = "Reads the transcripts of a meeting the holder may read: each line with its time from the start of the recording, its speaker and its words; with a query, only the lines that have the words.";
 /// The description of the MCP tool `meeting_transcript_delete`.
-pub const TOOL_MEETING_TRANSCRIPT_DELETE: &str =
-    "Deletes a transcript with all its lines, as a host or with the right to manage recordings.";
+pub const TOOL_MEETING_TRANSCRIPT_DELETE: &str = "Deletes a transcript with all its lines, as a host, as whoever started its recording in a call or a huddle, or with the right to manage recordings.";
 /// The description of the MCP tool `meeting_consent_give`.
 pub const TOOL_MEETING_CONSENT_GIVE: &str = "Gives the holder's consent to a recording or a transcript of a meeting.";
 /// The description of the MCP tool `meeting_consent_withdraw`.
-pub const TOOL_MEETING_CONSENT_WITHDRAW: &str = "Declines a recording or a transcript of a meeting for the holder, or withdraws the consent they gave; with an attendee, as a host, withdraws theirs on their request, which deletes what was recorded of them.";
+pub const TOOL_MEETING_CONSENT_WITHDRAW: &str = "Declines a recording or a transcript of a meeting for the holder, or withdraws the consent they gave; with an attendee, as a host or whoever recorded the call or the huddle, withdraws theirs on their request, which deletes what was recorded of them.";

@@ -3,19 +3,23 @@
 
 use laravel::broadcast;
 use laravel::db::{self, values};
+use laravel::event;
 use laravel::queue;
+use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    CONVERSATION_NOT_RECORDED, CallAnswer, ConsentKind, MEETING_ENDED, MeetingAccount, MeetingId, NOT_IN_THE_ROOM,
-    NewMeeting, ONLY_HOSTS, ONLY_WHO_RECORDS, RecordingUnavailable, Records, SyncRecording, answer_call, call, end,
-    give_consent, hang_up, join, schedule, start_huddle, start_recording, withdraw_consent,
+    CONVERSATION_NOT_RECORDED, CallAnswer, ConsentKind, MEETING_ENDED, MeetingAbility, MeetingAccount, MeetingId,
+    NOT_IN_THE_ROOM, NewMeeting, ONLY_HOSTS, ONLY_WHO_RECORDS, ONLY_WHO_STARTED_IT, RecordingUnavailable, Records,
+    StoreRecordings, SyncRecording, TranscribeTrack, TranscriptReady, answer_call, call, end, give_consent, hang_up,
+    join, schedule, search_transcripts, start_huddle, start_recording, stop_recording, withdraw_consent,
 };
 use serde_json::json;
 
-use crate::common::{count, group_of, meeting_column, room_of};
+use crate::common::{count, group_of, meeting_column, room_of, searches_what_the_test_wrote};
+use crate::kept::fake_mixer;
 use crate::scene::attending;
-use crate::web::{self, User, in_room, report, send};
+use crate::web::{self, Heard, INBOX, User, fake_disks, hears, in_room, report, send};
 
 /// A conversation that may be recorded: its meeting, its room, and the people in it.
 struct Conversation {
@@ -92,6 +96,53 @@ impl Conversation {
 
     fn recording(&self) -> String {
         format!("/meetings/{}/recording", self.id)
+    }
+
+    /// `starter` records sound and transcript of `heard`, the people in the room, who consent to both, and stops; both
+    /// are kept, with everyone's name said once.
+    async fn is_kept(&self, app: &Application, starter: &User, heard: &[&User]) -> laravel::Result<()> {
+        for user in heard {
+            for kind in [ConsentKind::Recording, ConsentKind::Transcript] {
+                give_consent(self.id, attending(user), kind).await?;
+            }
+        }
+        start_recording(self.id, starter, Records::SoundAndTranscript).await?;
+        self.sync(app).await;
+        let files = in_room(&self.room, |room| room.files.clone());
+        assert_eq!(files.len(), heard.len());
+        for (file, user) in files.iter().zip(heard) {
+            let sound = format!("{}: {};", self.room, user.name);
+            hears(&sound, Heard::Says(vec![(1000, 2000, "Hallo")]));
+            storage::disk(INBOX)?.put(file, sound).await?;
+        }
+        stop_recording(self.id, starter).await?;
+        self.sync(app).await;
+        app.job(StoreRecordings::of(self.id)).await.assert_succeeded();
+        let tracks: Vec<i64> = db::table("meeting_recording_tracks")
+            .filter(db::col("transcript_state").eq("pending"))
+            .pluck("id")
+            .await?;
+        for track in tracks {
+            app.job(TranscribeTrack::of(track)).await.assert_succeeded();
+        }
+        Ok(())
+    }
+
+    /// Where the only recording and the only transcript are.
+    async fn kept(&self) -> laravel::Result<[String; 2]> {
+        let id = |table: &str| db::table(table).value::<i64>("id");
+        Ok([
+            format!(
+                "/meetings/{}/recordings/{}",
+                self.id,
+                id("meeting_recordings").await?.unwrap()
+            ),
+            format!(
+                "/meetings/{}/transcripts/{}",
+                self.id,
+                id("meeting_transcripts").await?.unwrap()
+            ),
+        ])
     }
 }
 
@@ -354,4 +405,155 @@ async fn without_the_applications_word_no_conversation_is_recordable(_app: Appli
 #[laravel::test(app = web::create_app_that_cant_record_conversations)]
 async fn without_a_recording_service_no_conversation_is_recordable(_app: Application) -> laravel::Result<()> {
     neither_a_call_nor_a_huddle_is_recordable().await
+}
+
+/// Ada called, so she hosts the call; Grace recorded it. Mia manages recordings, and took no part.
+#[laravel::test(app = web::create_app_that_records_conversations)]
+async fn whoever_started_a_recording_or_manages_them_downloads_and_deletes_it(app: Application) -> laravel::Result<()> {
+    let (_disks, _mixer) = (fake_disks(), fake_mixer());
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let grace = User::recorder("Grace").await?;
+    let stranger = User::recorder("Alan").await?;
+    let manager = User::may_do("Mia", &[MeetingAbility::Use, MeetingAbility::ManageRecordings]).await?;
+
+    for deletes in [&grace, &manager] {
+        let called = Conversation::call(&app, &ada, &grace).await?;
+        called.is_kept(&app, &grace, &[&ada, &grace]).await?;
+        let kept = called.kept().await?;
+
+        for (list, user, manages) in [
+            ("recordings", &ada, false),
+            ("recordings", &grace, true),
+            ("transcripts", &ada, false),
+            ("transcripts", &grace, true),
+        ] {
+            send(
+                &app,
+                "GET",
+                &format!("/meetings/{}/{list}", called.id),
+                Some(user),
+                None,
+            )
+            .await
+            .assert_ok()
+            .assert_json_path("0.can_manage", manages);
+        }
+        // Everyone who was in the room listens; the sound to keep is only for who may delete it, too.
+        let audio = format!("{}/audio", kept[0]);
+        app.get(&audio).acting_as(&ada).await.assert_ok();
+        let download = format!("{audio}?download=1");
+        app.get(&download)
+            .acting_as(&ada)
+            .header("accept", "application/json")
+            .await
+            .assert_forbidden()
+            .assert_json_path("message", ONLY_WHO_STARTED_IT);
+        app.get(&download).acting_as(deletes).await.assert_ok();
+
+        for path in &kept {
+            send(&app, "DELETE", path, None, None).await.assert_unauthorized();
+            send(&app, "DELETE", path, Some(&stranger), None)
+                .await
+                .assert_not_found();
+            send(&app, "DELETE", path, Some(&ada), None)
+                .await
+                .assert_forbidden()
+                .assert_json_path("message", ONLY_WHO_STARTED_IT);
+        }
+        assert_eq!(
+            [count("meeting_recordings").await?, count("meeting_transcripts").await?],
+            [1, 1]
+        );
+        // The transcript outlives its recording, and still belongs to whoever started it.
+        for path in &kept {
+            send(&app, "DELETE", path, Some(deletes), None)
+                .await
+                .assert_no_content();
+        }
+        assert_eq!(
+            [count("meeting_recordings").await?, count("meeting_transcripts").await?],
+            [0, 0]
+        );
+        hang_up(called.id, ada.member()).await?;
+    }
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app_that_records_conversations)]
+async fn whoever_recorded_a_call_withdraws_a_consent_on_request_and_who_called_doesnt(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::recorder("Grace").await?;
+    let called = Conversation::call(&app, &ada, &grace).await?;
+    called.consents(&ada).await?;
+    called.consents(&grace).await?;
+    let of = |user: &User| format!("/meetings/{}/participants/p:{}/consents/recording", called.id, user.id);
+    let withdrawn = || async {
+        db::table("meeting_consents")
+            .filter(db::col("withdrawn_at").is_not_null())
+            .count()
+            .await
+    };
+
+    // Nobody recorded anything yet.
+    send(&app, "DELETE", &of(&ada), Some(&grace), None)
+        .await
+        .assert_forbidden();
+    start_recording(called.id, &grace, Records::Sound).await?;
+    send(&app, "DELETE", &of(&grace), Some(&ada), None)
+        .await
+        .assert_forbidden()
+        .assert_json_path("message", ONLY_WHO_STARTED_IT);
+    assert_eq!(withdrawn().await?, 0);
+
+    send(&app, "DELETE", &of(&ada), Some(&grace), None)
+        .await
+        .assert_no_content();
+
+    assert_eq!(withdrawn().await?, 1);
+    called.sync(&app).await;
+    assert_eq!(called.recorded(), ["Grace"]);
+    Ok(())
+}
+
+/// Starting a huddle makes no one the reader of what is said in it after they left.
+#[laravel::test(app = web::create_app_that_records_conversations)]
+async fn who_started_the_huddle_and_left_before_the_recording_neither_hears_nor_reads_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let (_disks, _mixer) = (fake_disks(), fake_mixer());
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let events = event::fake();
+    let ada = User::recorder("Ada").await?;
+    let grace = User::recorder("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let huddle = Conversation::huddle(&app, &ada, &[&grace, &alan]).await?;
+    huddle.leaves(&app, &ada).await;
+    in_room(&huddle.room, |room| room.microphones.clear());
+    huddle.enters(&app, &grace).await?;
+    huddle.enters(&app, &alan).await?;
+
+    huddle.is_kept(&app, &grace, &[&grace, &alan]).await?;
+
+    events.assert_dispatched_where::<TranscriptReady>(|ready| ready.recipients == [grace.member(), alan.member()]);
+    for list in ["recordings", "transcripts"] {
+        let path = format!("/meetings/{}/{list}", huddle.id);
+        let listed = |user| send(&app, "GET", &path, Some(user), None);
+        assert_eq!(listed(&ada).await.json(), json!([]), "{list}");
+        assert_eq!(listed(&alan).await.json().as_array().map(Vec::len), Some(1), "{list}");
+    }
+    for path in huddle.kept().await? {
+        send(&app, "DELETE", &path, Some(&ada), None).await.assert_not_found();
+    }
+    assert_eq!(search_transcripts(&ada, "Hallo", None).await?.len(), 0);
+    if searches_what_the_test_wrote() {
+        assert_eq!(search_transcripts(&alan, "Hallo", None).await?.len(), 2);
+    }
+    Ok(())
 }

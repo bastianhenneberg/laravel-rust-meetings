@@ -372,7 +372,7 @@ pub async fn start_recording(id: MeetingId, by: &impl MeetingAccount, records: R
                 .await?,
         );
         if records.asks(ConsentKind::Transcript) {
-            transcripts::begin(id, recording_id, now).await?;
+            transcripts::begin(id, recording_id, by_member, now).await?;
         }
         listen_all_present(id, recording_id).await?;
         RecordingStarted {

@@ -11,15 +11,16 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::Member;
 use serde::{Deserialize, Serialize};
 
-use crate::attending::{hosting, members_of, participant};
+use crate::attending::{members_of, participant};
 use crate::events::ConsentChanged;
+use crate::kept::manages_recordings;
 use crate::locking::{ATTEMPTS, locked, now, still_running};
 use crate::recordings::{self, Records, SyncRecording};
 use crate::restoring::Erased;
 use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
 use crate::storing::StoreRecordings;
 use crate::transcripts;
-use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId};
+use crate::{Attendee, GuestId, MeetingAccount, MeetingId};
 
 /// What an attendee consents to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
@@ -268,17 +269,18 @@ pub async fn withdraw_consent(id: MeetingId, attendee: Attendee, kind: ConsentKi
     .await
 }
 
-/// A host of the meeting `id`, or `by` who [manages recordings](crate::MeetingAbility::ManageRecordings), withdraws
-/// `attendee`'s consent to `kind` on their request, as if they had withdrawn it themselves.
+/// Withdraws `attendee`'s consent to `kind` in the meeting `id` on their request, as if they had withdrawn it themselves.
 ///
-/// Such as for a guest after the meeting or someone who can't sign in any more; the log keeps who did it. One that
+/// `by` hosts the scheduled meeting, recorded the call or the huddle, or
+/// [manages recordings](crate::MeetingAbility::ManageRecordings). Such as for a guest after the meeting or someone who can't sign in any more; the log keeps who did it. One that
 /// isn't given changes nothing.
 ///
 /// # Errors
 ///
 /// - `404` when the meeting isn't there, `by` neither takes part in it nor manages recordings, or `attendee` never
 ///   answered in it.
-/// - [`Refused`](crate::Refused) (`403`) when `by` doesn't host it and doesn't manage recordings.
+/// - [`Refused`](crate::Refused) (`403`) when `by` takes part, but neither hosts it, nor recorded the call or the
+///   huddle, nor manages recordings.
 /// - The database's error.
 pub async fn withdraw_consent_for(
     id: MeetingId,
@@ -287,12 +289,9 @@ pub async fn withdraw_consent_for(
     by: &impl MeetingAccount,
 ) -> laravel::Result<()> {
     let by_member = by.member();
-    let manages = by.may(MeetingAbility::ManageRecordings).await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
-        if !manages {
-            hosting(&meeting, by).await?;
-        }
+        manages_recordings(id, by).await?;
         let kept = consent_of(id, attendee, kind)?
             .first::<ConsentRow>()
             .await?
