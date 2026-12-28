@@ -4,6 +4,27 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.14.0 – 2026-12-28
+
+The meetings run on laravel-rust 0.7.
+
+### Upgrading
+
+1. This release requires laravel-rust 0.7. Upgrade the application to it first, as its `docs/upgrade.md` describes
+   for 0.6 and 0.7, and raise this dependency to `0.14` in the same step, with laravel-rust-chat 0.11,
+   laravel-rust-support 0.3, laravel-rust-mcp-access 0.16 and laravel-rust-wayfinder 0.6, as their upgrade notes
+   describe: an application on laravel-rust 0.7 can't use a crate built for 0.5.
+2. Run `laravel chat:ui`, `laravel meetings:ui` and `laravel wayfinder:generate` again, as after every update.
+
+No table and no route parameter of this crate has another name: the meetings name their tables themselves, and the
+framework's new rules for plurals and singulars (its 0.6) don't reach them. There is no migration, and the meetings'
+code and the README's examples stay the same.
+
+### Changed
+
+- **Breaking:** built on laravel-rust 0.7, laravel-rust-chat 0.11, laravel-rust-support 0.3,
+  laravel-rust-mcp-access 0.16 and, with `ui`, laravel-rust-wayfinder 0.6.
+
 ## 0.13.0 – 2026-12-26
 
 A call rings in the middle of the page, with a sound and a toast that stays, and a list keeps the calls and counts the
