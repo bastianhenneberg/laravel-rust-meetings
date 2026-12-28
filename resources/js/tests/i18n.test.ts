@@ -107,6 +107,21 @@ describe('the wording', () => {
         }
     });
 
+    it('names no meeting where it speaks of a recording, which may be of a call or a huddle', () => {
+        const spoken = (Object.keys(messages.en) as MessageKey[]).filter((key) =>
+            /^meetings\.(?:recording|transcript)\.(?:running|over|interrupted|question|explained|given|declined|withdrawn|unanswered)|^meetings\.show\.recording_description$|^meetings\.kept\.withdraw_for/.test(
+                key,
+            ),
+        );
+
+        expect(spoken.length).toBeGreaterThan(18);
+        for (const t of [translate('en'), translate('de'), translate('de', undefined, true)]) {
+            for (const key of spoken) {
+                expect(t(key), key).not.toMatch(/meeting/i);
+            }
+        }
+    });
+
     it('addresses members as “du” in German, and as “Sie” only in the texts guests alone see', () => {
         const server = Object.fromEntries(serverMessages().map(([name, text]) => [text, `meetings.errors.${name}`]));
         const german = [

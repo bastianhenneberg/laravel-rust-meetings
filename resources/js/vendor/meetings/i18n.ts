@@ -89,7 +89,7 @@ const en = {
     'meetings.show.allows_description':
         'You can change this before and during the meeting, until something was recorded. A recording starts only in the room, and only who agrees is recorded.',
     'meetings.show.recording_description':
-        'The sound of this meeting may be recorded, or what is said written down. You alone decide about each.',
+        'The sound may be recorded, or what is said written down. You alone decide about each.',
     'meetings.show.host': 'Host',
     'meetings.show.present': 'In the room',
     'meetings.show.invite': 'Invite',
@@ -174,7 +174,7 @@ const en = {
     'meetings.room.next_page': 'Next page',
     'meetings.room.audio_blocked': 'Your browser holds the sound back until you allow it.',
     'meetings.room.start_audio': 'Turn sound on',
-    'meetings.recording.running': 'This meeting is being recorded',
+    'meetings.recording.running': 'What is said here is being recorded',
     'meetings.recording.over': 'The recording has ended.',
     'meetings.recording.question': 'May we record you?',
     'meetings.recording.explained':
@@ -184,7 +184,7 @@ const en = {
     'meetings.recording.given': 'You agreed to be recorded.',
     'meetings.recording.declined': 'You didn’t agree, so you aren’t recorded.',
     'meetings.recording.withdrawn':
-        'You withdrew your consent. You aren’t recorded, and what was recorded of you in this meeting is marked for deletion.',
+        'You withdrew your consent. You aren’t recorded, and what was recorded of you here is marked for deletion.',
     'meetings.recording.unanswered': 'You weren’t recorded: you didn’t agree to it.',
     'meetings.recording.withdraw': 'Withdraw consent',
     'meetings.recording.change': 'Change answer',
@@ -219,11 +219,11 @@ const en = {
     'meetings.transcript.given': 'You agreed that what you say is written down.',
     'meetings.transcript.declined': 'You didn’t agree, so nothing you say is written down.',
     'meetings.transcript.withdrawn':
-        'You withdrew your consent. Nothing you say is written down, and your lines in this meeting’s transcripts are deleted.',
+        'You withdrew your consent. Nothing you say is written down, and your lines in the transcripts here are deleted.',
     'meetings.transcript.unanswered': 'Nothing you said was written down: you didn’t agree to it.',
     'meetings.transcript.transcribed': 'Transcript',
     'meetings.transcript.running': 'What is said here is being written down',
-    'meetings.transcript.running_both': 'This meeting is being recorded and written down',
+    'meetings.transcript.running_both': 'What is said here is being recorded and written down',
     'meetings.transcript.ready': 'The transcript of “:title” is ready.',
     'meetings.transcript.ready_untitled': 'The transcript of your conversation is ready.',
     'meetings.transcript.states.writing': 'Being written',
@@ -267,7 +267,7 @@ const en = {
     'meetings.kept.withdraw_for': 'Delete on request',
     'meetings.kept.withdraw_for_label': 'Delete what was recorded of :name on their request',
     'meetings.kept.withdraw_for_confirm':
-        'The consent of :name is withdrawn on their request: what was recorded of them in this meeting is deleted, and the rest is mixed anew.',
+        'The consent of :name is withdrawn on their request: what was recorded of them here is deleted, and the rest is mixed anew.',
     'meetings.kept.all': 'All recordings',
     'meetings.kept.all_description': 'The recordings of every meeting, the newest first, until they are deleted.',
     'meetings.kept.meeting': 'Meeting :name',
@@ -434,7 +434,7 @@ const de: Record<MessageKey, string> = {
     'meetings.show.allows_description':
         'Das kannst du vor und während des Meetings ändern, bis etwas aufgenommen wurde. Eine Aufnahme startet erst im Raum, und nur wer zustimmt, wird aufgenommen.',
     'meetings.show.recording_description':
-        'Der Ton dieses Meetings kann aufgenommen oder mitgeschrieben werden, was gesagt wird. Über beides entscheidest für dich nur du.',
+        'Der Ton kann aufgenommen oder mitgeschrieben werden, was gesagt wird. Über beides entscheidest für dich nur du.',
     'meetings.show.host': 'Leitung',
     'meetings.show.present': 'Im Raum',
     'meetings.show.invite': 'Einladen',
@@ -529,7 +529,7 @@ const de: Record<MessageKey, string> = {
     'meetings.recording.given': 'Du hast zugestimmt, aufgenommen zu werden.',
     'meetings.recording.declined': 'Du hast nicht zugestimmt und wirst nicht aufgenommen.',
     'meetings.recording.withdrawn':
-        'Du hast deine Einwilligung widerrufen. Du wirst nicht aufgenommen, und was in diesem Meeting von dir aufgenommen wurde, ist zum Löschen vorgemerkt.',
+        'Du hast deine Einwilligung widerrufen. Du wirst nicht aufgenommen, und was hier von dir aufgenommen wurde, ist zum Löschen vorgemerkt.',
     'meetings.recording.unanswered': 'Du wurdest nicht aufgenommen: Du hast nicht zugestimmt.',
     'meetings.recording.withdraw': 'Einwilligung widerrufen',
     'meetings.recording.change': 'Antwort ändern',
@@ -564,11 +564,11 @@ const de: Record<MessageKey, string> = {
     'meetings.transcript.given': 'Du hast zugestimmt, dass aufgeschrieben wird, was du sagst.',
     'meetings.transcript.declined': 'Du hast nicht zugestimmt, darum wird nichts von dir aufgeschrieben.',
     'meetings.transcript.withdrawn':
-        'Du hast deine Einwilligung widerrufen. Nichts von dir wird aufgeschrieben, und deine Zeilen in den Mitschriften dieses Meetings werden gelöscht.',
+        'Du hast deine Einwilligung widerrufen. Nichts von dir wird aufgeschrieben, und deine Zeilen in den Mitschriften hier werden gelöscht.',
     'meetings.transcript.unanswered': 'Nichts von dir wurde aufgeschrieben: Du hast nicht zugestimmt.',
     'meetings.transcript.transcribed': 'Mitschrift',
     'meetings.transcript.running': 'Was hier gesagt wird, wird mitgeschrieben',
-    'meetings.transcript.running_both': 'Dieses Meeting wird aufgenommen und mitgeschrieben',
+    'meetings.transcript.running_both': 'Was hier gesagt wird, wird aufgenommen und mitgeschrieben',
     'meetings.transcript.ready': 'Die Mitschrift von „:title“ ist fertig.',
     'meetings.transcript.ready_untitled': 'Die Mitschrift eures Gesprächs ist fertig.',
     'meetings.transcript.states.writing': 'Wird geschrieben',
@@ -613,7 +613,7 @@ const de: Record<MessageKey, string> = {
     'meetings.kept.withdraw_for': 'Auf Wunsch löschen',
     'meetings.kept.withdraw_for_label': 'Was von :name aufgenommen wurde, auf Wunsch löschen',
     'meetings.kept.withdraw_for_confirm':
-        'Die Einwilligung von :name wird auf Wunsch widerrufen: Was in diesem Meeting von dieser Person aufgenommen wurde, wird gelöscht, und der Rest wird neu gemischt.',
+        'Die Einwilligung von :name wird auf Wunsch widerrufen: Was hier von dieser Person aufgenommen wurde, wird gelöscht, und der Rest wird neu gemischt.',
     'meetings.kept.all': 'Alle Aufnahmen',
     'meetings.kept.all_description': 'Die Aufnahmen aller Meetings, die neuesten zuerst, bis sie gelöscht werden.',
     'meetings.kept.meeting': 'Meeting :name',
@@ -713,7 +713,7 @@ const deForGuests: Partial<Record<MessageKey, string>> = {
     'meetings.recording.given': 'Sie haben zugestimmt, aufgenommen zu werden.',
     'meetings.recording.declined': 'Sie haben nicht zugestimmt und werden nicht aufgenommen.',
     'meetings.recording.withdrawn':
-        'Sie haben Ihre Einwilligung widerrufen. Sie werden nicht aufgenommen, und was in diesem Meeting von Ihnen aufgenommen wurde, ist zum Löschen vorgemerkt.',
+        'Sie haben Ihre Einwilligung widerrufen. Sie werden nicht aufgenommen, und was hier von Ihnen aufgenommen wurde, ist zum Löschen vorgemerkt.',
     'meetings.recording.unanswered': 'Sie wurden nicht aufgenommen: Sie haben nicht zugestimmt.',
     'meetings.transcript.question': 'Dürfen wir aufschreiben, was Sie sagen?',
     'meetings.transcript.explained':
@@ -721,7 +721,7 @@ const deForGuests: Partial<Record<MessageKey, string>> = {
     'meetings.transcript.given': 'Sie haben zugestimmt, dass aufgeschrieben wird, was Sie sagen.',
     'meetings.transcript.declined': 'Sie haben nicht zugestimmt, darum wird nichts von Ihnen aufgeschrieben.',
     'meetings.transcript.withdrawn':
-        'Sie haben Ihre Einwilligung widerrufen. Nichts von Ihnen wird aufgeschrieben, und Ihre Zeilen in den Mitschriften dieses Meetings werden gelöscht.',
+        'Sie haben Ihre Einwilligung widerrufen. Nichts von Ihnen wird aufgeschrieben, und Ihre Zeilen in den Mitschriften hier werden gelöscht.',
     'meetings.transcript.unanswered': 'Nichts von Ihnen wurde aufgeschrieben: Sie haben nicht zugestimmt.',
     'meetings.errors.network': 'Keine Verbindung. Versuchen Sie es gleich noch einmal.',
     'meetings.errors.forbidden': 'Das dürfen Sie nicht.',
