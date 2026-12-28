@@ -69,6 +69,18 @@ impl MeetingsServiceProvider {
         self
     }
 
+    /// Lets calls and huddles be recorded, by whoever takes part, is in the room and may
+    /// [`Record`](crate::MeetingAbility::Record); each attendee is recorded only with their own consent, as in a
+    /// scheduled meeting. Without, only meetings scheduled with a recording are: check first that the application's
+    /// privacy notice says so.
+    ///
+    /// It holds for the calls and huddles that start from then on, and only where recordings are
+    /// [kept](Self::keeping_recordings).
+    pub const fn recording_calls_and_huddles(mut self) -> Self {
+        self.application.record_calls_and_huddles();
+        self
+    }
+
     /// Writes down what attendees say who consent to a transcript, with `transcriber`, such as a Whisper server of the
     /// application's own: without one, no recording asks for a transcript.
     ///

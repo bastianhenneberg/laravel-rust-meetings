@@ -7,18 +7,19 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{ConversationId, Title};
 use laravel_rust_meetings::{
-    GuestId, GuestName, LASTS_TOO_LONG, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, MEETING_ENDED, MeetingAbility,
-    MeetingAccount, MeetingId, NewMeeting, ONLY_HOSTS, ONLY_THE_PERSON, RECORDING_NOT_ALLOWED, STARTS_TOO_LATE, arrive,
-    call, schedule,
+    CallAnswer, GuestId, GuestName, LASTS_TOO_LONG, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, MEETING_ENDED, MeetingAbility,
+    MeetingAccount, MeetingId, NOT_IN_THE_ROOM, NewMeeting, ONLY_HOSTS, ONLY_THE_PERSON, RECORDING_NOT_ALLOWED,
+    STARTS_TOO_LATE, answer_call, arrive, call, join, schedule,
 };
 use serde_json::{Value, json};
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
 use crate::guests::{arrive as guest_arrives, path_of};
 use crate::web::mcp::{
-    FORBIDDEN, NOT_FOUND, call_as_agent, create_app, done, invalid, note, reading_token, refused, rpc, token,
+    FORBIDDEN, NOT_FOUND, call_as_agent, create_app, create_app_that_records_conversations, done, invalid, note,
+    reading_token, refused, rpc, token,
 };
-use crate::web::{User, asked_about};
+use crate::web::{User, asked_about, report};
 
 /// What the tools name: a meeting Ada hosts with Grace, open to guests, with a guest waiting; a call of Grace that
 /// rings for Ada; and a conversation of the two for a huddle.
@@ -1202,5 +1203,79 @@ async fn a_tool_turned_away_for_the_meetings_state_tells_why_and_is_logged_as_de
         .value("outcome")
         .await?;
     assert_eq!(outcome.as_deref(), Some("denied"));
+    Ok(())
+}
+
+/// A call of Ada, which Grace accepted; each of `present` is in its room.
+async fn accepted_call(app: &Application, ada: &User, grace: &User, present: &[&User]) -> laravel::Result<MeetingId> {
+    let called = call(ada.member(), grace.member()).await?.id;
+    answer_call(called, grace.member(), CallAnswer::Accept).await?;
+    let room = room_of(called).await?;
+    for user in present {
+        join(called, *user).await?;
+        report(app, &format!("joined {room} {}", user.member()))
+            .await
+            .assert_no_content();
+    }
+    Ok(called)
+}
+
+#[laravel::test(app = create_app_that_records_conversations)]
+async fn recording_a_call_by_a_tool_asks_for_the_right_and_the_room_before_its_arguments(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::recorder("Grace").await?;
+    let stranger = User::recorder("Alan").await?;
+    let called = accepted_call(&app, &ada, &grace, &[&ada]).await?;
+    let (adas, graces, strangers) = (token(&ada).await?, token(&grace).await?, token(&stranger).await?);
+    let start = "meeting_recording_start";
+    let unread = json!({ "meeting": called.get(), "records": { "not": "readable" } });
+
+    assert_eq!(refused(&app, &adas, start, unread.clone()).await, FORBIDDEN);
+    assert_eq!(refused(&app, &strangers, start, unread.clone()).await, NOT_FOUND);
+    let errors = invalid(&app, &graces, start, unread).await;
+    assert!(errors["records"][0].is_string(), "{errors}");
+    let sound = json!({ "meeting": called.get(), "records": "sound" });
+    assert_eq!(refused(&app, &graces, start, sound.clone()).await, NOT_IN_THE_ROOM);
+    assert_eq!(count("meeting_recordings").await?, 0);
+
+    let room = room_of(called).await?;
+    report(&app, &format!("joined {room} {}", grace.member()))
+        .await
+        .assert_no_content();
+    assert_eq!(done(&app, &graces, start, sound).await["state"], "running");
+    let stop = json!({ "meeting": called.get() });
+    assert_eq!(
+        refused(&app, &strangers, "meeting_recording_stop", stop.clone()).await,
+        NOT_FOUND
+    );
+    done(&app, &graces, "meeting_recording_stop", stop).await;
+    let states: Vec<String> = laravel::db::table("meeting_recordings").pluck("state").await?;
+    assert_eq!(states, ["ended"]);
+    Ok(())
+}
+
+/// An agent with an account of its own that may record is called and takes part, but never comes into a room.
+#[laravel::test(app = create_app_that_records_conversations)]
+async fn an_agent_records_no_call_it_isnt_in(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let assistant = User::recorder("Assistant").await?;
+    let called = accepted_call(&app, &ada, &assistant, &[&ada]).await?;
+
+    let answer = refused(
+        &app,
+        &token(&assistant).await?,
+        "meeting_recording_start",
+        json!({ "meeting": called.get() }),
+    )
+    .await;
+
+    assert_eq!(answer, NOT_IN_THE_ROOM);
+    assert_eq!(count("meeting_recordings").await?, 0);
     Ok(())
 }

@@ -1,4 +1,5 @@
-//! Recording a meeting: a host starts and stops it, and the sound of each attendee who consented is recorded on a
+//! Recording a meeting: a host starts and stops it, in a call or a huddle whoever may record, and the sound of each
+//! attendee who consented is recorded on a
 //! track of its own.
 //!
 //! What should be recorded is in the database; the media server does the recording. One job, [`SyncRecording`], brings
@@ -18,7 +19,7 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::Member;
 use serde::{Deserialize, Serialize};
 
-use crate::attending::{hosting, hosts_of, members_of};
+use crate::attending::{hosting, hosts_of, members_of, participant};
 use crate::consents::{answers_in, consenting};
 use crate::events::{
     RecordingEnded, RecordingResumed, RecordingStarted, RecordingUnavailable, TrackRecordingEnded,
@@ -26,13 +27,16 @@ use crate::events::{
 };
 use crate::locking::{ATTEMPTS, locked, now, still_running};
 use crate::media::{Capture, CaptureId, CaptureState, Media, Microphone, Recorded, RoomName, RoomNotice};
-use crate::messages::{MEETING_NOT_STARTED, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, TRANSCRIPTS_NOT_SET_UP};
-use crate::refused::{not_now, refused};
-use crate::rows::{MeetingRow, MemberKind, columns_of, is_member, member_from};
+use crate::messages::{
+    CONVERSATION_NOT_RECORDED, MEETING_NOT_STARTED, NOT_IN_THE_ROOM, ONLY_WHO_RECORDS, RECORDING_NOT_ALLOWED,
+    RECORDING_NOT_SET_UP, TRANSCRIPTS_NOT_SET_UP,
+};
+use crate::refused::{already_recorded, not_now, refused};
+use crate::rows::{MeetingRow, MemberKind, ParticipantRow, columns_of, is_member, member_from};
 use crate::storing::{StoreRecordings, TRACK_TOKEN, meetings_with_late_files, to_forget};
 use crate::transcribing::{self, TranscriptState};
 use crate::transcripts;
-use crate::{Attendee, ConsentKind, Consented, MeetingAccount, MeetingId};
+use crate::{Attendee, ConsentKind, Consented, MeetingAbility, MeetingAccount, MeetingId, MeetingKind, Role};
 
 /// The key of a recording of a meeting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Newtype)]
@@ -266,10 +270,44 @@ impl TrackRow {
     }
 }
 
-/// Starts recording the meeting `id`, as `by`, who hosts it: everyone in the room is shown that it is recorded and
-/// asked for their consent to what `records` says, and whoever gave it is recorded.
+/// `by`'s place in `meeting`, whose recording they may start and stop: as a host, or in a call or a huddle as anyone who
+/// [may record](MeetingAbility::Record). `404` when they don't take part, [`Refused`](crate::Refused) otherwise.
+async fn recording_as(meeting: &MeetingRow, by: &impl MeetingAccount) -> laravel::Result<ParticipantRow> {
+    if meeting.kind == MeetingKind::Scheduled {
+        return hosting(meeting, by).await;
+    }
+    let own = participant(meeting.id, by.member()).await?.or_abort(404)?;
+    if own.role == Role::Host || by.may(MeetingAbility::Record).await? || by.may(MeetingAbility::Moderate).await? {
+        return Ok(own);
+    }
+    Err(refused(ONLY_WHO_RECORDS))
+}
+
+/// Refuses `by` unless they may start and stop the recording of the meeting `id`: what a route and a tool check before
+/// they read their input.
+pub(crate) async fn may_record_in(id: MeetingId, by: &impl MeetingAccount) -> laravel::Result<()> {
+    let meeting: MeetingRow = db::table("meetings")
+        .filter(col("id").eq(id))
+        .first()
+        .await?
+        .or_abort(404)?;
+    recording_as(&meeting, by).await.map(drop)
+}
+
+/// The refusal of a recording in `meeting`, and of a consent to one: it was scheduled without, or the application
+/// doesn't let calls and huddles be recorded.
+pub(crate) fn not_recordable(meeting: &MeetingRow) -> laravel::Error {
+    refused(match meeting.kind {
+        MeetingKind::Scheduled => RECORDING_NOT_ALLOWED,
+        MeetingKind::Instant | MeetingKind::Call => CONVERSATION_NOT_RECORDED,
+    })
+}
+
+/// Starts recording the meeting `id`, as `by`, who hosts it, or who is in the room of a call or a huddle and
+/// [may record](MeetingAbility::Record).
 ///
-/// Starting it again while it runs changes nothing.
+/// Everyone in the room is shown that it is recorded and asked for their consent to what `records` says, and whoever
+/// gave it is recorded. One recording runs at a time.
 ///
 /// Whether `by` may record at all, [`MeetingAbility::Record`](crate::MeetingAbility::Record), is the application's to
 /// say; the routes and the tools ask it.
@@ -277,9 +315,12 @@ impl TrackRow {
 /// # Errors
 ///
 /// - `404` when the meeting isn't there or `by` doesn't take part in it.
-/// - [`Refused`](crate::Refused) (`403`) when `by` doesn't host it or it was scheduled without recording.
-/// - [`NotNow`](crate::NotNow) (`409`) before anyone joined, once it has ended, when the media server isn't set up
-///   to record, or when a transcript is asked for and the application has no [`Transcriber`](crate::Transcriber).
+/// - [`Refused`](crate::Refused) (`403`) when `by` doesn't host it, when it was scheduled without recording, or when the
+///   application doesn't let [calls and huddles](crate::MeetingsServiceProvider::recording_calls_and_huddles) be
+///   recorded.
+/// - [`NotNow`](crate::NotNow) (`409`) before anyone joined, for a call or a huddle `by` isn't in the room of, while a
+///   recording runs, saying who started it, once the meeting has ended, when the media server isn't set up to record, or
+///   when a transcript is asked for and the application has no [`Transcriber`](crate::Transcriber).
 /// - The database's error.
 pub async fn start_recording(id: MeetingId, by: &impl MeetingAccount, records: Records) -> laravel::Result<Recording> {
     let can_record = laravel::resolve::<Media>().await?.can_record();
@@ -287,10 +328,10 @@ pub async fn start_recording(id: MeetingId, by: &impl MeetingAccount, records: R
     let by_member = by.member();
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
-        hosting(&meeting, by).await?;
+        let own = recording_as(&meeting, by).await?;
         still_running(&meeting)?;
         if !meeting.allows_recording {
-            return Err(refused(RECORDING_NOT_ALLOWED));
+            return Err(not_recordable(&meeting));
         }
         if !can_record {
             return Err(not_now(RECORDING_NOT_SET_UP));
@@ -301,8 +342,15 @@ pub async fn start_recording(id: MeetingId, by: &impl MeetingAccount, records: R
         if meeting.started_at.is_none() {
             return Err(not_now(MEETING_NOT_STARTED));
         }
+        // Whoever records a conversation hears it, too: nobody records one from outside.
+        if meeting.kind != MeetingKind::Scheduled && !own.is_present {
+            return Err(not_now(NOT_IN_THE_ROOM));
+        }
         if let Some(running) = running_in(id).await? {
-            return Ok(running.into_recording());
+            let starter = member_from(running.started_by_kind, running.started_by_id);
+            return Err(already_recorded(
+                &transcripts::name_of(id, Attendee::Member(starter)).await?,
+            ));
         }
         let now = now()?;
         let (kind, member_id) = columns_of(by_member)?;
@@ -349,7 +397,8 @@ pub async fn start_recording(id: MeetingId, by: &impl MeetingAccount, records: R
     .await
 }
 
-/// Stops recording the meeting `id`, as `by`, who hosts it; the meeting goes on. Stopping it again changes nothing.
+/// Stops recording the meeting `id`, as `by`, who hosts it, or takes part in a call or a huddle and
+/// [may record](MeetingAbility::Record); the meeting goes on. Stopping it again changes nothing.
 ///
 /// Hosting is enough: whoever hosts may stop a recording they may not start.
 ///
@@ -362,7 +411,7 @@ pub async fn stop_recording(id: MeetingId, by: &impl MeetingAccount) -> laravel:
     let by_member = by.member();
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let meeting = locked(id).await?;
-        hosting(&meeting, by).await?;
+        recording_as(&meeting, by).await?;
         end_running(id, Some(by_member)).await
     })
     .await
@@ -628,15 +677,30 @@ impl SyncRecording {
 
 /// Tells the hosts of the meeting `id`, when it is recorded now, that someone who consented isn't.
 async fn unavailable(id: MeetingId) -> laravel::Result<()> {
-    if running_in(id).await?.is_none() {
+    let Some(running) = running_in(id).await? else {
         return Ok(());
-    }
+    };
     RecordingUnavailable {
         meeting_id: id,
-        recipients: hosts_of(id).await?,
+        recipients: following(id, running.id).await?,
     }
     .dispatch()
     .await
+}
+
+/// Who hears how `recording` of the meeting `id` fares: the hosts, and who started it while they take part.
+async fn following(id: MeetingId, recording: RecordingId) -> laravel::Result<Vec<Member>> {
+    let followed: RecordingRow = db::table("meeting_recordings")
+        .filter(col("id").eq(recording))
+        .first()
+        .await?
+        .or_abort(404)?;
+    let starter = member_from(followed.started_by_kind, followed.started_by_id);
+    let mut told = hosts_of(id).await?;
+    if !told.contains(&starter) && participant(id, starter).await?.is_some() {
+        told.push(starter);
+    }
+    Ok(told)
 }
 
 /// How often a notice is written again because what it says changed while it was written.
@@ -974,7 +1038,7 @@ async fn available_again(id: MeetingId, recording: RecordingId) -> laravel::Resu
     }
     RecordingResumed {
         meeting_id: id,
-        recipients: hosts_of(id).await?,
+        recipients: following(id, recording).await?,
     }
     .dispatch()
     .await

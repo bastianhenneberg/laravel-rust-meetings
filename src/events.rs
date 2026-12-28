@@ -209,19 +209,20 @@ pub struct RecordingEnded {
 pub struct RecordingUnavailable {
     /// The meeting.
     pub meeting_id: MeetingId,
-    /// Who hears of it: the meeting's hosts.
+    /// Who hears of it: the meeting's hosts, and who started the recording while they take part.
     #[event(skip)]
     pub recipients: Vec<Member>,
 }
 
-/// The media server records again whoever consented, after it couldn't, for the hosts and the application's log.
+/// The media server records again whoever consented, after it couldn't, for whoever follows the recording and the
+/// application's log.
 #[derive(Clone, Debug, Event)]
 #[event(broadcast)]
 #[non_exhaustive]
 pub struct RecordingResumed {
     /// The meeting.
     pub meeting_id: MeetingId,
-    /// Who hears of it: the meeting's hosts.
+    /// Who hears of it: the meeting's hosts, and who started the recording while they take part.
     #[event(skip)]
     pub recipients: Vec<Member>,
 }

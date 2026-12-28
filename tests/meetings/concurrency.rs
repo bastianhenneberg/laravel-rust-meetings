@@ -11,8 +11,9 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     Attendee, CallAnswer, ConsentKind, GuestName, GuestState, MarkMissed, MeetingAccount, MeetingId, Microphone,
-    NewMeeting, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive, call, end, give_consent,
-    guest_state, hang_up, invite, join, remove, schedule, start_huddle, start_recording, turn_away, withdraw_consent,
+    NewMeeting, Recording, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive, call, end,
+    give_consent, guest_state, hang_up, invite, join, remove, schedule, start_huddle, start_recording, turn_away,
+    withdraw_consent,
 };
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
@@ -22,6 +23,10 @@ const ROUNDS: usize = 10;
 
 fn create_app_on_the_database() -> Application {
     web::on_the_database().create()
+}
+
+fn create_app_that_records_conversations_on_the_database() -> Application {
+    web::recording_conversations_on_the_database().create()
 }
 
 /// Stops a test that empties the database `DATABASE_URL` names unless `MEETINGS_CONCURRENCY` names the same one: a
@@ -314,7 +319,7 @@ async fn two_hosts_who_start_recording_at_once_start_one_and_record_each_track_o
             start_recording(id, &ada, Records::Sound),
             start_recording(id, &ada, Records::Sound)
         );
-        assert_eq!(first?.id, second?.id, "round {round}");
+        starts_one(first, second, round);
         let (one, other) = tokio::join!(app.job(SyncRecording::of(id)), app.job(SyncRecording::of(id)));
         one.assert_succeeded();
         other.assert_succeeded();
@@ -328,6 +333,78 @@ async fn two_hosts_who_start_recording_at_once_start_one_and_record_each_track_o
     }
     assert_eq!(count("meeting_recordings").await?, u64::try_from(ROUNDS).unwrap());
     assert_eq!(count("meeting_recording_tracks").await?, u64::try_from(ROUNDS).unwrap());
+    Ok(())
+}
+
+/// Of two who start recording at once, one does, and the other hears that a recording runs.
+fn starts_one(first: laravel::Result<Recording>, second: laravel::Result<Recording>, round: usize) {
+    let refused = match (first, second) {
+        (Ok(_), Err(refused)) | (Err(refused), Ok(_)) => refused,
+        both => panic!("round {round}: {both:?}"),
+    };
+    assert_eq!(refused.status(), StatusCode::CONFLICT, "round {round}: {refused}");
+}
+
+/// A call between `ada` and `grace`, who are both in its room.
+async fn both_in_a_call(app: &Application, ada: &User, grace: &User) -> laravel::Result<MeetingId> {
+    let id = call(ada.member(), grace.member()).await?.id;
+    answer_call(id, grace.member(), CallAnswer::Accept).await?;
+    let room = room_of(id).await?;
+    for user in [ada, grace] {
+        join(id, user).await?;
+        web::report(app, &format!("joined {room} {}", user.member()))
+            .await
+            .assert_no_content();
+    }
+    Ok(id)
+}
+
+#[laravel::test(app = create_app_that_records_conversations_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn both_who_start_recording_their_call_at_once_start_one(app: Application) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let grace = User::recorder("Grace").await?;
+
+    for round in 0..ROUNDS {
+        let id = both_in_a_call(&app, &ada, &grace).await?;
+        let (first, second) = tokio::join!(
+            start_recording(id, &ada, Records::Sound),
+            start_recording(id, &grace, Records::Sound)
+        );
+        starts_one(first, second, round);
+        hang_up(id, ada.member()).await?;
+    }
+    assert_eq!(count("meeting_recordings").await?, u64::try_from(ROUNDS).unwrap());
+    Ok(())
+}
+
+#[laravel::test(app = create_app_that_records_conversations_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn a_recording_started_as_the_call_is_hung_up_ends_with_it_or_never_starts(
+    app: Application,
+) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::recorder("Grace").await?;
+
+    for round in 0..ROUNDS {
+        let id = both_in_a_call(&app, &ada, &grace).await?;
+        let (started, hung_up) = tokio::join!(start_recording(id, &grace, Records::Sound), hang_up(id, ada.member()));
+        hung_up?;
+        if let Err(refused) = started {
+            assert_eq!(refused.status(), StatusCode::CONFLICT, "round {round}");
+        }
+        let running = db::table("meeting_recordings")
+            .filter(col("ended_at").is_null())
+            .count()
+            .await?;
+        assert_eq!(running, 0, "round {round}");
+    }
     Ok(())
 }
 

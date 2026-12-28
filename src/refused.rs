@@ -6,6 +6,8 @@ use laravel::errors::Status;
 use laravel::lang;
 use laravel::validation::InvalidInput;
 
+use crate::messages::{RECORDING_RUNS, RECORDING_RUNS_BY};
+
 /// A change that someone may not make, such as ending a meeting they don't host: it answers `403 Forbidden` with its
 /// message in the current language.
 #[derive(Clone, Debug, PartialEq, Eq, Status)]
@@ -60,6 +62,19 @@ pub(crate) fn not_now(message: &'static str) -> laravel::Error {
     NotNow {
         message,
         translated: lang::get!(message),
+    }
+    .into()
+}
+
+/// The answer that the meeting is recorded already, which `starter` started; without a name, such as after their account
+/// is gone, only that it is.
+pub(crate) fn already_recorded(starter: &str) -> laravel::Error {
+    if starter.is_empty() {
+        return not_now(RECORDING_RUNS);
+    }
+    NotNow {
+        message: RECORDING_RUNS_BY,
+        translated: lang::get!(RECORDING_RUNS_BY, name = starter),
     }
     .into()
 }

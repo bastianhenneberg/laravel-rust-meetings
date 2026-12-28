@@ -183,7 +183,7 @@ pub(crate) struct ParticipantRow {
     pub(crate) invited_at: Timestamp,
     joined_at: Option<Timestamp>,
     left_at: Option<Timestamp>,
-    is_present: bool,
+    pub(crate) is_present: bool,
 }
 
 impl ParticipantRow {

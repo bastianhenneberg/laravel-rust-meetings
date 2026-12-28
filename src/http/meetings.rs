@@ -390,19 +390,20 @@ pub(crate) fn records_of(input: Option<&str>) -> laravel::Result<Records> {
     }
 }
 
-/// `POST /{meeting}/recording`: starts recording, as a host, for the sound, a transcript or both.
+/// `POST /{meeting}/recording`: starts recording, as a host, or in a call or a huddle as whoever may
+/// record, for the sound, a transcript or both.
 pub(crate) async fn store_recording<U: MeetingUser>(
     user: Authenticated<U>,
     Params(id): Params<MeetingId>,
     request: Request,
 ) -> laravel::Result<Json<Recording>> {
-    hosts(id, &*user).await?;
+    crate::recordings::may_record_in(id, &*user).await?;
     let input: RecordsInput = request.parse()?;
     let records = records_of(input.records.as_deref())?;
     Ok(Json(crate::start_recording(id, &*user, records).await?))
 }
 
-/// `DELETE /{meeting}/recording`: stops recording, as a host.
+/// `DELETE /{meeting}/recording`: stops recording, as a host, or in a call or a huddle as whoever may record.
 pub(crate) async fn destroy_recording<U: MeetingUser>(
     user: Authenticated<U>,
     Params(id): Params<MeetingId>,

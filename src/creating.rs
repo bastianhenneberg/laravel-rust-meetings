@@ -6,6 +6,7 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::{Context, ConversationId, Member, Title};
 use serde::Serialize;
 
+use crate::application::Application;
 use crate::events::MeetingCreated;
 use crate::jobs::MarkMissed;
 use crate::locking::{ATTEMPTS, lock_on_sqlite, now};
@@ -179,6 +180,7 @@ pub async fn start_huddle(conversation: ConversationId, by: Member) -> laravel::
     if others.len() > HUDDLE_ANNOUNCED_TO_AT_MOST {
         others.clear();
     }
+    let allows_recording = are_recordable().await?;
     let running = db::transaction_with_attempts(ATTEMPTS, async move |_| {
         lock_conversation(conversation).await?;
         if let Some(id) = running_in(conversation).await? {
@@ -187,7 +189,8 @@ pub async fn start_huddle(conversation: ConversationId, by: Member) -> laravel::
         let now = now()?;
         let row = meeting_row(MeetingKind::Instant, by, now)?
             .set("conversation_id", conversation)
-            .set("running_key", conversation);
+            .set("running_key", conversation)
+            .set("allows_recording", allows_recording);
         let id = MeetingId::new(db::table("meetings").insert_get_id(row, "id").await?);
         add_participant(id, by, Role::Host, None, now).await?;
         Ok(Running::New(Box::new(Started {
@@ -244,19 +247,23 @@ pub async fn call(by: Member, callee: Member) -> laravel::Result<Meeting> {
     if callee == by {
         return Err(invalid("member", CALL_TO_ONESELF));
     }
+    let allows_recording = are_recordable().await?;
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
         let now = now()?;
-        let id = MeetingId::new(
-            db::table("meetings")
-                .insert_get_id(meeting_row(MeetingKind::Call, by, now)?, "id")
-                .await?,
-        );
+        let row = meeting_row(MeetingKind::Call, by, now)?.set("allows_recording", allows_recording);
+        let id = MeetingId::new(db::table("meetings").insert_get_id(row, "id").await?);
         add_participant(id, by, Role::Host, Some(CallState::Accepted), now).await?;
         add_participant(id, callee, Role::Member, Some(CallState::Ringing), now).await?;
         MarkMissed::of(id).dispatch().delay(RING_SECONDS.seconds()).await?;
         created(id, by, vec![callee]).await
     })
     .await
+}
+
+/// Whether calls and huddles that start now may be recorded: the application lets them be, and the media server can.
+async fn are_recordable() -> laravel::Result<bool> {
+    Ok(laravel::resolve::<Application>().await?.records_calls_and_huddles()
+        && laravel::resolve::<Media>().await?.can_record())
 }
 
 /// The members of `members` but `by`, each once; a validation error under `field` for too many.

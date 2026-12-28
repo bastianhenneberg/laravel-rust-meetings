@@ -647,7 +647,7 @@ ended_at: string | null,
  */
 allows_guests: boolean, 
 /**
- * Whether a host may record it, with everyone's own consent.
+ * Whether it may be recorded, with everyone's own consent: by a host, a call or a huddle by whoever may record.
  */
 allows_recording: boolean, 
 /**

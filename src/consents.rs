@@ -14,9 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::attending::{hosting, members_of, participant};
 use crate::events::ConsentChanged;
 use crate::locking::{ATTEMPTS, locked, now, still_running};
-use crate::messages::RECORDING_NOT_ALLOWED;
 use crate::recordings::{self, Records, SyncRecording};
-use crate::refused::refused;
 use crate::restoring::Erased;
 use crate::rows::{MeetingRow, MemberKind, columns_of, member_from};
 use crate::storing::StoreRecordings;
@@ -166,8 +164,8 @@ impl Consented {
 ///
 /// - `404` when the meeting isn't there or `attendee` isn't in it.
 /// - [`NotNow`](crate::NotNow) (`409`) once it has ended.
-/// - [`Refused`](crate::Refused) (`403`) when the meeting was scheduled without recording: nothing is kept. Saying no
-///   is never refused.
+/// - [`Refused`](crate::Refused) (`403`) when the meeting can't be recorded: nothing is kept. Saying no is never
+///   refused.
 /// - The database's error.
 pub async fn give_consent(id: MeetingId, attendee: Attendee, kind: ConsentKind) -> laravel::Result<()> {
     db::transaction_with_attempts(ATTEMPTS, async move |_| {
@@ -175,7 +173,7 @@ pub async fn give_consent(id: MeetingId, attendee: Attendee, kind: ConsentKind) 
         laravel::abort_unless(is_attending(id, attendee).await?, 404)?;
         still_running(&meeting)?;
         if !meeting.allows_recording {
-            return Err(refused(RECORDING_NOT_ALLOWED));
+            return Err(recordings::not_recordable(&meeting));
         }
         let Some(consent_id) = keep_given(id, attendee, kind).await? else {
             return Ok(());

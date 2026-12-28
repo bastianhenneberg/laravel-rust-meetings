@@ -67,12 +67,22 @@ pub const GUEST_LINK_EXPIRED: &str = "This link has expired. Ask the host for a 
 /// The refusal of a host who would take out the meeting's last host.
 pub const LAST_HOST: &str = "A meeting keeps at least one host.";
 
-/// The refusal of a recording in a meeting that was scheduled without, or of a call or a huddle.
+/// The refusal of a recording in a meeting that was scheduled without.
 pub const RECORDING_NOT_ALLOWED: &str = "This meeting was scheduled without recording.";
+/// The refusal of a recording in a call or a huddle that can't be recorded, as the application doesn't let them be.
+pub const CONVERSATION_NOT_RECORDED: &str = "This conversation can't be recorded.";
+/// The refusal to start or stop recording a call or a huddle by someone who neither may record nor hosts it.
+pub const ONLY_WHO_RECORDS: &str = "Only someone who may record can do that.";
+/// The answer to a recording of a call or a huddle by someone who isn't in its room.
+pub const NOT_IN_THE_ROOM: &str = "Join the room before you record.";
 /// The answer to a recording on a media server that isn't set up to record.
 pub const RECORDING_NOT_SET_UP: &str = "Recording isn't possible right now.";
 /// The answer to a recording before anyone joined the meeting.
 pub const MEETING_NOT_STARTED: &str = "Nobody has joined this meeting yet.";
+/// The answer to a second recording while one runs, whose starter has no name any more.
+pub const RECORDING_RUNS: &str = "A recording is already running.";
+/// The answer to a second recording while one runs, with who started it.
+pub const RECORDING_RUNS_BY: &str = "A recording is already running, started by :name.";
 /// The refusal to delete a recording that still runs.
 pub const RECORDING_RUNNING: &str = "Stop the recording before you delete it.";
 /// The answer to a transcript asked for when the application has no transcriber.
@@ -129,14 +139,15 @@ pub const TOOL_MEETING_GUEST_ADMIT: &str = "Lets a waiting guest into a meeting,
 /// The description of the MCP tool `meeting_guest_turn_away`.
 pub const TOOL_MEETING_GUEST_TURN_AWAY: &str = "Turns a waiting guest away, as a host.";
 /// The description of the MCP tool `meeting_recording_start`.
-pub const TOOL_MEETING_RECORDING_START: &str = "Starts recording a meeting, as a host, for its sound, a transcript or both: everyone in it is told and asked, and only those who consent are recorded.";
+pub const TOOL_MEETING_RECORDING_START: &str = "Starts recording a meeting, as a host, or a call or a huddle the holder is in the room of, for its sound, a transcript or both: everyone in it is told and asked, and only those who consent are recorded.";
 /// The description of the MCP tool `meeting_recordings_list`.
 pub const TOOL_MEETING_RECORDINGS_LIST: &str = "Lists the kept recordings of a meeting the holder may listen to, or with the right to manage recordings those of every meeting, newest first; when each is deleted, and whose sound is in it.";
 /// The description of the MCP tool `meeting_recording_delete`.
 pub const TOOL_MEETING_RECORDING_DELETE: &str =
     "Deletes a recording with all its files, as a host or with the right to manage recordings.";
 /// The description of the MCP tool `meeting_recording_stop`.
-pub const TOOL_MEETING_RECORDING_STOP: &str = "Stops recording a meeting, as a host; the meeting goes on.";
+pub const TOOL_MEETING_RECORDING_STOP: &str =
+    "Stops recording a meeting, as a host, or a call or a huddle, with the right to record; it goes on.";
 /// The description of the MCP tool `meeting_transcripts_search`.
 pub const TOOL_MEETING_TRANSCRIPTS_SEARCH: &str = "Searches the transcripts the holder may read, of every meeting, for words; newest first, each line with its meeting, time and speaker.";
 /// The description of the MCP tool `meeting_transcript_read`.

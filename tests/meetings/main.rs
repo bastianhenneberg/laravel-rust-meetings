@@ -6,6 +6,7 @@ mod chat;
 mod common;
 mod concurrency;
 mod consents;
+mod conversations;
 mod expiring;
 mod forgetting;
 mod guests;

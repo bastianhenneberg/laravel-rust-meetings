@@ -25,8 +25,9 @@ pub enum MeetingAbility {
     InviteGuests,
     /// Act as a host in every meeting they take part in.
     Moderate,
-    /// Schedule meetings that may be recorded, and start recording those they host; whoever hosts may stop it. Nobody
-    /// is recorded without their own consent, whoever may record.
+    /// Schedule meetings that may be recorded, and start recording those they host; whoever hosts may stop it. In a call
+    /// or a huddle that may be recorded, start it while they are in the room, and stop it, host or not. Nobody is
+    /// recorded without their own consent, whoever may record.
     Record,
     /// Listen to, download and delete the recordings of every meeting, also of those they don't take part in, and
     /// withdraw a consent on an attendee's request.
@@ -124,6 +125,7 @@ impl<T: MeetingDirectory> AnyDirectory for T {
 pub(crate) struct Application {
     directory: Option<Arc<dyn AnyDirectory>>,
     privacy_notice: Option<Arc<str>>,
+    records_calls_and_huddles: bool,
 }
 
 impl fmt::Debug for Application {
@@ -131,6 +133,7 @@ impl fmt::Debug for Application {
         f.debug_struct("Application")
             .field("directory", &self.directory.is_some())
             .field("privacy_notice", &self.privacy_notice)
+            .field("records_calls_and_huddles", &self.records_calls_and_huddles)
             .finish()
     }
 }
@@ -142,6 +145,15 @@ impl Application {
 
     pub(crate) fn with_privacy_notice(&mut self, url: String) {
         self.privacy_notice = Some(url.into());
+    }
+
+    pub(crate) const fn record_calls_and_huddles(&mut self) {
+        self.records_calls_and_huddles = true;
+    }
+
+    /// Whether calls and huddles that start now may be recorded, as far as the media server can.
+    pub(crate) const fn records_calls_and_huddles(&self) -> bool {
+        self.records_calls_and_huddles
     }
 
     /// The address of the application's privacy notice, for the pages.

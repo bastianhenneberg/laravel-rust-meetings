@@ -49,13 +49,26 @@ pub fn configure() -> ApplicationBuilder {
 
 /// The application on the database as it is, without a transaction around each test: for changes at the same time.
 pub fn on_the_database() -> ApplicationBuilder {
-    configure_meetings(
-        MeetingsServiceProvider::on(FakeMedia { records: true })
-            .directory(Directory)
-            .keeping_recordings(store())
-            .transcribe_with(FakeTranscriber)
-            .privacy_notice("https://example.com/privacy"),
-    )
+    configure_meetings(recording_meetings())
+}
+
+/// Meetings that are recorded, written down and kept.
+fn recording_meetings() -> MeetingsServiceProvider {
+    MeetingsServiceProvider::on(FakeMedia { records: true })
+        .directory(Directory)
+        .keeping_recordings(store())
+        .transcribe_with(FakeTranscriber)
+        .privacy_notice("https://example.com/privacy")
+}
+
+/// The application that lets calls and huddles be recorded, too, on the database as it is.
+pub fn recording_conversations_on_the_database() -> ApplicationBuilder {
+    configure_meetings(recording_meetings().recording_calls_and_huddles())
+}
+
+/// The application that lets calls and huddles be recorded, too.
+pub fn create_app_that_records_conversations() -> Application {
+    recording_conversations_on_the_database().refresh_database().create()
 }
 
 /// The application that records and keeps, without a transcriber.
@@ -148,6 +161,17 @@ pub fn create_app_that_cant_record() -> Application {
     configure_meetings(MeetingsServiceProvider::on(FakeMedia { records: false }).directory(Directory))
         .refresh_database()
         .create()
+}
+
+/// The application that lets calls and huddles be recorded, on a media server without its recording service.
+pub fn create_app_that_cant_record_conversations() -> Application {
+    configure_meetings(
+        MeetingsServiceProvider::on(FakeMedia { records: false })
+            .directory(Directory)
+            .recording_calls_and_huddles(),
+    )
+    .refresh_database()
+    .create()
 }
 
 /// The application on a media server that records, with nowhere to keep what it records.
@@ -630,7 +654,7 @@ pub mod mcp {
     use laravel_rust_meetings::mcp::MeetingHolder;
     use serde_json::Value;
 
-    use super::{User, asked, configure};
+    use super::{User, asked, configure, recording_conversations_on_the_database};
 
     /// Writes `line` into the fake media server's log, where a test sees it in order with what the server was asked.
     pub fn note(line: String) {
@@ -714,6 +738,11 @@ pub mod mcp {
 
     pub fn create_app() -> Application {
         with_mcp(configure())
+    }
+
+    /// The application with its tools that lets calls and huddles be recorded, too.
+    pub fn create_app_that_records_conversations() -> Application {
+        with_mcp(recording_conversations_on_the_database().refresh_database())
     }
 
     /// The application with its tools, in German. It starts in `tests`, without a `lang` of its own: the German is the

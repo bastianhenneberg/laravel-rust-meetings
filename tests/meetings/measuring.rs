@@ -10,9 +10,11 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
-    MeetingAccount, NewMeeting, Shelf, call, calls_of, end, join, meeting, meetings_of, schedule, unseen_missed_calls,
+    MeetingAccount, NewMeeting, Shelf, call, calls_of, end, join, meeting, meetings_of, schedule, start_huddle,
+    unseen_missed_calls,
 };
 
+use crate::common::group_of;
 use crate::web::{self, User};
 
 /// The statements that read or write from now on, without those of the transaction and without the application's
@@ -118,6 +120,28 @@ async fn the_calls_and_their_counter_take_one_statement_each_however_many_there_
         assert_eq!(calls.len(), expected.min(50));
         assert_eq!(unseen, expected as u64);
         assert_eq!((listing, counting), (1, 1));
+    }
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app_that_records_conversations)]
+async fn reading_a_call_or_a_huddle_takes_as_many_statements_as_a_recordable_meeting(
+    _app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let called = call(ada.member(), grace.member()).await?.id;
+    let huddle = start_huddle(group_of(&ada, &[&grace]).await?, ada.member())
+        .await?
+        .meeting
+        .id;
+    let statements = recording();
+
+    for id in [called, huddle] {
+        meeting(id, &ada).await?;
+        assert_eq!(taken(&statements), 6);
     }
     Ok(())
 }

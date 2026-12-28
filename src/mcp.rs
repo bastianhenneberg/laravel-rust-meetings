@@ -39,6 +39,7 @@ use crate::messages::{
     TOOL_MEETING_SETTINGS_GET, TOOL_MEETING_SETTINGS_UPDATE, TOOL_MEETING_TRANSCRIPT_DELETE,
     TOOL_MEETING_TRANSCRIPT_READ, TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
 };
+use crate::recordings::may_record_in;
 use crate::refused::{invalid, refused};
 use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, RecordingId, TranscriptId};
 
@@ -495,7 +496,7 @@ impl Action {
                 guests: crate::guests_of(id, user).await?,
             }),
             Self::MeetingRecordingStart => {
-                hosts(id, user).await?;
+                may_record_in(id, user).await?;
                 let RecordsInput { records } = arguments(input).await?;
                 let records = routes::records_of(records.as_deref())?;
                 answer(&crate::start_recording(id, user, records).await?)

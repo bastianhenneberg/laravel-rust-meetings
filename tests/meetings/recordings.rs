@@ -9,9 +9,9 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
-    Attendee, Capture, ConsentAnswer, ConsentChanged, ConsentKind, ForgetMember, GuestName, MEETING_NOT_STARTED,
-    MeetingAccount, MeetingId, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP, RecordingEnded,
-    RecordingResumed, RecordingStarted, RecordingState, RecordingUnavailable, Records, StoreRecordings,
+    Attendee, CONVERSATION_NOT_RECORDED, Capture, ConsentAnswer, ConsentChanged, ConsentKind, ForgetMember, GuestName,
+    MEETING_NOT_STARTED, MeetingAccount, MeetingId, NewMeeting, RECORDING_NOT_ALLOWED, RECORDING_NOT_SET_UP,
+    RecordingEnded, RecordingResumed, RecordingStarted, RecordingState, RecordingUnavailable, Records, StoreRecordings,
     SweepRecordings, SyncRecording, TrackRecordingEnded, TrackRecordingStarted, admit, arrive, end, give_consent, join,
     meeting, remove, schedule, start_huddle, start_recording, stop_recording, turn_away, withdraw_consent,
 };
@@ -175,13 +175,14 @@ async fn stopping_and_the_end_of_the_meeting_stop_every_track(app: Application) 
     scene.microphone(attending(&scene.ada), "ada");
     scene.consents(attending(&scene.ada)).await?;
 
-    let first = start_recording(scene.id, &scene.ada, Records::Sound).await?;
-    let again = start_recording(scene.id, &scene.ada, Records::Sound).await?;
+    start_recording(scene.id, &scene.ada, Records::Sound).await?;
+    let again = start_recording(scene.id, &scene.ada, Records::Sound).await.unwrap_err();
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+    assert_eq!(again.to_string(), "A recording is already running, started by Ada.");
     scene.sync(&app).await;
     stop_recording(scene.id, &scene.ada).await?;
     stop_recording(scene.id, &scene.ada).await?;
     scene.sync(&app).await;
-    assert_eq!(first.id, again.id);
     assert_eq!(scene.recorded(), [] as [&str; 0]);
     assert_eq!(scene.shown(), None);
     events.assert_dispatched_times::<RecordingStarted>(1);
@@ -501,11 +502,11 @@ async fn recording_is_for_hosts_of_a_running_meeting_that_allows_it(app: Applica
             .await
             .assert_forbidden();
     }
-    for id in [plain, huddle] {
-        let refused = send(&app, "POST", &path(id), Some(&scene.ada), None).await;
-        refused
+    for (id, why) in [(plain, RECORDING_NOT_ALLOWED), (huddle, CONVERSATION_NOT_RECORDED)] {
+        send(&app, "POST", &path(id), Some(&scene.ada), None)
+            .await
             .assert_forbidden()
-            .assert_json_path("message", RECORDING_NOT_ALLOWED);
+            .assert_json_path("message", why);
     }
     send(&app, "POST", &path(planned), Some(&scene.ada), None)
         .await

@@ -203,7 +203,7 @@ pub struct Meeting {
     pub ended_at: Option<Timestamp>,
     /// Whether a host may hand out guest links.
     pub allows_guests: bool,
-    /// Whether a host may record it, with everyone's own consent.
+    /// Whether it may be recorded, with everyone's own consent: by a host, a call or a huddle by whoever may record.
     pub allows_recording: bool,
     /// Who created it.
     pub created_by: Member,
