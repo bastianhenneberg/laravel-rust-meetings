@@ -110,6 +110,8 @@ export function meetingsApi(base: string) {
             request<null>('delete', `${of(id)}/participants/${memberKey(member)}`),
         hangUp: (id: number) => request<MeetingHungUp>('post', `${of(id)}/hang-up`),
         end: (id: number) => request<null>('post', `${of(id)}/end`),
+        allowRecording: (id: number, allowed: boolean) =>
+            request<null>(allowed ? 'put' : 'delete', `${of(id)}/recording/permission`),
         startRecording: (id: number, records: MeetingRecords) =>
             request<MeetingRecording>('post', `${of(id)}/recording`, { records }),
         stopRecording: (id: number) => request<null>('delete', `${of(id)}/recording`),

@@ -71,7 +71,15 @@ function useLiveRoom(join: () => Promise<MeetingJoined>, onDisconnected: () => v
     const [connection, setConnection] = useState<Connection>('connecting');
     const [attempt, retry] = useReducer((count: number) => count + 1, 0);
     const [, refresh] = useReducer((count: number) => count + 1, 0);
-    const [room] = useState(() => new Room({ adaptiveStream: true, dynacast: true }));
+    const [room] = useState(
+        () =>
+            new Room({
+                adaptiveStream: true,
+                dynacast: true,
+                // Without it, a microphone near a loudspeaker records the voice of someone who didn't agree to be.
+                audioCaptureDefaults: { echoCancellation: true },
+            }),
+    );
     const leaving = useRef(false);
     // Only a room the reader was in can let them go; one that drops them while joining failed to join.
     const joined = useRef(false);
@@ -235,7 +243,7 @@ export function MeetingRoom({
     names,
     panels,
     onLeft,
-    hostActions,
+    actions,
     waiting = [],
     sharesScreens = true,
     consents = [],
@@ -248,7 +256,8 @@ export function MeetingRoom({
     names: Record<string, string>;
     panels: RoomPanels;
     onLeft: () => void;
-    hostActions?: ReactNode;
+    /** What the reader may do with the meeting itself, such as end or record it, once nothing rings any more. */
+    actions?: ReactNode;
     waiting?: string[];
     sharesScreens?: boolean;
     consents?: RecordingConsent[];
@@ -557,7 +566,7 @@ export function MeetingRoom({
                 </Button>
                 {/* Leaving and a host's ending wrap together, so a narrow screen never shows leaving on a line of its own. */}
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                    {!ringing && hostActions}
+                    {!ringing && actions}
                     <Button
                         type="button"
                         variant="destructive"

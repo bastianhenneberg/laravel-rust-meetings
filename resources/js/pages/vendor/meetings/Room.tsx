@@ -116,7 +116,7 @@ const RECORDS: { records: MeetingRecords; label: MessageKey; explained: MessageK
 ];
 
 /**
- * A host's button that starts and stops the recording. Where transcripts are possible, the host first chooses what it
+ * The button that starts and stops the recording. Where transcripts are possible, the reader first chooses what it
  * keeps: the sound, a transcript, or both; everyone is asked only about that.
  */
 function RecordMeeting({
@@ -178,6 +178,87 @@ function RecordMeeting({
     );
 }
 
+/**
+ * The button that starts the recording of a meeting scheduled without one: it first asks the host whether the meeting may
+ * be recorded at all.
+ */
+function AllowRecording({ onAllow }: { onAllow: () => Promise<void> }) {
+    const { t } = useTranslation();
+    const [asking, setAsking] = useState(false);
+    const [sending, setSending] = useState(false);
+    const allow = () => {
+        setSending(true);
+        void onAllow().finally(() => {
+            setSending(false);
+            setAsking(false);
+        });
+    };
+    return (
+        <>
+            <Button type="button" variant="outline" onClick={() => setAsking(true)}>
+                <RecordIcon />
+                {t('meetings.recording.start')}
+            </Button>
+            <Dialog open={asking} onOpenChange={setAsking}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>{t('meetings.recording.allow_question')}</DialogTitle>
+                        <DialogDescription>{t('meetings.recording.allow_explained')}</DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setAsking(false)}>
+                            {t('meetings.cancel')}
+                        </Button>
+                        <Button type="button" disabled={sending} onClick={allow}>
+                            {t('meetings.recording.allow')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        </>
+    );
+}
+
+/** Where a recording runs that someone else started: it says who did, and stops it once the reader says so again. */
+function RunningRecording({ starter, onStop }: { starter: string; onStop: () => Promise<void> }) {
+    const { t } = useTranslation();
+    const [shown, setShown] = useState(false);
+    const [sending, setSending] = useState(false);
+    const stop = () => {
+        setSending(true);
+        void onStop().finally(() => {
+            setSending(false);
+            setShown(false);
+        });
+    };
+    return (
+        <>
+            <Button type="button" variant="outline" onClick={() => setShown(true)}>
+                <RecordIcon />
+                {t('meetings.recording.runs')}
+            </Button>
+            <Dialog open={shown} onOpenChange={setShown}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>{t('meetings.recording.runs')}</DialogTitle>
+                        <DialogDescription>
+                            {t('meetings.recording.runs_explained', { name: starter })}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setShown(false)}>
+                            {t('meetings.cancel')}
+                        </Button>
+                        <Button type="button" variant="destructive" disabled={sending} onClick={stop}>
+                            {t('meetings.recording.stop')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        </>
+    );
+}
+
 /** Says whom the call rings for, with the ringback while it is shown, and hangs up. */
 function Ringing({ name, onHangUp }: { name: string; onHangUp: () => void }) {
     const { t } = useTranslation();
@@ -217,6 +298,10 @@ export default function Room({
     );
     const { meeting, guests } = present;
     const hosts = guests !== null;
+    const mayRecord = abilities.includes('record');
+    // Whoever hosts may stop a recording; starting one takes the right to record. In a call or a huddle, the right alone
+    // is enough for both.
+    const recording = hosts || (meeting.kind !== 'scheduled' && mayRecord);
     const ringing =
         meeting.kind === 'call'
             ? present.participants.find(
@@ -299,13 +384,25 @@ export default function Room({
         if (event.name === 'ConsentChanged' && event.payload.attendee !== memberKey(me)) {
             return;
         }
-        if ((event.name === 'RecordingStarted' || event.name === 'RecordingEnded') && !hosts) {
+        if ((event.name === 'RecordingStarted' || event.name === 'RecordingEnded') && !recording) {
             return;
         }
         reload();
     });
 
     const running = present.recording?.state === 'running';
+    const starter = present.recording?.started_by;
+    const othersRecording =
+        recording && running && starter && memberKey(starter) !== memberKey(me) ? starter : undefined;
+    const allowRecording = async () => {
+        try {
+            await api.allowRecording(meeting.id, true);
+            toast('success', 'meetings.toasts.recording_allowed');
+            reload();
+        } catch (error) {
+            refused(error);
+        }
+    };
     const record = async (records: MeetingRecords | null) => {
         try {
             await (records ? api.startRecording(meeting.id, records) : api.stopRecording(meeting.id));
@@ -354,24 +451,21 @@ export default function Room({
                 calling={ringing && <Ringing name={names[memberKey(ringing.member)]} onHangUp={hangUp} />}
                 onHangUp={hangUp}
                 onLeave={meeting.kind === 'call' ? () => void leaveCall() : toMeeting}
-                consents={
-                    meeting.allows_recording
-                        ? [
-                              {
-                                  kind: 'recording',
-                                  answer: present.recording_answer,
-                                  onAnswer: answers(api, present, 'recording', reload),
-                                  privacyNoticeUrl: privacy_notice_url,
-                              },
-                              {
-                                  kind: 'transcript',
-                                  answer: present.transcript_answer,
-                                  onAnswer: answers(api, present, 'transcript', reload),
-                                  privacyNoticeUrl: privacy_notice_url,
-                              },
-                          ]
-                        : []
-                }
+                // The room asks only while it is recorded, also when recording was allowed after the reader came.
+                consents={[
+                    {
+                        kind: 'recording',
+                        answer: present.recording_answer,
+                        onAnswer: answers(api, present, 'recording', reload),
+                        privacyNoticeUrl: privacy_notice_url,
+                    },
+                    {
+                        kind: 'transcript',
+                        answer: present.transcript_answer,
+                        onAnswer: answers(api, present, 'transcript', reload),
+                        privacyNoticeUrl: privacy_notice_url,
+                    },
+                ]}
                 panels={{
                     chat: !abilities.includes('chat') ? undefined : chat === undefined ? (
                         <p className="text-sm text-muted-foreground">{t('meetings.loading')}</p>
@@ -409,16 +503,24 @@ export default function Room({
                         </div>
                     ),
                 }}
-                hostActions={
-                    hosts && (
-                        <>
-                            {/* Whoever hosts may stop a recording; starting one takes the right to record. */}
-                            {(running || (meeting.allows_recording && abilities.includes('record'))) && (
+                actions={
+                    <>
+                        {othersRecording ? (
+                            <RunningRecording
+                                starter={names[memberKey(othersRecording)] ?? t('meetings.someone')}
+                                onStop={() => record(null)}
+                            />
+                        ) : (
+                            recording &&
+                            (running || (meeting.allows_recording && mayRecord)) && (
                                 <RecordMeeting running={running} canTranscribe={can_transcribe} onRecord={record} />
-                            )}
-                            <EndForEveryone onEnd={() => void end('meetings.toasts.ended')} />
-                        </>
-                    )
+                            )
+                        )}
+                        {hosts && meeting.kind === 'scheduled' && !meeting.allows_recording && mayRecord && (
+                            <AllowRecording onAllow={allowRecording} />
+                        )}
+                        {hosts && <EndForEveryone onEnd={() => void end('meetings.toasts.ended')} />}
+                    </>
                 }
             />
         </div>

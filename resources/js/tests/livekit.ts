@@ -86,7 +86,7 @@ export class FakeRoom {
     });
     readonly disconnect = vi.fn(async () => this.emit('disconnected'));
 
-    constructor() {
+    constructor(readonly options: { audioCaptureDefaults?: { echoCancellation?: boolean } } = {}) {
         FakeRoom.last = this;
     }
 

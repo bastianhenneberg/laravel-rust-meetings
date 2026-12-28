@@ -69,6 +69,7 @@ describe.each(['de', 'en'])('the room in %s', (locale) => {
 
         expect(asked).toEqual([{ method: 'post', url: `${base}/5/token`, data: undefined }]);
         expect(FakeRoom.last.connect).toHaveBeenCalledWith('wss://media.test', 'secret');
+        expect(FakeRoom.last.options.audioCaptureDefaults?.echoCancellation).toBe(true);
         expect(
             screen
                 .getByRole('button', { name: text(locale, 'meetings.devices.microphone_off') })

@@ -557,7 +557,7 @@ const de: Record<MessageKey, string> = {
     'meetings.recording.records.sound_and_transcript_explained': 'Beides; jede Person stimmt jedem einzeln zu.',
     'meetings.transcript.title': 'Mitschriften',
     'meetings.transcript.description':
-        'Was gesagt wurde, auf diesem Server unter dem Namen der sprechenden Person aufgeschrieben. Wer im Raum war, während sie lief, darf sie lesen, durchsuchen und herunterladen. Löschen kann sie die Leitung, in Anruf und Huddle, wer die Aufnahme gestartet hat.',
+        'Was gesagt wurde, auf diesem Server unter dem Namen der sprechenden Person aufgeschrieben. Wer im Raum war, während sie lief, darf sie lesen, durchsuchen und herunterladen. Löschen kann sie die Leitung, bei Anrufen und Huddles die Person, die die Aufnahme gestartet hat.',
     'meetings.transcript.question': 'Dürfen wir aufschreiben, was du sagst?',
     'meetings.transcript.explained':
         'Was dein Mikrofon hört, wird auf diesem Server mit deinem Namen und der Uhrzeit aufgeschrieben; nichts geht woandershin. Du entscheidest: Ohne deine Zustimmung wird nichts von dir aufgeschrieben, und du kannst sie jederzeit widerrufen.',
@@ -594,7 +594,7 @@ const de: Record<MessageKey, string> = {
     'meetings.transcript.older': 'Ältere Mitschriften',
     'meetings.kept.title': 'Aufnahmen',
     'meetings.kept.description':
-        'Der Ton jeder Aufnahme, gemischt aus allen, die zugestimmt haben. Wer während der Aufnahme im Raum war, darf sie anhören. Herunterladen und löschen kann sie die Leitung, in Anruf und Huddle, wer sie gestartet hat.',
+        'Der Ton jeder Aufnahme, gemischt aus allen, die zugestimmt haben. Wer während der Aufnahme im Raum war, darf sie anhören. Herunterladen und löschen kann sie die Leitung, bei Anrufen und Huddles die Person, die sie gestartet hat.',
     'meetings.kept.none': 'Noch nichts aufgenommen.',
     'meetings.kept.states.recording': 'Läuft',
     'meetings.kept.states.processing': 'Wird verarbeitet',

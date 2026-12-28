@@ -2,6 +2,8 @@ import { router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
     Dialog,
@@ -79,11 +81,12 @@ export default function Show({
     const reload = () => router.reload({ only: ['present', 'people'] });
     const reloadRecordings = () => router.reload({ only: ['recordings', 'present'] });
     const reloadTranscripts = () => router.reload({ only: ['transcripts', 'present'] });
-    // Before the end the reader may answer ahead; after it, the meeting speaks only of what they answered or were asked
-    // in the room, also once the application has no transcriber any more.
-    const showsRecording = !ended || present.recording_answer !== null || present.asked_recording;
+    // Before the end of a scheduled meeting the reader may answer ahead; after it, and in a call or a huddle, the meeting
+    // speaks only of what they answered or were asked in the room, also once the application has no transcriber any more.
+    const answersAhead = meeting.kind === 'scheduled' && !ended;
+    const showsRecording = answersAhead || present.recording_answer !== null || present.asked_recording;
     const showsTranscript =
-        (!ended && can_transcribe) || present.transcript_answer !== null || present.asked_transcript;
+        (answersAhead && can_transcribe) || present.transcript_answer !== null || present.asked_transcript;
     // The lists come after the page: while they load, a meeting that was recorded keeps their place; once here, an
     // empty one goes.
     const showsList = (kept: unknown[] | undefined) =>
@@ -112,6 +115,21 @@ export default function Show({
             reload();
         } catch (error) {
             refused(error);
+        }
+    };
+
+    const [allowing, setAllowing] = useState(false);
+
+    const allowRecording = async (allowed: boolean) => {
+        setAllowing(true);
+        try {
+            await api.allowRecording(meeting.id, allowed);
+            toast('success', allowed ? 'meetings.toasts.recording_allowed' : 'meetings.toasts.recording_disallowed');
+            reload();
+        } catch (error) {
+            refused(error);
+        } finally {
+            setAllowing(false);
         }
     };
 
@@ -191,6 +209,21 @@ export default function Show({
                     onLeft={() => router.visit(base)}
                 />
             </Section>
+            {hosts && meeting.kind === 'scheduled' && !ended && abilities.includes('record') && (
+                <Section title={t('meetings.show.allows')} description={t('meetings.show.allows_description')}>
+                    <Field orientation="horizontal">
+                        <Checkbox
+                            id="meeting-allows-recording"
+                            checked={meeting.allows_recording}
+                            disabled={allowing}
+                            onCheckedChange={(checked) => void allowRecording(checked === true)}
+                        />
+                        <FieldLabel htmlFor="meeting-allows-recording">
+                            {t('meetings.schedule.allows_recording')}
+                        </FieldLabel>
+                    </Field>
+                </Section>
+            )}
             {meeting.allows_recording && (showsRecording || showsTranscript) && (
                 <Section title={t('meetings.show.recording')} description={t('meetings.show.recording_description')}>
                     <div className="grid gap-4">

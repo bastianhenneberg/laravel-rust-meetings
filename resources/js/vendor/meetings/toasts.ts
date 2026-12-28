@@ -17,6 +17,8 @@ const en = {
     'meetings.toasts.call_ended_by': ':name ended the call.',
     'meetings.toasts.call_declined': ':name declined the call.',
     'meetings.toasts.call_missed': ':name didn’t answer.',
+    'meetings.toasts.recording_allowed': 'This meeting may be recorded now. Nothing is recorded yet.',
+    'meetings.toasts.recording_disallowed': 'This meeting may not be recorded any more.',
     'meetings.toasts.recording_started': 'Recording started. Everyone in the room is asked whether they agree.',
     'meetings.toasts.recording_stopped': 'Recording stopped.',
     'meetings.toasts.recording_unavailable': 'Recording isn’t possible right now. It is tried again every few minutes.',
@@ -56,6 +58,8 @@ const de: Record<ToastKey, string> = {
     'meetings.toasts.call_ended_by': ':name hat den Anruf beendet.',
     'meetings.toasts.call_declined': ':name hat den Anruf abgelehnt.',
     'meetings.toasts.call_missed': ':name hat nicht abgenommen.',
+    'meetings.toasts.recording_allowed': 'Dieses Meeting darf jetzt aufgenommen werden. Noch läuft keine Aufnahme.',
+    'meetings.toasts.recording_disallowed': 'Dieses Meeting darf nicht mehr aufgenommen werden.',
     'meetings.toasts.recording_started': 'Aufnahme gestartet. Alle im Raum werden gefragt, ob sie zustimmen.',
     'meetings.toasts.recording_stopped': 'Aufnahme beendet.',
     'meetings.toasts.recording_unavailable':

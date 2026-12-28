@@ -24,6 +24,7 @@ import {
     hear,
     inLocale,
     meeting,
+    participant,
     people,
     peopleUrl,
     present,
@@ -203,17 +204,192 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         });
     });
 
-    it('offers no recording to a member, to a host who may not record, or in a meeting without it', async () => {
+    it('offers no recording to a member, to a host who may not record, or in a call or a huddle without it', async () => {
         inLocale(locale);
         serve(() => ({ status: 200, body: joined }));
         for (const props of [
             roomProps({}, 'member'),
             { ...roomProps(), abilities: [] },
-            roomProps({ meeting: meeting(5) }),
+            { ...roomProps({ meeting: meeting(5) }), abilities: [] },
+            roomProps({ meeting: meeting(5) }, 'member'),
+            roomProps({ meeting: meeting(5, { kind: 'call' }) }),
+            roomProps({ meeting: meeting(5, { kind: 'instant' }) }, 'member'),
+            {
+                ...roomProps({ meeting: meeting(5, { kind: 'call', allows_recording: true }) }, 'member'),
+                abilities: [],
+            },
         ]) {
             const { unmount } = render(<Room {...props} />);
             await connected();
             noButton('meetings.recording.start');
+            unmount();
+        }
+    });
+
+    it.each(['call', 'instant'] as const)(
+        'lets who may record start and stop the recording of a %s, and hears when another did',
+        async (kind) => {
+            inLocale(locale);
+            const asked = serve((request) =>
+                request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 200, body: running },
+            );
+            const conversation = { meeting: meeting(5, { kind, allows_recording: true }) };
+            const { rerender } = render(<Room {...roomProps(conversation, 'member')} />);
+            await connected();
+            noButton('meetings.show.end');
+
+            await userEvent.click(button('meetings.recording.start'));
+            expect(asked.at(-1)).toEqual({ method: 'post', url: `${base}/5/recording`, data: { records: 'sound' } });
+
+            for (const [event, payload] of [
+                ['RecordingStarted', { meeting_id: 5, recording_id: 3, by: grace }],
+                ['RecordingEnded', { meeting_id: 5, recording_id: 3, by: grace }],
+            ] as const) {
+                reloads().mockClear();
+                await hear(event, payload);
+                expect(reloads()).toHaveBeenCalledWith({ only: ['present', 'people'] });
+            }
+
+            rerender(<Room {...roomProps({ ...conversation, recording: running }, 'member')} />);
+            await userEvent.click(button('meetings.recording.stop'));
+            expect(asked.at(-1)).toEqual({ method: 'delete', url: `${base}/5/recording`, data: undefined });
+        },
+    );
+
+    it('offers no recording while the call still rings', async () => {
+        inLocale(locale);
+        serve(() => ({ status: 200, body: joined }));
+        const participants = [
+            { ...participant(ada, 'host'), call_state: 'accepted' as const },
+            { ...participant(grace, 'member'), call_state: 'ringing' as const },
+        ];
+        const ringing = { meeting: meeting(5, { kind: 'call', allows_recording: true }), participants };
+        render(<Room {...roomProps(ringing)} />);
+        await connected();
+
+        noButton('meetings.recording.start');
+    });
+
+    it('lets a host who may record allow it in the room, and starts nothing by that', async () => {
+        inLocale(locale);
+        const asked = serve((request) =>
+            request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 204, body: null },
+        );
+        render(<Room {...roomProps({ meeting: meeting(5) })} />);
+        await connected();
+
+        await userEvent.click(button('meetings.recording.start'));
+        const question = screen.getByRole('dialog', { name: text(locale, 'meetings.recording.allow_question') });
+        expect(question.textContent).toContain(text(locale, 'meetings.recording.allow_explained'));
+        await userEvent.click(within(question).getByRole('button', { name: text(locale, 'meetings.recording.allow') }));
+
+        expect(asked.map(({ method, url }) => [method, url])).toEqual([
+            ['post', `${base}/5/token`],
+            ['put', `${base}/5/recording/permission`],
+        ]);
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'success',
+            message: 'meetings.toasts.recording_allowed',
+            replace: {},
+        });
+        expect(reloads()).toHaveBeenCalledWith({ only: ['present', 'people'] });
+        expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('allows nothing when the host changes their mind', async () => {
+        inLocale(locale);
+        const asked = serve(() => ({ status: 200, body: joined }));
+        render(<Room {...roomProps({ meeting: meeting(5) })} />);
+        await connected();
+
+        await userEvent.click(button('meetings.recording.start'));
+        await userEvent.click(button('meetings.cancel'));
+
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(asked.map((each) => each.url)).toEqual([`${base}/5/token`]);
+    });
+
+    it('says that a recording runs and who started it, and stops it only once told so again', async () => {
+        inLocale(locale);
+        const asked = serve((request) =>
+            request.url.endsWith('/token') ? { status: 200, body: joined } : { status: 204, body: null },
+        );
+        const recording = { ...running, started_by: grace } as MeetingPresent['recording'];
+        render(<Room {...roomProps({ recording })} />);
+        await connected();
+        noButton('meetings.recording.start');
+        noButton('meetings.recording.stop');
+
+        await userEvent.click(button('meetings.recording.runs'));
+        const shown = screen.getByRole('dialog', { name: text(locale, 'meetings.recording.runs') });
+        expect(shown.textContent).toContain(
+            text(locale, 'meetings.recording.runs_explained', { name: 'Grace Hopper' }),
+        );
+        expect(asked).toHaveLength(1);
+        await userEvent.click(within(shown).getByRole('button', { name: text(locale, 'meetings.recording.stop') }));
+
+        expect(asked.at(-1)).toEqual({ method: 'delete', url: `${base}/5/recording`, data: undefined });
+        expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it.each([
+        [true, 'delete', 'meetings.toasts.recording_disallowed'],
+        [false, 'put', 'meetings.toasts.recording_allowed'],
+    ] as const)('changes on the meeting’s page whether it may be recorded, from %s', async (before, method, said) => {
+        inLocale(locale);
+        const asked = serve(() => ({ status: 204, body: null }));
+        render(<Show {...showProps({ meeting: meeting(5, { allows_recording: before }) })} />);
+        const allows = screen.getByRole<HTMLInputElement>('checkbox', {
+            name: text(locale, 'meetings.schedule.allows_recording'),
+        });
+        expect(allows.checked).toBe(before);
+
+        await userEvent.click(allows);
+
+        expect(asked).toEqual([{ method, url: `${base}/5/recording/permission`, data: undefined }]);
+        expect(toasts()).toHaveBeenCalledWith('toast', { type: 'success', message: said, replace: {} });
+        expect(reloads()).toHaveBeenCalledWith({ only: ['present', 'people'] });
+    });
+
+    it('says why recording can’t be turned off any more, and leaves it on', async () => {
+        inLocale(locale);
+        serve(() => ({
+            status: 409,
+            body: {
+                message:
+                    'This meeting has been recorded. You can only turn recording off once nothing recorded is kept any more.',
+            },
+        }));
+        render(<Show {...showProps()} />);
+        const allows = screen.getByRole<HTMLInputElement>('checkbox', {
+            name: text(locale, 'meetings.schedule.allows_recording'),
+        });
+
+        await userEvent.click(allows);
+
+        expect(toasts()).toHaveBeenCalledWith('toast', {
+            type: 'error',
+            message: 'meetings.toasts.refused',
+            replace: { reason: text(locale, 'meetings.errors.recorded_already') },
+        });
+        expect(allows.checked).toBe(true);
+        expect(reloads()).not.toHaveBeenCalled();
+    });
+
+    it('offers that change to nobody else, nor in a call or once the meeting is over', () => {
+        inLocale(locale);
+        const ended_at = '2026-12-16T10:00:00Z';
+        for (const props of [
+            { ...showProps(), present: recordable('member') },
+            { ...showProps(), abilities: [] },
+            showProps({ meeting: meeting(5, { kind: 'call', allows_recording: true }) }),
+            showProps({ meeting: meeting(5, { kind: 'instant', allows_recording: true }) }),
+            showProps({ meeting: meeting(5, { allows_recording: true, ended_at }) }),
+        ] as PageProps<'vendor/meetings/Show'>[]) {
+            const { unmount } = render(<Show {...props} />);
+            expect(
+                screen.queryByRole('checkbox', { name: text(locale, 'meetings.schedule.allows_recording') }),
+            ).toBeNull();
             unmount();
         }
     });
@@ -348,7 +524,7 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         expect(screen.getByText(guestText(locale, 'meetings.recording.withdrawn'))).toBeTruthy();
     });
 
-    it('asks a member nothing while the room isn’t recorded, nor ever in a meeting without recording', async () => {
+    it('asks a member only while the room is recorded, also in a meeting allowed to be after they came', async () => {
         inLocale(locale);
         serve(() => ({ status: 200, body: joined }));
         const { rerender } = render(<Room {...roomProps({}, 'member')} />);
@@ -359,11 +535,11 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
         expect(questions()).toEqual([text(locale, 'meetings.transcript.question')]);
 
         rerender(<Room {...roomProps({ meeting: meeting(5) }, 'member')} />);
-        expect(questions()).toEqual([]);
+        expect(questions()).toEqual([text(locale, 'meetings.transcript.question')]);
     });
 
     it.each([true, false])(
-        'asks a guest in the room nothing while it isn’t recorded, in a meeting that allows recording: %s',
+        'asks a guest only while the room is recorded, in a meeting that allowed it when they came: %s',
         async (allows_recording) => {
             inLocale(locale);
             const own = { state_url: '/state?s', token_url: '/token?s', consents_url: '/consents?s' };
@@ -388,14 +564,10 @@ describe.each(['de', 'en'])('a recorded meeting in %s', (locale) => {
             expect(questions(guestText)).toEqual([]);
 
             act(() => FakeRoom.last.record([], false, 'sound_and_transcript'));
-            expect(questions(guestText)).toEqual(
-                allows_recording
-                    ? [
-                          guestText(locale, 'meetings.recording.question'),
-                          guestText(locale, 'meetings.transcript.question'),
-                      ]
-                    : [],
-            );
+            expect(questions(guestText)).toEqual([
+                guestText(locale, 'meetings.recording.question'),
+                guestText(locale, 'meetings.transcript.question'),
+            ]);
         },
     );
 
@@ -516,6 +688,16 @@ describe.each(['de', 'en'])('what a meeting says of the reader’s answers in %s
         ]);
 
         rerender(<Show {...page({}, { can_transcribe: false })} />);
+        expect(said()).toEqual(['meetings.show.recording', 'meetings.recording.question']);
+    });
+
+    it.each(['call', 'instant'] as const)('asks in a %s only once it is recorded', (kind) => {
+        inLocale(locale);
+        const conversation = meeting(5, { kind, allows_recording: true });
+        const { rerender } = render(<Show {...page({ meeting: conversation })} />);
+        expect(said()).toEqual([]);
+
+        rerender(<Show {...page({ meeting: conversation, asked_recording: true })} />);
         expect(said()).toEqual(['meetings.show.recording', 'meetings.recording.question']);
     });
 
