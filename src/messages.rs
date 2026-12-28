@@ -157,7 +157,9 @@ pub const TOOL_MEETING_RECORDING_DELETE: &str = "Deletes a recording with all it
 pub const TOOL_MEETING_RECORDING_STOP: &str =
     "Stops recording a meeting, as a host, or a call or a huddle, with the right to record; it goes on.";
 /// The description of the MCP tool `meeting_transcripts_search`.
-pub const TOOL_MEETING_TRANSCRIPTS_SEARCH: &str = "Searches the transcripts the holder may read, of every meeting, for words; newest first, each line with its meeting, time and speaker.";
+pub const TOOL_MEETING_TRANSCRIPTS_SEARCH: &str = "Searches the transcripts the holder may read, of every meeting, for words; newest first, each line with its meeting, what kind it is, when it was recorded, its time and speaker.";
+/// The description of the MCP tool `meeting_transcripts_list`.
+pub const TOOL_MEETING_TRANSCRIPTS_LIST: &str = "Lists the transcripts the holder may read, of every meeting, call and huddle, newest first: what kind it is, when it was recorded, and who speaks in it.";
 /// The description of the MCP tool `meeting_transcript_read`.
 pub const TOOL_MEETING_TRANSCRIPT_READ: &str = "Reads the transcripts of a meeting the holder may read: each line with its time from the start of the recording, its speaker and its words; with a query, only the lines that have the words.";
 /// The description of the MCP tool `meeting_transcript_delete`.

@@ -926,7 +926,7 @@ asked_transcript: boolean,
 recording: MeetingRecording | null, };
 
 /**
- * What the list of every recording shows of a meeting.
+ * What the lists of every recording and every transcript, and a search through them, show of a meeting.
  */
 export type MeetingRecorded = { 
 /**
@@ -1066,7 +1066,11 @@ transcript_id: number,
  */
 meeting_id: number, 
 /**
- * The meeting's title, when it has one.
+ * What kind of meeting it is.
+ */
+kind: MeetingKind, 
+/**
+ * The meeting's title, when it has one: a call and a huddle don't.
  */
 title: string | null, 
 /**

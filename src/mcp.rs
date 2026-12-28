@@ -18,6 +18,7 @@ use std::sync::Arc;
 use laravel::db::{self, col};
 use laravel::lang;
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel_rust_chat::{ConversationId, Member};
 use laravel_rust_mcp_access::{Called, CalledBy, Effect, McpHolder, McpRequest, Tool, arguments};
 use serde::{Deserialize, Serialize};
@@ -27,7 +28,7 @@ use crate::consents::may_withdraw;
 use crate::http::guests::guest_link;
 use crate::http::meetings::{self as routes, GuestLinkInput, ListQuery, hosts, name_search, taking_part};
 use crate::http::{consent_kind_argument, parsed};
-use crate::kept::{manages_recordings, reach};
+use crate::kept::{manages_recordings, reach, titles_of};
 use crate::locking::lock_on_sqlite;
 use crate::messages::{
     ATTENDEE_INVALID, ONLY_THE_PERSON, TOOL_MEETING_ANSWER, TOOL_MEETING_CALL, TOOL_MEETING_CALLS_LIST,
@@ -37,11 +38,12 @@ use crate::messages::{
     TOOL_MEETING_JOIN_TOKEN, TOOL_MEETING_MESSAGE, TOOL_MEETING_PEOPLE, TOOL_MEETING_RECORDING_ALLOW,
     TOOL_MEETING_RECORDING_DELETE, TOOL_MEETING_RECORDING_START, TOOL_MEETING_RECORDING_STOP,
     TOOL_MEETING_RECORDINGS_LIST, TOOL_MEETING_REMOVE, TOOL_MEETING_SETTINGS_GET, TOOL_MEETING_SETTINGS_UPDATE,
-    TOOL_MEETING_TRANSCRIPT_DELETE, TOOL_MEETING_TRANSCRIPT_READ, TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
+    TOOL_MEETING_TRANSCRIPT_DELETE, TOOL_MEETING_TRANSCRIPT_READ, TOOL_MEETING_TRANSCRIPTS_LIST,
+    TOOL_MEETING_TRANSCRIPTS_SEARCH, TOOL_MEETINGS_LIST,
 };
 use crate::recordings::may_record_in;
 use crate::refused::{invalid, refused};
-use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, RecordingId, TranscriptId};
+use crate::{Attendee, GuestId, MeetingAbility, MeetingAccount, MeetingId, MeetingKind, RecordingId, TranscriptId};
 
 /// A holder of MCP tokens who may be someone meetings ask: the application's account behind a token, a person or an
 /// AI agent.
@@ -98,6 +100,7 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_consent_withdraw` | | declines it, or withdraws it; as a host, an attendee's on their request |
 /// | `meeting_recordings_list` | | lists the kept recordings of a meeting the holder may listen to; without a meeting, of every meeting, with `ManageRecordings` |
 /// | `meeting_recording_delete` | | deletes a recording with all its files, as a host |
+/// | `meeting_transcripts_list` | | lists every transcript the holder may read, a call's and a huddle's among them |
 /// | `meeting_transcripts_search` | | searches every transcript the holder may read for words |
 /// | `meeting_transcript_read` | | reads the transcripts of a meeting the holder may read |
 /// | `meeting_transcript_delete` | | deletes a transcript with all its lines, as a host |
@@ -152,13 +155,14 @@ enum Action {
     MeetingConsentWithdraw,
     MeetingRecordingsList,
     MeetingRecordingDelete,
+    MeetingTranscriptsList,
     MeetingTranscriptsSearch,
     MeetingTranscriptRead,
     MeetingTranscriptDelete,
 }
 
 impl Action {
-    const ALL: [Self; 30] = [
+    const ALL: [Self; 31] = [
         Self::MeetingsList,
         Self::MeetingGet,
         Self::MeetingCreate,
@@ -186,6 +190,7 @@ impl Action {
         Self::MeetingConsentWithdraw,
         Self::MeetingRecordingsList,
         Self::MeetingRecordingDelete,
+        Self::MeetingTranscriptsList,
         Self::MeetingTranscriptsSearch,
         Self::MeetingTranscriptRead,
         Self::MeetingTranscriptDelete,
@@ -220,6 +225,7 @@ impl Action {
             Self::MeetingConsentWithdraw => "meeting_consent_withdraw",
             Self::MeetingRecordingsList => "meeting_recordings_list",
             Self::MeetingRecordingDelete => "meeting_recording_delete",
+            Self::MeetingTranscriptsList => "meeting_transcripts_list",
             Self::MeetingTranscriptsSearch => "meeting_transcripts_search",
             Self::MeetingTranscriptRead => "meeting_transcript_read",
             Self::MeetingTranscriptDelete => "meeting_transcript_delete",
@@ -255,6 +261,7 @@ impl Action {
             Self::MeetingConsentWithdraw => TOOL_MEETING_CONSENT_WITHDRAW,
             Self::MeetingRecordingsList => TOOL_MEETING_RECORDINGS_LIST,
             Self::MeetingRecordingDelete => TOOL_MEETING_RECORDING_DELETE,
+            Self::MeetingTranscriptsList => TOOL_MEETING_TRANSCRIPTS_LIST,
             Self::MeetingTranscriptsSearch => TOOL_MEETING_TRANSCRIPTS_SEARCH,
             Self::MeetingTranscriptRead => TOOL_MEETING_TRANSCRIPT_READ,
             Self::MeetingTranscriptDelete => TOOL_MEETING_TRANSCRIPT_DELETE,
@@ -282,6 +289,7 @@ impl Action {
             | Self::MeetingPeople
             | Self::MeetingGuestsList
             | Self::MeetingRecordingsList
+            | Self::MeetingTranscriptsList
             | Self::MeetingTranscriptsSearch
             | Self::MeetingTranscriptRead => Effect::Reads,
             Self::MeetingCreate | Self::MeetingCall | Self::MeetingMessage | Self::MeetingGuestLink => Effect::Creates,
@@ -330,6 +338,7 @@ impl Action {
                 | Self::MeetingSettingsUpdate
                 | Self::MeetingPeople
                 | Self::MeetingRecordingsList
+                | Self::MeetingTranscriptsList
                 | Self::MeetingTranscriptsSearch
         )
     }
@@ -376,6 +385,7 @@ impl Action {
             Self::MeetingConsentWithdraw => (&["meeting", "kind", "attendee"], &["meeting", "kind"]),
             Self::MeetingRecordingsList => (&["meeting", "before"], &[]),
             Self::MeetingRecordingDelete => (&["meeting", "recording"], &["meeting", "recording"]),
+            Self::MeetingTranscriptsList => (&["before_transcript"], &[]),
             Self::MeetingTranscriptsSearch => (&["query", "before_line"], &["query"]),
             Self::MeetingTranscriptRead => (&["meeting", "transcript", "query", "from_line", "limit"], MEETING),
             Self::MeetingTranscriptDelete => (&["meeting", "transcript"], &["meeting", "transcript"]),
@@ -469,6 +479,10 @@ impl Action {
                     recordings: crate::all_recordings(user, before).await?,
                 })
             }
+            Self::MeetingTranscriptsList => {
+                let TranscriptsPage { before_transcript } = arguments(input).await?;
+                listed(crate::all_transcripts(user, before_transcript).await?).await
+            }
             Self::MeetingTranscriptsSearch => {
                 let Search { query, before_line } = arguments(input).await?;
                 let hits = crate::search_transcripts(user, &query, before_line).await?;
@@ -477,7 +491,9 @@ impl Action {
                         .into_iter()
                         .map(|hit| Hit {
                             meeting: hit.meeting_id,
+                            kind: hit.kind,
                             title: hit.title,
+                            recorded_at: hit.started_at,
                             transcript: hit.transcript_id,
                             line: hit.line.id,
                             at: crate::clock(hit.line.start_ms),
@@ -606,6 +622,29 @@ impl Action {
 /// How many lines `meeting_transcript_read` answers at most.
 const MAX_LINES_READ: u64 = 500;
 
+/// `transcripts`, each with the kind and the title of its meeting.
+async fn listed(transcripts: Vec<crate::Transcript>) -> laravel::Result<Value> {
+    let meetings = titles_of(transcripts.iter().map(|transcript| transcript.meeting_id).collect()).await?;
+    answer(&Transcripts {
+        transcripts: transcripts
+            .into_iter()
+            .map(|transcript| {
+                let meeting = meetings.iter().find(|meeting| meeting.id == transcript.meeting_id);
+                ListedTranscript {
+                    transcript: transcript.id,
+                    meeting: transcript.meeting_id,
+                    kind: meeting.map_or(MeetingKind::Scheduled, |meeting| meeting.kind),
+                    title: meeting.and_then(|meeting| meeting.title.clone()),
+                    recorded_at: transcript.started_at,
+                    ended_at: transcript.ended_at,
+                    state: transcript.state,
+                    speakers: transcript.speakers.into_iter().map(|speaker| speaker.name).collect(),
+                }
+            })
+            .collect(),
+    })
+}
+
 /// The lines of the transcript `transcript` of the meeting `id`, or of its newest, from the line `from_line` on, at
 /// most `limit` of them.
 async fn read(
@@ -728,6 +767,7 @@ fn property(field: &str) -> Value {
             "maxLength": crate::MAX_QUERY_CHARS,
             "description": "words a line has",
         }),
+        "before_transcript" => json!({ "type": "integer", "description": "the page before this transcript" }),
         "before_line" => json!({ "type": "integer", "description": "the page before this line" }),
         "from_line" => json!({
             "type": "integer",
@@ -920,6 +960,12 @@ struct RecordingsPage {
     before: Option<RecordingId>,
 }
 
+/// A page of the transcripts of every meeting.
+#[laravel::input]
+struct TranscriptsPage {
+    before_transcript: Option<TranscriptId>,
+}
+
 /// A page of the holder's calls.
 #[laravel::input]
 struct CallsPage {
@@ -936,6 +982,24 @@ struct OnRequest {
 }
 
 #[derive(Serialize)]
+struct Transcripts {
+    transcripts: Vec<ListedTranscript>,
+}
+
+/// A transcript in the list of all, with what tells one call from another: when it was, and who speaks.
+#[derive(Serialize)]
+struct ListedTranscript {
+    transcript: TranscriptId,
+    meeting: MeetingId,
+    kind: MeetingKind,
+    title: Option<String>,
+    recorded_at: Timestamp,
+    ended_at: Option<Timestamp>,
+    state: crate::TranscriptStatus,
+    speakers: Vec<String>,
+}
+
+#[derive(Serialize)]
 struct Hits {
     hits: Vec<Hit>,
 }
@@ -943,7 +1007,9 @@ struct Hits {
 #[derive(Serialize)]
 struct Hit {
     meeting: MeetingId,
+    kind: MeetingKind,
     title: Option<String>,
+    recorded_at: Timestamp,
     transcript: TranscriptId,
     line: i64,
     at: String,

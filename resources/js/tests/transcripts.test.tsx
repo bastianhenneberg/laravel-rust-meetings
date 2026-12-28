@@ -252,6 +252,7 @@ describe.each(['de', 'en'])('a transcript in %s', (locale) => {
             speaker: 'Grace',
             transcript_id: 9,
             meeting_id: 5,
+            kind: 'scheduled',
             title: 'Review',
             started_at: '2026-12-16T09:05:00Z',
         };

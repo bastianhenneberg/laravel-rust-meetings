@@ -9,7 +9,7 @@ use laravel_rust_chat::{ConversationId, Title};
 use laravel_rust_meetings::{
     CallAnswer, GuestId, GuestName, LASTS_TOO_LONG, MAX_MEETING_HOURS, MAX_MONTHS_AHEAD, MEETING_ENDED, MeetingAbility,
     MeetingAccount, MeetingId, NOT_IN_THE_ROOM, NewMeeting, ONLY_HOSTS, ONLY_THE_PERSON, ONLY_WHO_STARTED_IT,
-    RECORDING_NOT_ALLOWED, Records, STARTS_TOO_LATE, answer_call, arrive, call, join, schedule, start_recording,
+    RECORDING_NOT_ALLOWED, Records, STARTS_TOO_LATE, answer_call, arrive, call, end, join, schedule, start_recording,
     stop_recording,
 };
 use serde_json::{Value, json};
@@ -96,6 +96,7 @@ impl Scene {
             ("meeting_recording_stop", json!({ "meeting": m })),
             ("meeting_consent_give", json!({ "meeting": m, "kind": "recording" })),
             ("meeting_consent_withdraw", json!({ "meeting": m, "kind": "recording" })),
+            ("meeting_transcripts_list", json!({})),
             ("meeting_transcripts_search", json!({ "query": "Morgen" })),
             ("meeting_transcript_read", json!({ "meeting": m, "transcript": 1 })),
             ("meeting_transcript_delete", json!({ "meeting": m, "transcript": 1 })),
@@ -160,7 +161,7 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 30);
+    assert_eq!(names(&all).len(), 31);
     assert_eq!(
         names(&read),
         [
@@ -171,6 +172,7 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             "meeting_people",
             "meeting_guests_list",
             "meeting_recordings_list",
+            "meeting_transcripts_list",
             "meeting_transcripts_search",
             "meeting_transcript_read"
         ]
@@ -1083,6 +1085,8 @@ async fn transcripts_are_searched_read_and_deleted_by_tool(app: Application) -> 
     .await;
     if crate::common::searches_what_the_test_wrote() {
         assert_eq!(found["hits"][0]["speaker"], "Grace");
+        assert_eq!(found["hits"][0]["kind"], "scheduled");
+        assert!(found["hits"][0]["recorded_at"].is_string());
         assert_eq!(found["hits"][0]["text"], "Guten Morgen");
     }
     let nothing = done(
@@ -1341,5 +1345,69 @@ async fn a_host_allows_recording_afterwards_by_a_tool_and_takes_it_back(app: App
         done(&app, &token, tool, arguments).await;
         assert_eq!(allows().await?, Some(allowed));
     }
+    Ok(())
+}
+
+/// A call and a huddle have no title: the list tells them apart by their kind, when they were, and who speaks.
+#[laravel::test(app = create_app_that_records_conversations)]
+async fn the_transcripts_the_holder_may_read_are_listed_by_a_tool(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::recorder("Grace").await?;
+    let barred = User::may_do("Barred", &[]).await?;
+    let mut transcripts = Vec::new();
+    for _ in 0..2 {
+        let called = accepted_call(&app, &ada, &grace, &[&ada, &grace]).await?;
+        start_recording(called, &grace, Records::Transcript).await?;
+        end(called, &ada).await?;
+        let transcript: i64 = laravel::db::table("meeting_transcripts")
+            .filter(laravel::db::col("meeting_id").eq(called))
+            .value("id")
+            .await?
+            .unwrap();
+        transcripts.push((called.get(), transcript));
+    }
+    let review = NewMeeting::titled(Title::parse("Review")?).allowing_recording();
+    let review = schedule(grace.member(), review).await?.id;
+    join(review, &grace).await?;
+    start_recording(review, &grace, Records::Transcript).await?;
+    let tool = "meeting_transcripts_list";
+
+    assert_eq!(
+        refused(&app, &token(&barred).await?, tool, json!({ "before_transcript": "x" })).await,
+        FORBIDDEN
+    );
+    let adas = token(&ada).await?;
+    invalid(&app, &adas, tool, json!({ "before_transcript": "x" })).await;
+
+    // Ada took part in both calls, and has no part in the review.
+    let listed = done(&app, &adas, tool, json!({})).await;
+    let shown = |place: usize| {
+        (
+            listed["transcripts"][place]["meeting"].as_i64(),
+            listed["transcripts"][place]["transcript"].as_i64(),
+        )
+    };
+    let [first, second] = transcripts[..] else {
+        panic!("two calls")
+    };
+    assert_eq!(listed["transcripts"].as_array().map(Vec::len), Some(2));
+    assert_eq!(shown(0), (Some(second.0), Some(second.1)));
+    assert_eq!(shown(1), (Some(first.0), Some(first.1)));
+    let newest = &listed["transcripts"][0];
+    assert_eq!((&newest["kind"], &newest["title"]), (&json!("call"), &json!(null)));
+    assert!(newest["recorded_at"].is_string() && newest["ended_at"].is_string());
+    assert_eq!(newest["speakers"], json!([]));
+
+    let older = done(&app, &adas, tool, json!({ "before_transcript": second.1 })).await;
+    assert_eq!(older["transcripts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(older["transcripts"][0]["transcript"], first.1);
+    let graces = done(&app, &token(&grace).await?, tool, json!({})).await;
+    assert_eq!(graces["transcripts"].as_array().map(Vec::len), Some(3));
+    assert_eq!(
+        (&graces["transcripts"][0]["kind"], &graces["transcripts"][0]["title"]),
+        (&json!("scheduled"), &json!("Review"))
+    );
     Ok(())
 }

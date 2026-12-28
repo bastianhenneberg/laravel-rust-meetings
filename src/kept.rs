@@ -245,22 +245,20 @@ pub(crate) async fn recordings_in(id: MeetingId, reach: Reach) -> laravel::Resul
     kept(rows, reach).await
 }
 
-/// What the list of every recording shows of a meeting.
-#[cfg(feature = "ui")]
+/// What the lists of every recording and every transcript, and a search through them, show of a meeting.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, FromRow)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingRecorded"))]
 pub(crate) struct RecordedMeeting {
     /// The meeting's key.
     #[cfg_attr(feature = "typescript", ts(type = "number"))]
-    id: MeetingId,
+    pub(crate) id: MeetingId,
     /// Its title, when it has one.
-    title: Option<String>,
+    pub(crate) title: Option<String>,
     /// A huddle, a scheduled meeting or a call.
-    kind: crate::MeetingKind,
+    pub(crate) kind: MeetingKind,
 }
 
-/// The meetings `ids`, as the list of every recording shows them: one query.
-#[cfg(feature = "ui")]
+/// The meetings `ids`, as those lists show them: one query.
 pub(crate) async fn titles_of(ids: Vec<MeetingId>) -> laravel::Result<Vec<RecordedMeeting>> {
     db::table("meetings")
         .select(["id", "title", "kind"])

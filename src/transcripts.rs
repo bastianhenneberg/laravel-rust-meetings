@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::events::{TranscriptAccessed, TranscriptDeleted, TranscriptLinesDeleted, TranscriptReady};
 use crate::expiring::abandoned;
-use crate::kept::{Reach, reach};
+use crate::kept::{Reach, reach, titles_of};
 use crate::locking::{ATTEMPTS, locked, locked_if_there, now};
 use crate::meeting::Role;
 use crate::messages::{QUERY_TOO_LONG, TRANSCRIPT_RUNNING};
@@ -155,7 +155,9 @@ pub struct TranscriptHit {
     /// Its meeting.
     #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub meeting_id: MeetingId,
-    /// The meeting's title, when it has one.
+    /// What kind of meeting it is.
+    pub kind: MeetingKind,
+    /// The meeting's title, when it has one: a call and a huddle don't.
     pub title: Option<String>,
     /// When the recording started.
     #[cfg_attr(feature = "typescript", ts(type = "string"))]
@@ -229,11 +231,6 @@ pub(crate) async fn reading(recording: RecordingId, kind: MemberKind, member_id:
 /// Marks the transcript of `recording` in the meeting `id`, whose row the caller locked, as ready, once its recording
 /// stopped and no track of it waits to be written down.
 pub(crate) async fn settle(id: MeetingId, recording: RecordingId) -> laravel::Result<()> {
-    #[derive(FromRow)]
-    struct Named {
-        kind: MeetingKind,
-        title: Option<String>,
-    }
     let waiting = db::table("meeting_recording_tracks")
         .filter(col("recording_id").eq(recording))
         .filter(col("transcript_state").eq(TranscriptState::Pending))
@@ -252,18 +249,13 @@ pub(crate) async fn settle(id: MeetingId, recording: RecordingId) -> laravel::Re
         .filter(col("id").eq(transcript.id))
         .update(values! { ready_at: now()? })
         .await?;
-    let Named { kind, title } = db::table("meetings")
-        .select(["kind", "title"])
-        .filter(col("id").eq(id))
-        .first()
-        .await?
-        .or_abort(404)?;
+    let meeting = titles_of(vec![id]).await?.pop().or_abort(404)?;
     TranscriptReady {
         meeting_id: id,
-        title,
+        title: meeting.title,
         transcript_id: transcript.id,
         missing_parts: transcript.missing_parts,
-        recipients: told_of(id, kind, transcript.id).await?,
+        recipients: told_of(id, meeting.kind, transcript.id).await?,
     }
     .dispatch()
     .await
@@ -693,11 +685,6 @@ pub async fn search_transcripts(
         meeting_id: MeetingId,
         started_at: Timestamp,
     }
-    #[derive(FromRow)]
-    struct TitleRow {
-        id: MeetingId,
-        title: Option<String>,
-    }
     let Some(words) = words_of(Some(query))? else {
         return Ok(Vec::new());
     };
@@ -738,11 +725,8 @@ pub async fn search_transcripts(
         .get()
         .await?;
     let meeting_ids: Vec<MeetingId> = rows.iter().map(|row| row.meeting_id).collect();
-    let titles: Vec<TitleRow> = db::table("meetings")
-        .select(["id", "title"])
-        .filter(col("id").is_in(meeting_ids))
-        .get()
-        .await?;
+    let meetings = titles_of(meeting_ids).await?;
+    let meeting_of = |id: MeetingId| meetings.iter().find(|meeting| meeting.id == id);
     let mut read: Vec<(MeetingId, TranscriptId)> = rows.iter().map(|row| (row.meeting_id, row.transcript_id)).collect();
     read.sort_unstable_by_key(|(_, transcript)| *transcript);
     read.dedup();
@@ -763,10 +747,8 @@ pub async fn search_transcripts(
                 .iter()
                 .find(|speaker| speaker.id == row.speaker_id)
                 .map_or_else(String::new, |speaker| speaker.name.clone()),
-            title: titles
-                .iter()
-                .find(|meeting| meeting.id == row.meeting_id)
-                .and_then(|meeting| meeting.title.clone()),
+            kind: meeting_of(row.meeting_id).map_or(MeetingKind::Scheduled, |meeting| meeting.kind),
+            title: meeting_of(row.meeting_id).and_then(|meeting| meeting.title.clone()),
             transcript_id: row.transcript_id,
             meeting_id: row.meeting_id,
             started_at: row.started_at,
