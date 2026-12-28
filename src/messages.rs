@@ -81,6 +81,11 @@ pub const NOT_IN_THE_ROOM: &str = "Join the room before you record.";
 pub const RECORDING_NOT_SET_UP: &str = "Recording isn't possible right now.";
 /// The answer to a recording before anyone joined the meeting.
 pub const MEETING_NOT_STARTED: &str = "Nobody has joined this meeting yet.";
+/// The refusal to let a call or a huddle be recorded, or not, by its host.
+pub const ONLY_IF_SCHEDULED: &str = "Only a scheduled meeting lets you change whether it may be recorded.";
+/// The refusal to let a meeting be recorded no more once it was.
+pub const RECORDED_ALREADY: &str =
+    "This meeting has been recorded. You can only turn recording off once nothing recorded is kept any more.";
 /// The answer to a second recording while one runs, whose starter has no name any more.
 pub const RECORDING_RUNS: &str = "A recording is already running.";
 /// The answer to a second recording while one runs, with who started it.
@@ -140,6 +145,8 @@ pub const TOOL_MEETING_GUESTS_LIST: &str =
 pub const TOOL_MEETING_GUEST_ADMIT: &str = "Lets a waiting guest into a meeting, as a host.";
 /// The description of the MCP tool `meeting_guest_turn_away`.
 pub const TOOL_MEETING_GUEST_TURN_AWAY: &str = "Turns a waiting guest away, as a host.";
+/// The description of the MCP tool `meeting_recording_allow`.
+pub const TOOL_MEETING_RECORDING_ALLOW: &str = "Lets a scheduled meeting be recorded, as a host, also while it runs, or with allowed: false no more, as long as nothing of it was recorded. It starts no recording, and everyone still decides for themselves.";
 /// The description of the MCP tool `meeting_recording_start`.
 pub const TOOL_MEETING_RECORDING_START: &str = "Starts recording a meeting, as a host, or a call or a huddle the holder is in the room of, for its sound, a transcript or both: everyone in it is told and asked, and only those who consent are recorded.";
 /// The description of the MCP tool `meeting_recordings_list`.

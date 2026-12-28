@@ -1,6 +1,7 @@
 //! Meetings as an application uses them: huddles, scheduled meetings, calls, guests, consents, recordings, the media
 //! server's reports, and what each change leaves in the database.
 
+mod allowing;
 mod calls;
 mod chat;
 mod common;

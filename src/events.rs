@@ -165,6 +165,22 @@ pub struct ConsentChanged {
     pub recipients: Vec<Member>,
 }
 
+/// A host let a scheduled meeting be recorded after it was scheduled, or took that back before anything was recorded.
+#[derive(Clone, Debug, Event)]
+#[event(broadcast)]
+#[non_exhaustive]
+pub struct RecordingAllowed {
+    /// The meeting.
+    pub meeting_id: MeetingId,
+    /// Whether it may be recorded from now on.
+    pub allowed: bool,
+    /// Who changed it.
+    pub by: Member,
+    /// Who hears of it: the meeting's participants.
+    #[event(skip)]
+    pub recipients: Vec<Member>,
+}
+
 /// A host started recording a meeting: its participants are asked for their consent, and only who gives it is recorded.
 #[derive(Clone, Debug, Event)]
 #[event(broadcast)]
@@ -405,6 +421,7 @@ heard_by_their_recipients!(
     GuestWaiting,
     GuestAnswered,
     ConsentChanged,
+    RecordingAllowed,
     RecordingStarted,
     RecordingEnded,
     RecordingUnavailable,

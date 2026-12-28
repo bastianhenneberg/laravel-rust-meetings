@@ -42,6 +42,7 @@
     clippy::must_use_candidate
 )]
 
+mod allowing;
 mod application;
 mod attending;
 mod calls;
@@ -78,6 +79,7 @@ mod transcripts;
 #[cfg(feature = "ui")]
 mod ui;
 
+pub use allowing::{allow_recording, disallow_recording};
 pub use application::{MeetingAbility, MeetingAccount, MeetingDirectory, MeetingUser};
 pub use attending::{CallAnswer, JOIN_TOKEN_SECONDS, Joined, answer_call, end, hang_up, invite, join, remove};
 pub use calls::{CallDirection, PlacedCall, calls_of, see_missed_calls, unseen_missed_calls};
@@ -92,9 +94,9 @@ pub use creating::{
 pub use events::{
     AttendanceExpired, AttendeeJoined, AttendeeLeft, CallAnswered, ChatOpened, ConsentChanged, GuestAnswered,
     GuestWaiting, HostReplaced, Invited, MeetingCreated, MeetingDeleted, MeetingEnded, MissedCallsSeen,
-    ParticipantRemoved, RecordingAccessed, RecordingDeleted, RecordingEnded, RecordingResumed, RecordingStarted,
-    RecordingUnavailable, TrackLost, TrackRecordingEnded, TrackRecordingStarted, TranscriptAccessed, TranscriptDeleted,
-    TranscriptLinesDeleted, TranscriptPartFailed, TranscriptReady,
+    ParticipantRemoved, RecordingAccessed, RecordingAllowed, RecordingDeleted, RecordingEnded, RecordingResumed,
+    RecordingStarted, RecordingUnavailable, TrackLost, TrackRecordingEnded, TrackRecordingStarted, TranscriptAccessed,
+    TranscriptDeleted, TranscriptLinesDeleted, TranscriptPartFailed, TranscriptReady,
 };
 pub use expiring::PruneMeetings;
 pub use finding::{MAX_NAME_SEARCH_CHARS, NameSearch, NameSearchInvalid, PEOPLE_FOUND, find_people};
@@ -185,7 +187,7 @@ const PEOPLE_SEARCHES_PER_MINUTE: u32 = 120;
 /// - `POST /webhooks/media` takes the media server's reports, and only with its signature: `401` without.
 pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
     use MeetingAbility::{Chat, InviteGuests, Record, Schedule, Use};
-    use http::{Allows, guests, meetings, recordings, transcripts, webhook};
+    use http::{Allows, meetings, recordings, transcripts};
 
     route
         .middleware(Authenticate)
@@ -240,6 +242,18 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             // Whoever hosts may stop it, also who took over from a host that may record.
             route.delete("/{meeting}/recording", meetings::destroy_recording::<U>);
             route
+                .put(
+                    "/{meeting}/recording/permission",
+                    meetings::update_recording_permission::<U>,
+                )
+                .middleware(Allows::<U>::to(Record));
+            route
+                .delete(
+                    "/{meeting}/recording/permission",
+                    meetings::destroy_recording_permission::<U>,
+                )
+                .middleware(Allows::<U>::to(Record));
+            route
                 .post("/{meeting}/guest-link", meetings::store_guest_link::<U>)
                 .middleware(Allows::<U>::to(InviteGuests));
             route.get("/{meeting}/guests", meetings::guests::<U>);
@@ -263,6 +277,13 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             route.get("/{meeting}/transcripts/{transcript}/text", transcripts::show_text::<U>);
             route.delete("/{meeting}/transcripts/{transcript}", transcripts::destroy::<U>);
         });
+    routes_without_a_session(route);
+}
+
+/// The guests' routes, whose signed address lets a request in, and the media server's.
+fn routes_without_a_session(route: &mut Router) {
+    use http::{guests, webhook};
+
     route
         .without_middleware::<PreventRequestForgery>()
         .middleware(LimitBody::bytes(http::BODY_LIMIT))

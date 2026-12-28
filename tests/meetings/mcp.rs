@@ -91,6 +91,7 @@ impl Scene {
                 "meeting_guest_turn_away",
                 json!({ "meeting": m, "guest": self.guest.get() }),
             ),
+            ("meeting_recording_allow", json!({ "meeting": m, "allowed": true })),
             ("meeting_recording_start", json!({ "meeting": m })),
             ("meeting_recording_stop", json!({ "meeting": m })),
             ("meeting_consent_give", json!({ "meeting": m, "kind": "recording" })),
@@ -159,7 +160,7 @@ async fn every_tool_is_offered_and_a_reading_token_gets_only_those_that_read(app
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&all).len(), 29);
+    assert_eq!(names(&all).len(), 30);
     assert_eq!(
         names(&read),
         [
@@ -452,7 +453,9 @@ async fn scheduling_guest_links_recording_and_the_chat_need_their_own_right(app:
 
     let arguments = json!({ "meeting": scene.meeting.get(), "unknown": 7 });
     let recording = refused(&app, &token, "meeting_recording_start", arguments).await;
-    for refusal in [scheduling, linking, writing, recording] {
+    let unreadable = json!({ "meeting": scene.meeting.get(), "allowed": "x" });
+    let allowing = refused(&app, &token, "meeting_recording_allow", unreadable).await;
+    for refusal in [scheduling, linking, writing, recording, allowing] {
         assert_eq!(refusal, FORBIDDEN);
     }
     assert_eq!(rows().await?, before);
@@ -529,6 +532,7 @@ async fn a_participant_who_doesnt_host_is_refused_the_hosts_tools_before_their_a
         "meeting_guest_admit",
         "meeting_guest_turn_away",
         "meeting_end",
+        "meeting_recording_allow",
         "meeting_recording_start",
         "meeting_recording_stop",
         "meeting_transcript_delete",
@@ -1311,5 +1315,31 @@ async fn the_tools_delete_what_was_recorded_of_a_call_for_whoever_recorded_it(ap
     let on_request = json!({ "meeting": called.get(), "kind": 7, "attendee": 7 });
     let withdraw = "meeting_consent_withdraw";
     assert_eq!(refused(&app, &adas, withdraw, on_request).await, ONLY_WHO_STARTED_IT);
+    Ok(())
+}
+
+#[laravel::test(app = create_app)]
+async fn a_host_allows_recording_afterwards_by_a_tool_and_takes_it_back(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+    let review = NewMeeting::titled(Title::parse("Review")?);
+    let id = schedule(ada.member(), review).await?.id;
+    let token = token(&ada).await?;
+    let tool = "meeting_recording_allow";
+    let allows = || meeting_column::<bool>(id, "allows_recording");
+
+    let errors = invalid(&app, &token, tool, json!({ "meeting": id.get(), "allowed": "x" })).await;
+    assert!(errors["allowed"][0].is_string(), "{errors}");
+    assert_eq!(allows().await?, Some(false));
+
+    for (arguments, allowed) in [
+        (json!({ "meeting": id.get() }), true),
+        (json!({ "meeting": id.get(), "allowed": false }), false),
+        (json!({ "meeting": id.get(), "allowed": true }), true),
+    ] {
+        done(&app, &token, tool, arguments).await;
+        assert_eq!(allows().await?, Some(allowed));
+    }
     Ok(())
 }

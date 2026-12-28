@@ -85,8 +85,11 @@ const en = {
     'meetings.show.guests': 'Guests',
     'meetings.show.guests_description': 'People without an account join by a link and wait until a host lets them in.',
     'meetings.show.recording': 'Recording',
+    'meetings.show.allows': 'Allow recording',
+    'meetings.show.allows_description':
+        'You can change this before and during the meeting, until something was recorded. A recording starts only in the room, and only who agrees is recorded.',
     'meetings.show.recording_description':
-        'A host may record the sound of this meeting, or write down what is said. You alone decide about each.',
+        'The sound of this meeting may be recorded, or what is said written down. You alone decide about each.',
     'meetings.show.host': 'Host',
     'meetings.show.present': 'In the room',
     'meetings.show.invite': 'Invite',
@@ -189,6 +192,12 @@ const en = {
     'meetings.recording.recorded': 'Being recorded',
     'meetings.recording.start': 'Start recording',
     'meetings.recording.stop': 'Stop recording',
+    'meetings.recording.runs': 'Recording is running',
+    'meetings.recording.runs_explained': ':name started this recording. Only one can run at a time.',
+    'meetings.recording.allow': 'Allow recording',
+    'meetings.recording.allow_question': 'Allow recording in this meeting?',
+    'meetings.recording.allow_explained':
+        'It was scheduled without recording. Once you allow it, you can start one. Everyone is asked then, and only who agrees is recorded.',
     'meetings.recording.interrupted':
         'The recording is interrupted: the media server isn’t recording right now. It goes on as soon as it is back.',
     'meetings.recording.records.title': 'What to record',
@@ -320,6 +329,9 @@ const en = {
     'meetings.errors.not_in_the_room': 'Join the room before you record.',
     'meetings.errors.recording_not_set_up': 'Recording isn’t possible right now.',
     'meetings.errors.meeting_not_started': 'Nobody has joined this meeting yet.',
+    'meetings.errors.only_if_scheduled': 'Only a scheduled meeting lets you change whether it may be recorded.',
+    'meetings.errors.recorded_already':
+        'This meeting has been recorded. You can only turn recording off once nothing recorded is kept any more.',
     'meetings.errors.recording_runs': 'A recording is already running.',
     'meetings.errors.recording_runs_by': 'A recording is already running, started by :name.',
     'meetings.errors.recording_running': 'Stop the recording before you delete it.',
@@ -418,8 +430,11 @@ const de: Record<MessageKey, string> = {
     'meetings.show.guests_description':
         'Menschen ohne Konto kommen über einen Link und warten, bis die Leitung sie hereinlässt.',
     'meetings.show.recording': 'Aufnahme',
+    'meetings.show.allows': 'Aufnahme erlauben',
+    'meetings.show.allows_description':
+        'Das kannst du vor und während des Meetings ändern, bis etwas aufgenommen wurde. Eine Aufnahme startet erst im Raum, und nur wer zustimmt, wird aufgenommen.',
     'meetings.show.recording_description':
-        'Die Leitung darf den Ton dieses Meetings aufnehmen oder mitschreiben, was gesagt wird. Über beides entscheidest nur du.',
+        'Der Ton dieses Meetings kann aufgenommen oder mitgeschrieben werden, was gesagt wird. Über beides entscheidest für dich nur du.',
     'meetings.show.host': 'Leitung',
     'meetings.show.present': 'Im Raum',
     'meetings.show.invite': 'Einladen',
@@ -522,6 +537,12 @@ const de: Record<MessageKey, string> = {
     'meetings.recording.recorded': 'Wird aufgenommen',
     'meetings.recording.start': 'Aufnahme starten',
     'meetings.recording.stop': 'Aufnahme beenden',
+    'meetings.recording.runs': 'Aufnahme läuft',
+    'meetings.recording.runs_explained': ':name hat diese Aufnahme gestartet. Es läuft immer nur eine gleichzeitig.',
+    'meetings.recording.allow': 'Aufnahme erlauben',
+    'meetings.recording.allow_question': 'Aufnahme in diesem Meeting erlauben?',
+    'meetings.recording.allow_explained':
+        'Es wurde ohne Aufnahme geplant. Wenn du sie erlaubst, kannst du danach eine starten. Dann werden alle gefragt, und nur wer zustimmt, wird aufgenommen.',
     'meetings.recording.interrupted':
         'Die Aufnahme ist gestört: Der Medienserver nimmt gerade nicht auf. Sie geht weiter, sobald er wieder da ist.',
     'meetings.recording.records.title': 'Was aufnehmen',
@@ -656,6 +677,9 @@ const de: Record<MessageKey, string> = {
     'meetings.errors.not_in_the_room': 'Tritt dem Raum bei, bevor du aufnimmst.',
     'meetings.errors.recording_not_set_up': 'Die Aufnahme ist gerade nicht möglich.',
     'meetings.errors.meeting_not_started': 'Bisher ist niemand in diesem Meeting.',
+    'meetings.errors.only_if_scheduled': 'Nur bei geplanten Meetings lässt sich ändern, ob aufgenommen werden darf.',
+    'meetings.errors.recorded_already':
+        'Dieses Meeting wurde schon aufgenommen. Abschalten kannst du die Aufnahme erst, wenn nichts davon mehr aufbewahrt wird.',
     'meetings.errors.recording_runs': 'Die Aufnahme läuft schon.',
     'meetings.errors.recording_runs_by': 'Die Aufnahme läuft schon, gestartet von :name.',
     'meetings.errors.recording_running': 'Beende die Aufnahme, bevor du sie löschst.',

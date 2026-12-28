@@ -403,6 +403,24 @@ pub(crate) async fn store_recording<U: MeetingUser>(
     Ok(Json(crate::start_recording(id, &*user, records).await?))
 }
 
+/// `PUT /{meeting}/recording/permission`: lets a scheduled meeting be recorded, as a host who may record.
+pub(crate) async fn update_recording_permission<U: MeetingUser>(
+    user: Authenticated<U>,
+    Params(id): Params<MeetingId>,
+) -> laravel::Result<NoContent> {
+    crate::allow_recording(id, &*user).await?;
+    Ok(NoContent)
+}
+
+/// `DELETE /{meeting}/recording/permission`: lets it be recorded no more, while nothing of it was.
+pub(crate) async fn destroy_recording_permission<U: MeetingUser>(
+    user: Authenticated<U>,
+    Params(id): Params<MeetingId>,
+) -> laravel::Result<NoContent> {
+    crate::disallow_recording(id, &*user).await?;
+    Ok(NoContent)
+}
+
 /// `DELETE /{meeting}/recording`: stops recording, as a host, or in a call or a huddle as whoever may record.
 pub(crate) async fn destroy_recording<U: MeetingUser>(
     user: Authenticated<U>,

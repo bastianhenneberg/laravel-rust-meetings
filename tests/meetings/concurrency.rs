@@ -11,9 +11,9 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
     Attendee, CallAnswer, ConsentKind, GuestName, GuestState, MarkMissed, MeetingAccount, MeetingId, Microphone,
-    NewMeeting, Recording, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive, call, end,
-    give_consent, guest_state, hang_up, invite, join, remove, schedule, start_huddle, start_recording, turn_away,
-    withdraw_consent,
+    NewMeeting, Recording, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive, call,
+    disallow_recording, end, give_consent, guest_state, hang_up, invite, join, remove, schedule, start_huddle,
+    start_recording, turn_away, withdraw_consent,
 };
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
@@ -333,6 +333,35 @@ async fn two_hosts_who_start_recording_at_once_start_one_and_record_each_track_o
     }
     assert_eq!(count("meeting_recordings").await?, u64::try_from(ROUNDS).unwrap());
     assert_eq!(count("meeting_recording_tracks").await?, u64::try_from(ROUNDS).unwrap());
+    Ok(())
+}
+
+// The meeting's row is locked by both: either the recording runs and it stays allowed, or neither.
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn a_recording_started_as_it_is_disallowed_runs_only_where_it_stays_allowed(
+    app: Application,
+) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::recorder("Ada").await?;
+
+    for round in 0..ROUNDS {
+        let id = recordable(&ada).await?;
+        let (started, disallowed) =
+            tokio::join!(start_recording(id, &ada, Records::Sound), disallow_recording(id, &ada));
+        assert_ne!(started.is_ok(), disallowed.is_ok(), "round {round}");
+        let running = db::table("meeting_recordings")
+            .filter(col("meeting_id").eq(id))
+            .exists()
+            .await?;
+        assert_eq!(
+            meeting_column::<bool>(id, "allows_recording").await?,
+            Some(running),
+            "round {round}"
+        );
+    }
     Ok(())
 }
 
