@@ -4,6 +4,54 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.15.0 – 2026-12-28
+
+Calls and huddles can be recorded, with everyone's own consent, and a host can let a scheduled meeting be recorded after
+all.
+
+### Upgrading
+
+1. Raise the tag to `v0.15.0` and run `laravel migrate`: it adds who started it to `meeting_transcripts`. Transcripts
+   from before keep none; they are of scheduled meetings, whose hosts may delete them.
+2. Run `laravel meetings:ui` and `laravel wayfinder:generate`.
+3. Calls and huddles stay without recording until the application says
+   `MeetingsServiceProvider::recording_calls_and_huddles()`. Check its privacy notice and the wording of the right to
+   record first: they may say that calls and huddles are never recorded, or that only a host records. The notice should
+   also say that a host may allow recording while a meeting runs. If it quotes the room's notice, that one reads “What is
+   said here is being recorded” in English now, where it read “This meeting is being recorded”.
+4. `start_recording`, its route and its tool answer `409` while a recording runs, where they answered with the running
+   one before.
+5. An application that keeps a log of the meetings' events adds `RecordingAllowed`; one that counts the tools finds 31
+   instead of 29.
+
+### Added
+
+- `recording_calls_and_huddles()`: whoever takes part, is in the room and may `Record` starts recording a call or a
+  huddle, and stops it, as does whoever hosts. Only who consents is recorded, as in a scheduled meeting. Whoever started
+  it, and who may `ManageRecordings`, downloads and deletes it and its transcript and withdraws a consent on request.
+- `allow_recording` and `disallow_recording`, `PUT` and `DELETE /{meeting}/recording/permission` and the tool
+  `meeting_recording_allow`: a host who may record allows it in a scheduled meeting afterwards, in the room or on the
+  meeting's page, and takes it back while nothing was recorded. Everyone who takes part hears `RecordingAllowed`.
+- The tool `meeting_transcripts_list` lists every transcript the holder may read. It and the search say what kind of
+  meeting each is of and when it was recorded (`TranscriptHit::kind`): a call and a huddle have no title.
+- The room says that a recording runs and who started it, to everyone who may stop it.
+
+### Changed
+
+- One recording at a time says so: a second start answers `409`, “A recording is already running, started by Ada.”
+- `RecordingUnavailable` and `RecordingResumed` reach who started the recording, too, not only the hosts.
+- The room asks everyone while it is recorded, also who came before recording was allowed, guests included.
+- The room's notice and the texts about consent name no meeting any more: they are about calls and huddles, too.
+- The room turns the browser's echo cancellation on explicitly, so that no microphone records the voice of someone who
+  didn't consent from a loudspeaker.
+
+### Fixed
+
+- The lists of recordings and transcripts call a call “Call” and a huddle “Huddle”, not “Meeting Call”.
+- A name in the list of participants is never cut off on a phone: what doesn't fit beside it goes below.
+- A recording is kept as soon as the media server reports its file as written. When the file was done only after the
+  stop, it waited for the sweep, up to five minutes, and its transcript with it.
+
 ## 0.14.0 – 2026-12-28
 
 The meetings run on laravel-rust 0.7.

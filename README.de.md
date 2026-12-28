@@ -14,7 +14,7 @@ aufbewahrt und denen vorspielt, die es hören dürfen. Mit dem Feature `ui` brin
 die Besprechung vor ihrem Raum, den Raum mit dem Chat der Besprechung daneben, die Lobby eines Gastes und die Teile, die
 eine Anwendung in ihren Rahmen setzt.
 
-Version 0.14.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
+Version 0.15.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest. Es baut auf
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat) auf, dessen Mitglieder und Unterhaltungen
 es verwendet.
@@ -22,7 +22,7 @@ es verwendet.
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.14.0"
+tag = "v0.15.0"
 features = ["mcp", "ui"]
 ```
 
@@ -39,7 +39,8 @@ Eine Besprechung ist eine von drei Arten, jede mit einem eigenen Raum auf dem Me
 - Eine **geplante Besprechung** hat einen Titel, eine Zeit nach Wahl, die Menschen und Agenten, die sie einlädt, den
   Datensatz der Anwendung, zu dem sie gehört (`Context`, etwa ein Projekt), und ob Gäste kommen dürfen:
   `schedule(member, NewMeeting::titled(title).at(starts, ends).with_members(…).of(context).letting_guests_in())`. Mit
-  `allowing_recording()` dürfen ihre Leitenden sie [aufnehmen](#aufnahme).
+  `allowing_recording()`, oder sobald eine Leitung es [nachträglich erlaubt](#aufnahme), dürfen ihre Leitenden sie
+  aufnehmen.
 - Ein **Anruf** klingelt `RING_SECONDS` (45 s) lang bei einem Menschen oder Agenten: `call(caller, callee)`. Wer
   angerufen wird, nimmt an oder lehnt ab (`answer_call`), oder tritt bei, was annimmt. Ein Anruf, den niemand annimmt,
   ist verpasst, und ein abgelehnter oder verpasster Anruf an eine Person endet, ebenso einer, an dem nur noch eine
@@ -126,10 +127,30 @@ Die Abfrage nennt, was aufgenommen wird. Ihren Datenschutzhinweis verlinkt eine 
 ## Aufnahme
 
 Wer leitet, nimmt eine geplante Besprechung auf, die das erlaubt: `start_recording(meeting, account, records)` und
-`stop_recording(meeting, account)`. Starten verlangt `Record`; beenden darf sie, wer leitet, auch ohne. Huddles und
-Anrufe werden nie aufgenommen. `Records` sagt, was die Aufnahme behält: den Ton (`Records::Sound`), eine
-[Mitschrift](#mitschriften) (`Records::Transcript`) oder beides; gefragt wird alle nur danach, und jede Art braucht ihre
-eigene Einwilligung. Eine Mitschrift braucht einen Transcriber; ohne ihn antwortet die Bitte darum mit `409`.
+`stop_recording(meeting, account)`. Starten verlangt `Record`; beenden darf sie, wer leitet, auch ohne. Es läuft immer
+nur eine Aufnahme: Ein zweiter Start antwortet mit `409` und sagt, wer die laufende gestartet hat. `Records` sagt, was
+die Aufnahme behält: den Ton (`Records::Sound`), eine [Mitschrift](#mitschriften) (`Records::Transcript`) oder beides;
+gefragt wird alle nur danach, und jede Art braucht ihre eigene Einwilligung. Eine Mitschrift braucht einen Transcriber;
+ohne ihn antwortet die Bitte darum mit `409`.
+
+Auch eine Besprechung, die ohne Aufnahme geplant wurde, lässt sich noch aufnehmen: `allow_recording(meeting, account)`,
+als Leitung mit `Record`, vor dem Beginn oder während sie läuft. Das startet nichts, und alle werden wie immer nach
+ihrer Einwilligung gefragt, auch wer schon vorher da war. `disallow_recording` nimmt es zurück, solange nichts
+aufgenommen wurde; danach antwortet es mit `409`, bis jede Aufnahme und Mitschrift der Besprechung gelöscht ist, damit
+alle, die sie hören, lesen oder widerrufen dürfen, sie noch finden. Alle Teilnehmenden erfahren davon
+(`RecordingAllowed`).
+
+**Anrufe und Huddles** werden nur aufgenommen, wo die Anwendung es sagt:
+
+```rust,ignore
+providers.add(MeetingsServiceProvider::on(livekit).keeping_recordings(store).recording_calls_and_huddles());
+```
+
+Dort leitet niemand. Wer teilnimmt, im Raum ist und `Record` darf, startet die Aufnahme; wer leitet oder `Record` darf,
+beendet sie. Sie gehört, wer sie gestartet hat: Diese Person, und wer `ManageRecordings` darf, lädt sie und ihre
+Mitschrift herunter, löscht sie und widerruft auf Wunsch die Einwilligung einer Person. Alle, die im Raum waren, während
+sie lief, hören und lesen sie; wer anrief oder das Huddle startete, aber nicht dabei war, nicht. Ein Anruf oder Huddle,
+der vor dem Einschalten begann, bleibt ohne Aufnahme. Der Datenschutzhinweis der Anwendung sollte es vorher sagen.
 
 - **Nur wer eingewilligt hat, wird aufgenommen.** Jede Person hat eine eigene Spur, und eine Spur verlangt ein
   `Consented`, das nur das Paket macht, aus einer Einwilligung, die jetzt gilt; auch die Tabelle der Spuren verweist
@@ -139,9 +160,10 @@ eigene Einwilligung. Eine Mitschrift braucht einen Transcriber; ohne ihn antwort
   eine Spur erst, wenn der Medienserver das angenommen hat. Die Metadaten des Raums erreichen auch Gäste, zu denen kein
   Kanal der Anwendung führt.
 - **Ein Widerruf stoppt die eigene Spur** und löscht jede Spur der Person in dieser Besprechung, auch die schon
-  beendeten: Datei, Schlüssel und Zeile; was von einer Aufnahme bleibt, wird neu gemischt. Die Leitung, oder wer
-  `ManageRecordings` darf, widerruft auf Wunsch einer Person, etwa eines Gastes nach der Besprechung, und das Protokoll
-  hält fest, wer es tat. Jede Antwort steht in `meeting_consent_answers`, von wem und wann.
+  beendeten: Datei, Schlüssel und Zeile; was von einer Aufnahme bleibt, wird neu gemischt. Die Leitung, bei Anrufen und
+  Huddles wer sie aufgenommen hat, oder wer `ManageRecordings` darf, widerruft auf Wunsch einer Person, etwa eines
+  Gastes nach der Besprechung, und das Protokoll hält fest, wer es tat. Jede Antwort steht in `meeting_consent_answers`,
+  von wem und wann.
 - **Gehen, herausgenommen oder abgewiesen werden, das Ende der Besprechung und ein leerer Raum** stoppen, was sie
   betrifft, ebenso [ein gelöschtes Konto](#gelöschte-konten).
 - **Stoppen wartet auf nichts.** Ein Hinweis, der sich im Raum nicht zeigen lässt, verhindert, dass eine Spur startet,
@@ -161,11 +183,11 @@ anderen.
 
 Lehnt der Medienserver eine Spur ab oder ist er nicht erreichbar, scheitert der Job nicht: Die Spur wartet und wird nach
 einer, zwei, fünf und dann alle fünfzehn Minuten erneut angefragt, in derselben Zeile und unter demselben Dateinamen.
-Der Raum sagt, dass die Aufnahme gestört ist, die Leitenden erfahren es einmal (`RecordingUnavailable`) und noch einmal,
-sobald wieder aufgenommen wird (`RecordingResumed`). Eine Aufnahme, die der Medienserver eine Minute nach ihrem Start
-noch als laufend führt, deren Aufnehmer aber nicht mehr im Raum ist, ist mit ihrem Prozess gestorben: Ihre Spur endet,
-und der nächste Lauf nimmt die Person in einer neuen auf. Lass neben dem Queue-Worker den Scheduler laufen
-(`schedule:run` oder `schedule:work`).
+Der Raum sagt, dass die Aufnahme gestört ist, die Leitenden und die Person, die sie gestartet hat, erfahren es einmal
+(`RecordingUnavailable`) und noch einmal, sobald wieder aufgenommen wird (`RecordingResumed`). Eine Aufnahme, die der
+Medienserver eine Minute nach ihrem Start noch als laufend führt, deren Aufnehmer aber nicht mehr im Raum ist, ist mit
+ihrem Prozess gestorben: Ihre Spur endet, und der nächste Lauf nimmt die Person in einer neuen auf. Lass neben dem
+Queue-Worker den Scheduler laufen (`schedule:run` oder `schedule:work`).
 
 Bei LiveKit nimmt dessen Dienst Egress auf: `LiveKit::recording_into(folder)` nennt den Ordner, wie Egress ihn sieht,
 und jede Spur wird darin eine Ogg-Datei mit zufälligem Namen. Ohne `recording_into` oder ohne
@@ -218,15 +240,15 @@ providers.add(MeetingsServiceProvider::on(livekit).keeping_recordings(store));
   zu einer Ogg-Opus-Datei (64 kbit/s, mono), versiegelt wie die Spuren. `mixing_with(path)` nennt das Programm; die
   Mischung läuft in einem Ordner, den nur die Anwendung lesen darf und der danach gelöscht wird. Ein Widerruf mischt
   neu.
-- **Wer sie hört.** Die Leitung, und wer `ManageRecordings` darf, jede Aufnahme der Besprechung; Teilnehmende nur die,
-  bei denen sie im Raum waren, während sie lief, samt den Stimmen der anderen, die eingewilligt haben. Wer nur vor dem
-  Start da war oder nie kam, hört nichts. `GET /{meeting}/recordings/{recording}/audio` beantwortet einzelne
-  Byte-Bereiche (RFC 9110: `206`, `416`), prüft vor jedem Lesen Recht und Aufnahme und wird nie zwischengespeichert;
-  `?download=1` ist für die Leitung und die Verwaltung. Das Event `RecordingAccessed` sagt dem Protokoll, wer anhörte
-  oder herunterlud.
+- **Wer sie hört.** Die Leitung einer geplanten Besprechung, und wer `ManageRecordings` darf, jede Aufnahme;
+  Teilnehmende nur die, bei denen sie im Raum waren, während sie lief, samt den Stimmen der anderen, die eingewilligt
+  haben. Wer nur vor dem Start da war oder nie kam, hört nichts. `GET /{meeting}/recordings/{recording}/audio`
+  beantwortet einzelne Byte-Bereiche (RFC 9110: `206`, `416`), prüft vor jedem Lesen Recht und Aufnahme und wird nie
+  zwischengespeichert; `?download=1` ist für diese Leitung und die Verwaltung, bei Anruf und Huddle für die Person, die
+  sie gestartet hat. Das Event `RecordingAccessed` sagt dem Protokoll, wer anhörte oder herunterlud.
 - **Rechtzeitig gelöscht.** `RecordingStore::kept_for` (`RetentionDays`, 1 bis 365, ohne Angabe 30) nach ihrem Ende
-  löscht der Job `PruneRecordings` eine Aufnahme mit jeder Datei und Zeile (`RecordingDeleted`), täglich. Die Leitung
-  oder die Verwaltung löscht sie früher; eine laufende muss erst beendet werden (`409`).
+  löscht der Job `PruneRecordings` eine Aufnahme mit jeder Datei und Zeile (`RecordingDeleted`), täglich. Wer
+  sie herunterladen darf, löscht sie früher; eine laufende muss erst beendet werden (`409`).
 - **Der `APP_KEY`.** Schlüssel, die mit einem Schlüssel aus `APP_PREVIOUS_KEYS` versiegelt wurden, öffnen weiter:
   Behalte den alten Schlüssel dort, solange Aufnahmen aufbewahrt werden. Ohne ihn sind die Aufnahmen nicht mehr lesbar.
 
@@ -308,19 +330,21 @@ nichts die Anwendung. Ohne Transcriber fragt keine Aufnahme nach einer Mitschrif
   fertig, sobald kein Teil mehr darauf wartet, aufgeschrieben zu werden, ob er aufgeschrieben, aufgegeben oder
   widerrufen wurde (`TranscriptReady`). Eine Aufnahme, die gelöscht wird, bevor jeder Teil aufgeschrieben ist, lässt
   diese Teile fehlen; die Mitschrift bleibt.
-- **Wer sie liest.** Die Leitung, wer `ManageRecordings` darf, und wer im Raum war, während sie lief, und noch
-  teilnimmt, wie beim Ton: Wer aus der Besprechung herausgenommen wird, findet nichts mehr davon, auch nicht in einer
-  Suche. `transcripts_of`, `read_transcript` mit einer Suche darin und `transcript_text`, der Text zum Herunterladen,
-  eine Zeile je `[hh:mm:ss] Name: Worte`. `search_transcripts` durchsucht jede Mitschrift, die das Konto lesen darf,
-  im Volltext auf PostgreSQL (Deutsch), MySQL und MariaDB. Jedes Lesen, Herunterladen und Suchen erfährt das Protokoll
-  (`TranscriptAccessed`): eine Suche einmal je Mitschrift, in der sie Zeilen fand, ohne das Gesuchte.
+- **Wer sie liest.** Die Leitung einer geplanten Besprechung, wer `ManageRecordings` darf, und wer im Raum war, während
+  sie lief, und noch teilnimmt, wie beim Ton: Wer aus der Besprechung herausgenommen wird, findet nichts mehr davon,
+  auch nicht in einer Suche. `transcripts_of`, `read_transcript` mit einer Suche darin und `transcript_text`, der Text
+  zum Herunterladen, eine Zeile je `[hh:mm:ss] Name: Worte`. `search_transcripts` durchsucht jede Mitschrift, die das
+  Konto lesen darf, im Volltext auf PostgreSQL (Deutsch), MySQL und MariaDB. Jedes Lesen, Herunterladen und Suchen
+  erfährt das Protokoll (`TranscriptAccessed`): eine Suche einmal je Mitschrift, in der sie Zeilen fand, ohne das
+  Gesuchte.
 - **Ein Widerruf löscht die Zeilen** der Person, die widerrief, in dieser Besprechung, sofort und auch in einem Lauf,
   der gerade schreibt (`TranscriptLinesDeleted`); ein Widerruf des Tons lässt die Mitschrift in Ruhe. Ein gelöschtes
   Konto nimmt seine Zeilen mit.
-- **Rechtzeitig gelöscht.** `keeping_transcripts_for(RetentionDays)`, von sich aus ein Jahr nach dem Ende der
-  Aufnahme, löscht der tägliche Job `PruneTranscripts` eine Mitschrift mit ihren Zeilen (`TranscriptDeleted`); die
-  Leitung oder wer verwaltet, löscht sie früher, sobald ihre Aufnahme beendet ist (`delete_transcript`, vorher `409`).
-  Ton, der noch darauf wartet, aufgeschrieben zu werden, überdauert seine eigene Frist, bis er es ist.
+- **Rechtzeitig gelöscht.** `keeping_transcripts_for(RetentionDays)`, von sich aus ein Jahr nach dem Ende der Aufnahme,
+  löscht der tägliche Job `PruneTranscripts` eine Mitschrift mit ihren Zeilen (`TranscriptDeleted`); die Leitung, bei
+  Anruf und Huddle wer sie gestartet hat, oder wer verwaltet, löscht sie früher, sobald ihre Aufnahme beendet ist
+  (`delete_transcript`, vorher `409`). Ton, der noch darauf wartet, aufgeschrieben zu werden, überdauert seine eigene
+  Frist, bis er es ist.
 
 ## Der Medienserver
 
@@ -413,9 +437,9 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 
 - `MeetingAccount`: wer handelt (`member`), der Name, den der Raum zeigt (`display_name`), und ob jemand eine
   `MeetingAbility` `may`: Besprechungen überhaupt nutzen (`Use`), Besprechungen planen (`Schedule`), Gastlinks
-  herausgeben (`InviteGuests`), moderieren (`Moderate`), beim Planen eine Aufnahme erlauben und sie als Leitung starten
-  (`Record`) und im Chat der Besprechung schreiben und ihn neben dem Raum sehen (`Chat`; so zu beantworten,
-  wie ob jemand den Chat nutzen darf).
+  herausgeben (`InviteGuests`), moderieren (`Moderate`), beim Planen oder später eine Aufnahme erlauben und sie starten
+  (`Record`; als Leitung, bei Anruf und Huddle im Raum) und im Chat der Besprechung schreiben und ihn neben dem Raum
+  sehen (`Chat`; so zu beantworten, wie ob jemand den Chat nutzen darf).
 - `MeetingUser`: das Konto, das sich anmeldet, `MeetingAccount + Authenticatable<Id = i64>`. Mit dem Feature `ui`
   wollen die Routen einen `MeetingRoutesUser`, der auch ein `ChatUser` des Chats ist: Der Raum zeigt die Unterhaltung
   der Besprechung.
@@ -455,20 +479,21 @@ Feld, mit einer Meldung des Pakets in der Sprache der Anfrage.
 | `DELETE /{meeting}/participants/{member}` | | nimmt heraus, als Leitung, oder geht |
 | `POST /{meeting}/hang-up` | | legt auf: Ein Anruf zu zweit endet für beide, einer mit mehr Personen läuft weiter; antwortet mit `ended` |
 | `POST /{meeting}/end` | | beendet die Besprechung, als Leitung |
-| `POST /{meeting}/recording` | `Record` | startet die Aufnahme, als Leitung; `records`: `sound`, `transcript` oder `sound_and_transcript` |
-| `DELETE /{meeting}/recording` | `Use` | beendet die Aufnahme, als Leitung |
+| `POST /{meeting}/recording` | `Record` | startet die Aufnahme, als Leitung, bei Anruf und Huddle aus dem Raum; `records`: `sound`, `transcript` oder `sound_and_transcript`; `409` mit der Person, die sie gestartet hat, solange eine läuft |
+| `DELETE /{meeting}/recording` | `Use` | beendet die Aufnahme, als Leitung, bei Anruf und Huddle auch mit `Record` |
+| `PUT`, `DELETE /{meeting}/recording/permission` | `Record` | erlaubt als Leitung, eine geplante Besprechung aufzunehmen, oder nimmt es zurück, solange nichts aufgenommen wurde |
 | `POST /{meeting}/guest-link` | `InviteGuests` | ein Gastlink, als Leitung |
 | `GET /{meeting}/guests` | | die Gäste, als Leitung |
 | `PUT`, `DELETE /{meeting}/guests/{guest}/admission` | | lässt einen Gast ein oder weist ihn ab, als Leitung |
 | `PUT`, `DELETE /{meeting}/consents/{recording\|transcript}` | | willigt für das Konto ein, lehnt ab oder widerruft |
-| `DELETE /{meeting}/participants/{member}/consents/{kind}`, `DELETE /{meeting}/guests/{guest}/consents/{kind}` | | widerruft auf Wunsch einer Person deren Einwilligung, als Leitung oder mit `ManageRecordings` |
+| `DELETE /{meeting}/participants/{member}/consents/{kind}`, `DELETE /{meeting}/guests/{guest}/consents/{kind}` | | widerruft auf Wunsch einer Person deren Einwilligung, als Leitung, als die Person, die den Anruf oder das Huddle aufgenommen hat, oder mit `ManageRecordings` |
 | `GET /{meeting}/recordings` | | die Aufnahmen, die das Konto hören darf |
-| `GET /{meeting}/recordings/{recording}/audio` | | den Ton der Aufnahme, ab jeder Stelle; `?download=1` als Leitung oder mit `ManageRecordings` |
-| `DELETE /{meeting}/recordings/{recording}` | | löscht eine beendete Aufnahme, als Leitung oder mit `ManageRecordings` |
+| `GET /{meeting}/recordings/{recording}/audio` | | den Ton der Aufnahme, ab jeder Stelle; `?download=1` für alle, die sie löschen dürfen |
+| `DELETE /{meeting}/recordings/{recording}` | | löscht eine beendete Aufnahme, als Leitung, bei Anruf und Huddle als die Person, die sie gestartet hat, oder mit `ManageRecordings` |
 | `GET /{meeting}/transcripts` | | die Mitschriften, die das Konto lesen darf, ohne ihre Zeilen |
 | `GET /{meeting}/transcripts/{transcript}` | | ihre Zeilen; `?q=` die mit den Worten |
 | `GET /{meeting}/transcripts/{transcript}/text` | | den Text zum Herunterladen |
-| `DELETE /{meeting}/transcripts/{transcript}` | | löscht eine Mitschrift, deren Aufnahme beendet ist, als Leitung oder mit `ManageRecordings` |
+| `DELETE /{meeting}/transcripts/{transcript}` | | löscht eine Mitschrift, deren Aufnahme beendet ist, als Leitung, bei Anruf und Huddle als die Person, die sie gestartet hat, oder mit `ManageRecordings` |
 
 Ohne Anmeldung und ohne CSRF-Token: Die signierte Adresse lässt eine Anfrage herein. Die Sitzungs-Middleware der
 Anwendung läuft trotzdem mit, wie auf jeder Seite: Die Lobby setzt das Sitzungs-Cookie, und Sitzungen in der Datenbank
@@ -511,25 +536,27 @@ kein Agent.“ (`ONLY_THE_PERSON`); eine Einwilligung ablehnen oder widerrufen u
 | `meeting_join_token` | | die Adresse des Medienservers und ein Token |
 | `meeting_hang_up` | | legt einen Anruf auf; einer zu zweit endet damit für beide |
 | `meeting_end` | | beendet eine Besprechung, als Leitung |
-| `meeting_recording_start` | `Record` | startet die Aufnahme, als Leitung |
-| `meeting_recording_stop` | `Use` | beendet die Aufnahme, als Leitung |
+| `meeting_recording_allow` | `Record` | erlaubt als Leitung, eine geplante Besprechung aufzunehmen, oder nimmt es mit `allowed: false` zurück, solange nichts aufgenommen wurde |
+| `meeting_recording_start` | `Record` | startet die Aufnahme, als Leitung, bei Anruf und Huddle aus dem Raum |
+| `meeting_recording_stop` | `Use` | beendet die Aufnahme, als Leitung, bei Anruf und Huddle auch mit `Record` |
 | `meeting_guest_link` | `InviteGuests` | ein Gastlink, als Leitung |
 | `meeting_guests_list` | | die Gäste, als Leitung |
 | `meeting_guest_admit`, `meeting_guest_turn_away` | | lässt einen Gast ein oder weist ihn ab, als Leitung |
-| `meeting_consent_give`, `meeting_consent_withdraw` | | willigt für den Inhaber ein, lehnt ab oder widerruft; mit `attendee` widerruft es auf Wunsch einer Person deren Einwilligung, als Leitung oder mit `ManageRecordings` |
+| `meeting_consent_give`, `meeting_consent_withdraw` | | willigt für den Inhaber ein, lehnt ab oder widerruft; mit `attendee` widerruft es auf Wunsch einer Person deren Einwilligung, als Leitung, als die Person, die den Anruf oder das Huddle aufgenommen hat, oder mit `ManageRecordings` |
 | `meeting_recordings_list` | | die Aufnahmen, die der Inhaber hören darf; ohne `meeting` die aller Besprechungen, mit `ManageRecordings` |
-| `meeting_recording_delete` | | löscht eine Aufnahme, als Leitung oder mit `ManageRecordings` |
-| `meeting_transcripts_search` | | die Zeilen jeder Mitschrift, die der Inhaber lesen darf, mit den Worten |
+| `meeting_recording_delete` | | löscht eine Aufnahme, als Leitung, bei Anruf und Huddle als die Person, die sie gestartet hat, oder mit `ManageRecordings` |
+| `meeting_transcripts_list` | | jede Mitschrift, die der Inhaber lesen darf, 50 auf einmal, die neuesten zuerst: welche Art, wann und wer spricht |
+| `meeting_transcripts_search` | | die Zeilen jeder Mitschrift, die der Inhaber lesen darf, mit den Worten, jede mit Art und Zeit des Gesprächs |
 | `meeting_transcript_read` | | eine Mitschrift einer Besprechung, ohne `transcript` die neueste, ihre Zeilen oder mit `query` die mit den Worten, bis zu 500 ab `from_line` |
-| `meeting_transcript_delete` | | löscht eine Mitschrift, als Leitung oder mit `ManageRecordings` |
+| `meeting_transcript_delete` | | löscht eine Mitschrift, als Leitung, bei Anruf und Huddle als die Person, die sie gestartet hat, oder mit `ManageRecordings` |
 
 Ein Werkzeug, das etwas ändert, sperrt zuerst die genannte Besprechung, fragt dann nach den Rechten, dann, ob der
 Inhaber teilnimmt und, wo es um Leitende geht, leitet, und liest erst danach seine Argumente. Ein Token, das nur liest,
 bekommt `meetings_list`, `meeting_get`, `meeting_calls_list`, `meeting_settings_get`, `meeting_people`,
-`meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_search` und `meeting_transcript_read`. Ein Feld,
-das ein Werkzeug nicht kennt, lehnt es mit dessen Namen ab. Die Beschreibungen und der Grund, mit dem ein Werkzeug den
-Inhaber abweist (`403`) oder den der Stand der Besprechung gerade nicht zulässt (`409`), kommen in der Sprache, die
-`McpHolder::speaking` setzt.
+`meeting_guests_list`, `meeting_recordings_list`, `meeting_transcripts_list`, `meeting_transcripts_search` und
+`meeting_transcript_read`. Ein Feld, das ein Werkzeug nicht kennt, lehnt es mit dessen Namen ab. Die Beschreibungen und
+der Grund, mit dem ein Werkzeug den Inhaber abweist (`403`) oder den der Stand der Besprechung gerade nicht zulässt
+(`409`), kommen in der Sprache, die `McpHolder::speaking` setzt.
 
 ## Echtzeit
 
@@ -537,8 +564,9 @@ Inhaber abweist (`403`) oder den der Stand der Besprechung gerade nicht zulässt
 Besprechungen nutzen darf. Jede Änderung meldet sich der Anwendung als Event, sobald ihre Transaktion festgeschrieben
 ist, gesendet auf den Kanälen der Mitglieder, die sie betrifft: `MeetingCreated`, `Invited`, `ParticipantRemoved`,
 `CallAnswered`, `ChatOpened`, `MeetingEnded`, `GuestWaiting`, `GuestAnswered` (an die Leitenden), `ConsentChanged` (eine
-Ablehnung nur an die Person selbst), `RecordingStarted`, `RecordingEnded`, `RecordingUnavailable` und `RecordingResumed`
-(an die Leitenden), `TranscriptReady` (an die Leitenden und alle, die im Raum waren und noch teilnehmen) und
+Ablehnung nur an die Person selbst), `RecordingAllowed`, `RecordingStarted`, `RecordingEnded`, `RecordingUnavailable`
+und `RecordingResumed` (an die Leitenden und die Person, die sie gestartet hat), `TranscriptReady` (an die Leitenden
+einer geplanten Besprechung und alle, die im Raum waren und noch teilnehmen) und
 `MissedCallsSeen` (an die Person, die sie gesehen hat). `MeetingCreated` nennt, wie die Anwendung die Person zeigt, die
 sie angelegt hat (`by_profile`), damit eine Seite ohne Nachfrage zeigt, wer anruft. `AttendeeJoined` und `AttendeeLeft`,
 aus den Meldungen des Medienservers, `TrackRecordingStarted`, `TrackRecordingEnded`, `TrackLost`, `RecordingAccessed`
@@ -559,10 +587,10 @@ sobald die Leitung ihn hereingelassen hat.
 |---|---|
 | `vendor/meetings/Index` | die Besprechungen der Person in einem Fach: offen, läuft gerade, vergangen; das Planen und Anrufen |
 | `vendor/meetings/Calls` | die Anrufe der Person, mit einem Knopf zum Zurückrufen, und den Schalter ihres Klingeltons; das Öffnen vermerkt die verpassten als gesehen |
-| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung und am eigenen Namen das Verlassen nach Bestätigung, Gäste; ob die Person aufgenommen und mitgeschrieben werden darf, was sie hier auch nach der Besprechung widerruft; die Aufnahmen, die sie hören darf, mit Player, und für die Leitung Herunterladen, Löschen und das Löschen der Spuren einer Person auf Wunsch; die Mitschriften, die sie lesen darf, mit einer Suche in jeder und dem Text zum Herunterladen, und für die Leitung das Löschen |
+| `vendor/meetings/Show` | Kamera und Mikrofon vor dem Raum, die Teilnehmenden mit den Knöpfen der Leitung und am eigenen Namen das Verlassen nach Bestätigung, Gäste; für die Leitung den Schalter, ob die Besprechung aufgenommen werden darf; ob die Person aufgenommen und mitgeschrieben werden darf, was sie hier auch nach der Besprechung widerruft; die Aufnahmen, die sie hören darf, mit Player, und für alle, die es dürfen, Herunterladen, Löschen und das Löschen der Spuren einer Person auf Wunsch; die Mitschriften, die sie lesen darf, mit einer Suche in jeder und dem Text zum Herunterladen, und für alle, die es dürfen, das Löschen |
 | `vendor/meetings/Transcripts` | die Mitschriften aller Besprechungen, die die Person lesen darf, und eine Suche durch alle |
 | `vendor/meetings/Recordings` | die Aufnahmen aller Besprechungen, für alle, die `ManageRecordings` dürfen |
-| `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen; während einer Aufnahme, dass sie läuft oder gestört ist, wer aufgenommen wird und wessen Worte mitgeschrieben werden, und die Frage, ob die Person dem zustimmt, was behalten wird; die Wahl der Leitung, was behalten wird |
+| `vendor/meetings/Room` | Kamera und Bildschirm aller mit Ton, die eigenen Knöpfe, daneben den Chat und die Personen; während einer Aufnahme, dass sie läuft oder gestört ist, wer aufgenommen wird und wessen Worte mitgeschrieben werden, und die Frage, ob die Person dem zustimmt, was behalten wird; für alle, die aufnehmen dürfen, die Wahl, was behalten wird, oder wer die laufende Aufnahme gestartet hat; für die Leitung das Erlauben, wo es fehlt |
 | `vendor/meetings/Guest` | Name und Einwilligung eines Gastes und, davon getrennt, ob er aufgenommen und mitgeschrieben werden darf, das Warten, bis die Leitung ihn hereinlässt, dann den Raum |
 
 `vendor/meetings/Show` bietet das Verlassen nur in einer geplanten Besprechung an, die nicht beendet ist; bei einem
