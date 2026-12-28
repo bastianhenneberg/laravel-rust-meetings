@@ -8,6 +8,7 @@ import { meetingsApi } from '../../../vendor/meetings/api';
 import { PageHeader } from '../../../vendor/meetings/frame';
 import { useTranslation } from '../../../vendor/meetings/i18n';
 import { KeptRecordings } from '../../../vendor/meetings/kept';
+import { keptHeading } from '../../../vendor/meetings/shown';
 
 /** The recordings of every meeting, for whoever manages them: to listen to, download and delete, fifty at a time. */
 export default function Recordings({
@@ -26,10 +27,6 @@ export default function Recordings({
             : (people.find(
                   (person) => `${person.member.kind === 'person' ? 'p' : 'a'}:${person.member.id}` === attendee,
               )?.name ?? t('meetings.someone'));
-    const titleOf = (id: number) => {
-        const meeting = meetings.find((each) => each.id === id);
-        return meeting?.title ?? (meeting ? t(`meetings.kinds.${meeting.kind}`) : `#${id}`);
-    };
 
     return (
         <div className="grid gap-6">
@@ -40,9 +37,7 @@ export default function Recordings({
                 <ul className="grid gap-6">
                     {recordings.map((recording) => (
                         <li key={recording.id} className="grid gap-2">
-                            <h2 className="font-medium">
-                                {t('meetings.kept.meeting', { name: titleOf(recording.meeting_id) })}
-                            </h2>
+                            <h2 className="font-medium">{keptHeading(t, recording.meeting_id, meetings)}</h2>
                             <KeptRecordings
                                 recordings={[recording]}
                                 api={api}

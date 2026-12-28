@@ -279,8 +279,11 @@ describe.each(['de', 'en'])('a transcript in %s', (locale) => {
             query: '',
             hits: [],
             more: false,
-            transcripts: [written],
-            meetings: [{ id: 5, title: 'Review', kind: 'scheduled' }],
+            transcripts: [written, { ...written, id: written.id + 1, meeting_id: 9 }],
+            meetings: [
+                { id: 5, title: 'Review', kind: 'scheduled' },
+                { id: 9, title: null, kind: 'instant' },
+            ],
             base,
         } as unknown as PageProps<'vendor/meetings/Transcripts'>;
         const { rerender } = render(<Transcripts {...props} />);
@@ -288,6 +291,7 @@ describe.each(['de', 'en'])('a transcript in %s', (locale) => {
         expect(
             screen.getByRole('link', { name: text(locale, 'meetings.kept.meeting', { name: 'Review' }) }),
         ).toBeTruthy();
+        expect(screen.getByRole('link', { name: text(locale, 'meetings.kinds.instant') })).toBeTruthy();
         rerender(<Transcripts {...props} transcripts={[]} />);
         expect(screen.getByText(text(locale, 'meetings.transcript.none'))).toBeTruthy();
     });

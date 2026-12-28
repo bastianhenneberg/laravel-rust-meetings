@@ -8,6 +8,7 @@ import { type PageProps } from '@/wayfinder/pages';
 import { meetingsApi } from '../../../vendor/meetings/api';
 import { PageHeader } from '../../../vendor/meetings/frame';
 import { useTranslation } from '../../../vendor/meetings/i18n';
+import { keptHeading } from '../../../vendor/meetings/shown';
 import { clock, KeptTranscripts } from '../../../vendor/meetings/transcripts';
 
 /**
@@ -28,10 +29,6 @@ export default function Transcripts({
     const older = query
         ? hits.length > 0 && `?q=${encodeURIComponent(query)}&before=${hits[hits.length - 1].line.id}`
         : transcripts.length > 0 && `?before=${transcripts[transcripts.length - 1].id}`;
-    const titleOf = (id: number) => {
-        const meeting = meetings.find((each) => each.id === id);
-        return meeting?.title ?? (meeting ? t(`meetings.kinds.${meeting.kind}`) : `#${id}`);
-    };
     const when = (at: string) =>
         new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(at));
     const search = (event: FormEvent) => {
@@ -66,7 +63,7 @@ export default function Transcripts({
                                         href={api.meetingUrl(hit.meeting_id)}
                                         className="font-medium text-foreground underline underline-offset-4"
                                     >
-                                        {hit.title ?? titleOf(hit.meeting_id)}
+                                        {hit.title ?? t(`meetings.kinds.${hit.kind}`)}
                                     </Link>
                                     {' · '}
                                     {when(hit.started_at)}
@@ -92,7 +89,7 @@ export default function Transcripts({
                                         href={api.meetingUrl(transcript.meeting_id)}
                                         className="underline underline-offset-4"
                                     >
-                                        {t('meetings.kept.meeting', { name: titleOf(transcript.meeting_id) })}
+                                        {keptHeading(t, transcript.meeting_id, meetings)}
                                     </Link>
                                 </h2>
                                 <KeptTranscripts

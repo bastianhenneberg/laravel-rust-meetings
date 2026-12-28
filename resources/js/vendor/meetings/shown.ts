@@ -17,6 +17,15 @@ export function meetingName(t: Translate, meeting: Meeting, names: Record<string
     return meeting.kind === 'call' ? t('meetings.untitled_call', { name }) : t('meetings.untitled_huddle', { name });
 }
 
+/** The heading above what is kept of the meeting `id`: its title, or for a call or a huddle, what it was. */
+export function keptHeading(t: Translate, id: number, meetings: Pick<Meeting, 'id' | 'title' | 'kind'>[]): string {
+    const meeting = meetings.find((each) => each.id === id);
+    if (meeting && !meeting.title) {
+        return t(`meetings.kinds.${meeting.kind}`);
+    }
+    return t('meetings.kept.meeting', { name: meeting?.title ?? `#${id}` });
+}
+
 /** A member's name as the application shows it. */
 export function nameOf(t: Translate, member: ChatMember, names: Record<string, ChatProfiled>): string {
     return names[memberKey(member)]?.name ?? t('meetings.someone');

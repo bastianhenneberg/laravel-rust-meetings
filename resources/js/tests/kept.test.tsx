@@ -258,9 +258,7 @@ describe.each(['de', 'en'])('the recordings of a meeting in %s', (locale) => {
 
         expect(screen.getByRole('heading', { name: text(locale, 'meetings.kept.all') })).toBeTruthy();
         expect(screen.getByText(text(locale, 'meetings.kept.meeting', { name: 'Review' }))).toBeTruthy();
-        expect(
-            screen.getByText(text(locale, 'meetings.kept.meeting', { name: text(locale, 'meetings.kinds.call') })),
-        ).toBeTruthy();
+        expect(screen.getByRole('heading', { name: text(locale, 'meetings.kinds.call') })).toBeTruthy();
         expect(
             screen
                 .getAllByRole('link', { name: text(locale, 'meetings.kept.download') })
