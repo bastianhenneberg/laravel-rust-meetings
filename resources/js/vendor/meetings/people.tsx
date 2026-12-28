@@ -132,11 +132,11 @@ export function MemberPicker({
     );
 }
 
-/** A name with what is known of it: badges that don't fit beside it go below, and the buttons stay where they are. */
+/** A whole name with what is known of it: badges that don't fit beside it go below, and the buttons stay where they are. */
 function NameAndBadges({ name, children }: { name: string; children: ReactNode }) {
     return (
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-32 flex-1 truncate">{name}</span>
+            <span className="min-w-0 flex-auto wrap-anywhere">{name}</span>
             {children}
         </div>
     );
