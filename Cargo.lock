@@ -2124,7 +2124,7 @@ dependencies = [
 [[package]]
 name = "laravel-rust-chat"
 version = "0.11.0"
-source = "git+https://github.com/bastianhenneberg/laravel-rust-chat.git?rev=8d6748fd5ca126b5c8ad35cab0da1ec110a3c082#8d6748fd5ca126b5c8ad35cab0da1ec110a3c082"
+source = "git+https://github.com/bastianhenneberg/laravel-rust-chat.git?tag=v0.11.0#8d6748fd5ca126b5c8ad35cab0da1ec110a3c082"
 dependencies = [
  "icu_properties",
  "laravel-rust",
