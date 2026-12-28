@@ -181,7 +181,8 @@ pub struct RecordingAllowed {
     pub recipients: Vec<Member>,
 }
 
-/// A host started recording a meeting: its participants are asked for their consent, and only who gives it is recorded.
+/// Someone started recording a meeting: its participants are asked for their consent, and only who gives it is
+/// recorded.
 #[derive(Clone, Debug, Event)]
 #[event(broadcast)]
 #[non_exhaustive]

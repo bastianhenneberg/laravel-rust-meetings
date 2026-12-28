@@ -1,6 +1,5 @@
 //! Recording a meeting: a host starts and stops it, in a call or a huddle whoever may record, and the sound of each
-//! attendee who consented is recorded on a
-//! track of its own.
+//! attendee who consented is recorded on a track of its own.
 //!
 //! What should be recorded is in the database; the media server does the recording. One job, [`SyncRecording`], brings
 //! the second in line with the first, after every change and every few minutes: it stops what is recorded without a
@@ -104,7 +103,7 @@ impl Records {
     }
 }
 
-/// A recording of a meeting, from when a host started it until it stopped.
+/// A recording of a meeting, from when someone started it until it stopped.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "MeetingRecording"))]
@@ -669,13 +668,13 @@ impl SyncRecording {
         started.and(settled).and(shown)
     }
 
-    /// Tells the hosts that the meeting isn't recorded as it should be.
+    /// Tells whoever follows the recording that the meeting isn't recorded as it should be.
     async fn failed(self, _error: &laravel::Error) -> laravel::Result<()> {
         unavailable(self.meeting_id).await
     }
 }
 
-/// Tells the hosts of the meeting `id`, when it is recorded now, that someone who consented isn't.
+/// Tells whoever follows the recording of the meeting `id`, when it is recorded now, that someone who consented isn't.
 async fn unavailable(id: MeetingId) -> laravel::Result<()> {
     let Some(running) = running_in(id).await? else {
         return Ok(());

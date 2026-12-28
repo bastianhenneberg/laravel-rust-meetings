@@ -764,9 +764,8 @@ pub async fn search_transcripts(
 }
 
 /// The condition that `viewer` may read a transcript: of the scheduled meetings they host, or of all they take part in
-/// when they
-/// [moderate](MeetingAbility::Moderate), and those they were in the room for while they still take part in its
-/// meeting, as for its recordings; none when they [manage recordings](MeetingAbility::ManageRecordings), who read
+/// when they [moderate](MeetingAbility::Moderate), and those they were in the room for while they still take part in
+/// its meeting, as for its recordings; none when they [manage recordings](MeetingAbility::ManageRecordings), who read
 /// every one.
 async fn readable_by(viewer: &impl MeetingAccount) -> laravel::Result<Option<Condition>> {
     if viewer.may(MeetingAbility::ManageRecordings).await? {

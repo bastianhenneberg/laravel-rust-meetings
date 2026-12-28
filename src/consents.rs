@@ -272,8 +272,8 @@ pub async fn withdraw_consent(id: MeetingId, attendee: Attendee, kind: ConsentKi
 /// Withdraws `attendee`'s consent to `kind` in the meeting `id` on their request, as if they had withdrawn it themselves.
 ///
 /// `by` hosts the scheduled meeting, recorded the call or the huddle, or
-/// [manages recordings](crate::MeetingAbility::ManageRecordings). Such as for a guest after the meeting or someone who can't sign in any more; the log keeps who did it. One that
-/// isn't given changes nothing.
+/// [manages recordings](crate::MeetingAbility::ManageRecordings). Such as for a guest after the meeting or someone who
+/// can't sign in any more; the log keeps who did it. One that isn't given changes nothing.
 ///
 /// # Errors
 ///

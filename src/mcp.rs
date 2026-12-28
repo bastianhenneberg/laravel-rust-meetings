@@ -94,16 +94,16 @@ pub trait MeetingHolder: McpHolder {
 /// | `meeting_guest_admit` | | lets a waiting guest in, as a host |
 /// | `meeting_guest_turn_away` | | turns a guest away, as a host |
 /// | `meeting_recording_allow` | `Record` | lets a scheduled meeting be recorded after all, as a host, or no more |
-/// | `meeting_recording_start` | `Record` | starts recording, as a host, for the sound, a transcript or both |
-/// | `meeting_recording_stop` | `Use` | stops recording, as a host |
+/// | `meeting_recording_start` | `Record` | starts recording, as a host, in a call or a huddle from its room, for the sound, a transcript or both |
+/// | `meeting_recording_stop` | `Use` | stops recording, as a host, in a call or a huddle also with `Record` |
 /// | `meeting_consent_give` | | gives the holder's consent to a recording or a transcript |
-/// | `meeting_consent_withdraw` | | declines it, or withdraws it; as a host, an attendee's on their request |
+/// | `meeting_consent_withdraw` | | declines it, or withdraws it; as a host or whoever recorded the call or the huddle, an attendee's on their request |
 /// | `meeting_recordings_list` | | lists the kept recordings of a meeting the holder may listen to; without a meeting, of every meeting, with `ManageRecordings` |
-/// | `meeting_recording_delete` | | deletes a recording with all its files, as a host |
+/// | `meeting_recording_delete` | | deletes a recording with all its files, as a host, or as whoever started it in a call or a huddle |
 /// | `meeting_transcripts_list` | | lists every transcript the holder may read, a call's and a huddle's among them |
 /// | `meeting_transcripts_search` | | searches every transcript the holder may read for words |
 /// | `meeting_transcript_read` | | reads the transcripts of a meeting the holder may read |
-/// | `meeting_transcript_delete` | | deletes a transcript with all its lines, as a host |
+/// | `meeting_transcript_delete` | | deletes a transcript with all its lines, as a host, or as whoever started it in a call or a huddle |
 ///
 /// An agent at one of the application's MCP entrances (`McpEntrance`) acts for its person, but three tools stay closed
 /// to it and answer [`ONLY_THE_PERSON`]: `meeting_consent_give`, `meeting_join_token` and `meeting_guest_admit`. Only
@@ -701,7 +701,7 @@ fn property(field: &str) -> Value {
         "attendee" => json!({
             "type": "string",
             "pattern": "^[pag]:[0-9]+$",
-            "description": "withdraws this attendee's consent on their request, as a host: p:12 for a person, a:3 for an agent, g:7 for a guest",
+            "description": "withdraws this attendee's consent on their request, as a host or whoever recorded the call or the huddle: p:12 for a person, a:3 for an agent, g:7 for a guest",
         }),
         "conversation" => json!({
             "type": "integer",

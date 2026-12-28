@@ -943,7 +943,7 @@ title: string | null,
 kind: MeetingKind, };
 
 /**
- * A recording of a meeting, from when a host started it until it stopped.
+ * A recording of a meeting, from when someone started it until it stopped.
  */
 export type MeetingRecording = { 
 /**
