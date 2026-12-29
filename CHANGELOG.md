@@ -4,6 +4,33 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.16.0 – 2026-12-30
+
+Who the application switches off leaves the meeting they are in, too: ending someone's sessions doesn't end the media
+server's connection.
+
+### Upgrading
+
+1. Raise the tag to `v0.16.0` and run `laravel migrate`: it adds `meeting_suspended_members`. Run
+   `laravel meetings:ui`: the pages say why someone can't join.
+2. Call `suspend(member)` where the application switches an account off, and `reinstate(member)` where it switches one
+   on, in the same transaction and wherever it calls `ForgetMember` for a deleted one: for people and for agents.
+   Without these calls nothing changes. An account switched off before leaves its rooms once it is switched on again.
+3. An application that keeps a log of the meetings' events may hear `HostReplaced` for an account that is switched off
+   now, not only for a deleted one.
+
+### Added
+
+- `suspend(member)`: the job `LeaveRooms` takes the member out of every room that runs. A call that rings for them is
+  missed, a call between two ends, and any other meeting goes on; where nobody else could host it, the person invited
+  first hosts it, too. As long as they are suspended, `join` answers `403`, “Your account is switched off.”, and who
+  comes with a token from before is taken out again. Their places, consents and recordings stay.
+- `reinstate(member)` lets them back in.
+
+### Fixed
+
+- A call that is missed after its caller's account was deleted isn't noted as a missed call from whom it rang for.
+
 ## 0.15.0 – 2026-12-28
 
 Calls and huddles can be recorded, with everyone's own consent, and a host can let a scheduled meeting be recorded after
