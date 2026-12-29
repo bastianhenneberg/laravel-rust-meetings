@@ -89,8 +89,10 @@ async fn reading_takes_the_same_statements_for_many_meetings_and_participants(
     assert_eq!(showing, 5);
     assert_eq!(showing_a_recordable_one, 6);
     assert_eq!(showing_a_recorded_one, 7);
+    // SQLite takes its lock with a statement of its own.
+    let locking = usize::from(db::default_connection()?.driver() == db::Driver::Sqlite);
     assert!(
-        joining <= 6,
+        joining <= 6 + locking,
         "{joining}, the first join planning the meeting's end among them"
     );
     Ok(())

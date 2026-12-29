@@ -1,15 +1,15 @@
 //! Forgetting a member whose account is gone: they leave every meeting, and their consents go with them.
 
-use laravel::db::{self, col, values};
+use laravel::db::{self, col};
 use laravel::queue::{self, Queueable, job};
 use laravel_rust_chat::Member;
 
-use crate::attending::{Ending, end_now, hosts_of, leaves_nobody_to_call, members_of, participant, take_out};
+use crate::attending::{Ending, end_now, keep_hosted, leaves_nobody_to_call, members_of, participant, take_out};
 use crate::consents;
-use crate::events::{HostReplaced, MeetingDeleted};
+use crate::events::MeetingDeleted;
 use crate::locking::{ATTEMPTS, locked_if_there};
 use crate::rows::{MeetingRow, is_member};
-use crate::{MeetingId, PruneMeetings, PruneRecordings, PruneTranscripts, Role};
+use crate::{MeetingId, PruneMeetings, PruneRecordings, PruneTranscripts, suspending};
 
 /// Forgets a member whose account the application deleted, in every meeting: for wherever it deletes one, in the same
 /// transaction.
@@ -21,7 +21,7 @@ use crate::{MeetingId, PruneMeetings, PruneRecordings, PruneTranscripts, Role};
 /// - Every consent they gave counts as withdrawn: their tracks stop, none starts again, and all that was recorded of
 ///   them is marked as withdrawn, in meetings that are over, too.
 /// - They leave every meeting, and the media server takes them out of a room they are in. When they were the last host
-///   of a meeting that isn't over, the person invited first takes over ([`HostReplaced`]); an agent only where no
+///   of a meeting that isn't over, the person invited first takes over ([`HostReplaced`](crate::HostReplaced)); an agent only where no
 ///   person is left.
 /// - A meeting nobody is left in ends, one they created and had left open before included, and so does a call with one
 ///   person left. It is deleted with its guests ([`MeetingDeleted`]). One that was recorded goes with its recordings,
@@ -71,7 +71,7 @@ impl ForgetMember {
             ))
             .await?;
         }
-        result
+        result.and(suspending::forget(self.member).await.map(drop))
     }
 }
 
@@ -149,21 +149,8 @@ async fn go_on_without(meeting: &MeetingRow, gone: Member) -> laravel::Result<Le
     if meeting.ended_at.is_none() {
         if left.is_empty() || leaves_nobody_to_call(meeting, &left) {
             end_now(meeting, Ending::By(gone)).await?;
-        } else if hosts_of(meeting.id).await?.is_empty() {
-            let person = left.iter().find(|member| matches!(member, Member::Person(_)));
-            let heir = *person.unwrap_or(&left[0]);
-            db::table("meeting_participants")
-                .filter(col("meeting_id").eq(meeting.id))
-                .filter(is_member(heir, "member")?)
-                .update(values! { role: Role::Host })
-                .await?;
-            HostReplaced {
-                meeting_id: meeting.id,
-                before: gone,
-                after: heir,
-            }
-            .dispatch()
-            .await?;
+        } else {
+            keep_hosted(meeting, gone).await?;
         }
     }
     if !left.is_empty() {

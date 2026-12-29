@@ -32,6 +32,7 @@ mod scene;
 mod scheduling;
 mod settings;
 mod stopping;
+mod suspending;
 mod sweeping;
 mod transcripts;
 mod web;

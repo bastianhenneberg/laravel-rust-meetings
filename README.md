@@ -212,6 +212,29 @@ in, the rows of their consents stay as the record of when they were given and wi
 is gone and no name. An open meeting they created and left as the last one goes, too, and so does what they set for
 themselves.
 
+## Accounts switched off
+
+Wherever the application switches an account off or on, of a person or an agent, it says so in the same transaction:
+
+```rust,ignore
+laravel_rust_meetings::suspend(Member::Person(user.id)).await?;   // switched off
+laravel_rust_meetings::reinstate(Member::Person(user.id)).await?; // switched on again
+```
+
+Ending someone's sessions doesn't end the call they are in: the media server keeps a connection open on its own tokens.
+`suspend` takes them out of every room, through the job `LeaveRooms` once the change is committed, so that a media
+server that can't be reached holds nothing up. A call that rings for them is missed, a call between two ends, and any
+other meeting goes on without them. Where nobody else could host one that runs, the person invited first hosts it, too
+(`HostReplaced`). As long as they are suspended, `join` answers `403`, and who comes with a token from before is taken
+out again.
+
+Nothing is deleted: their place, their role, their calls, their consents and what was recorded are there when
+`reinstate` lets them back in. A meeting that hasn't begun keeps them invited. An account that was switched off without
+`suspend`, as before the application called it, leaves its rooms with `reinstate`.
+
+The media server is asked five times over some four minutes. When it can't be reached for longer, the job
+`TellMediaServer` fails and they stay in the room until it is run again, or the meeting ends.
+
 ## A meeting's time
 
 `keeping_meetings_for(RetentionDays)`, by default a year after a meeting ended, the daily job `PruneMeetings` forgets
@@ -536,7 +559,7 @@ and who started it), `TranscriptReady` (to a scheduled meeting's hosts and who w
 `MissedCallsSeen` (to who saw them). `MeetingCreated` names its creator as the application shows them (`by_profile`), so
 a page shows who calls without asking. `AttendeeJoined` and `AttendeeLeft`, from the media server's reports,
 `TrackRecordingStarted`, `TrackRecordingEnded`, `TrackLost`, `RecordingAccessed` and `RecordingDeleted`, and
-`HostReplaced` and `MeetingDeleted`, after an account was deleted, are for the application's own listeners and aren't
+`HostReplaced`, after an account was deleted or suspended, and `MeetingDeleted` are for the application's own listeners and aren't
 broadcast.
 
 ## Pages

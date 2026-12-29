@@ -74,6 +74,7 @@ mod rows;
 mod sealing;
 mod settings;
 mod storing;
+mod suspending;
 mod transcribing;
 mod transcripts;
 #[cfg(feature = "ui")]
@@ -131,6 +132,7 @@ pub use restoring::{Erased, Erasure, erase_again};
 pub use rows::{HUDDLE_OR_CALL_HOURS, UNTOUCHED_DAYS};
 pub use settings::{MeetingSettings, change_settings, settings_of};
 pub use storing::{PruneRecordings, RecordingStore, RetentionDays, RetentionInvalid, StoreRecordings};
+pub use suspending::{LeaveRooms, reinstate, suspend};
 pub use transcribing::{
     Language, Segment, Segments, TranscribeTrack, Transcriber, TranscriberError, TranscriptionRequest,
 };

@@ -308,14 +308,16 @@ pub struct TrackRecordingEnded {
     pub failed: bool,
 }
 
-/// The account of a meeting's last host was deleted, and someone else who takes part hosts it now. It isn't broadcast:
-/// the meeting's participants hear that the host before is out.
+/// A meeting's last host is out, and someone else who takes part hosts it now. It isn't broadcast.
+///
+/// Their account was deleted ([`ForgetMember`](crate::ForgetMember)), or [suspended](crate::suspend) while the meeting
+/// ran. Who was suspended hosts it, too, once they are back.
 #[derive(Clone, Copy, Debug, Event)]
 #[non_exhaustive]
 pub struct HostReplaced {
     /// The meeting.
     pub meeting_id: MeetingId,
-    /// Who hosted it, and has no account any more.
+    /// Who hosted it, and is deleted or suspended.
     pub before: Member,
     /// Who hosts it now.
     pub after: Member,
@@ -356,7 +358,8 @@ pub struct AttendeeJoined {
     pub attendee: Attendee,
 }
 
-/// An attendee left the meeting's room, as the media server reported. It isn't broadcast.
+/// An attendee left the meeting's room, as the media server reported, or was [suspended](crate::suspend) while they were
+/// in it. It isn't broadcast.
 #[derive(Clone, Copy, Debug, Event)]
 #[non_exhaustive]
 pub struct AttendeeLeft {

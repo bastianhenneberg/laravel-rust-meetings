@@ -10,14 +10,14 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    Attendee, CallAnswer, ConsentKind, GuestName, GuestState, MarkMissed, MeetingAccount, MeetingId, Microphone,
-    NewMeeting, Recording, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive, call,
-    disallow_recording, end, give_consent, guest_state, hang_up, invite, join, remove, schedule, start_huddle,
-    start_recording, turn_away, withdraw_consent,
+    Attendee, CallAnswer, ConsentKind, GuestName, GuestState, LeaveRooms, MarkMissed, MeetingAccount, MeetingId,
+    Microphone, NewMeeting, Recording, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive,
+    call, disallow_recording, end, give_consent, guest_state, hang_up, invite, join, reinstate, remove, schedule,
+    start_huddle, start_recording, suspend, turn_away, withdraw_consent,
 };
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
-use crate::web::{self, User, asked_about, in_room};
+use crate::web::{self, User, asked_about, in_room, report};
 
 const ROUNDS: usize = 10;
 
@@ -197,6 +197,76 @@ async fn a_join_while_the_meeting_ends_comes_before_the_end_or_not_at_all(app: A
                 assert_eq!(started_at, None, "round {round}");
             }
         }
+    }
+    Ok(())
+}
+
+/// Suspends `user` as the application does, and runs the job that follows.
+async fn switched_off(app: &Application, user: &User) -> laravel::Result<()> {
+    suspend(user.member()).await?;
+    app.job(LeaveRooms::of(user.member())).await.assert_succeeded();
+    Ok(())
+}
+
+// The join comes first and she is taken out of the room, or it is refused: either way the token she may hold lets her
+// stay in no room.
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn a_join_as_the_member_is_suspended_leaves_them_in_no_room(app: Application) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+
+    for round in 0..ROUNDS {
+        let review = NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]);
+        let id = schedule(ada.member(), review).await?.id;
+        let (joined, suspended) = tokio::join!(join(id, &grace), switched_off(&app, &grace));
+        suspended?;
+        if let Err(error) = joined {
+            assert_eq!(error.status(), StatusCode::FORBIDDEN, "round {round}");
+        }
+        let room = room_of(id).await?;
+        report(&app, &format!("joined {room} {}", grace.member())).await;
+        assert_eq!(
+            participant_column::<bool>(id, grace.member(), "is_present").await?,
+            Some(false),
+            "round {round}"
+        );
+        reinstate(grace.member()).await?;
+    }
+    Ok(())
+}
+
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn a_call_accepted_as_its_callee_is_suspended_ends(app: Application) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+
+    for round in 0..ROUNDS {
+        let id = call(ada.member(), grace.member()).await?.id;
+        let (accepted, left) = tokio::join!(
+            answer_call(id, grace.member(), CallAnswer::Accept),
+            app.job(LeaveRooms::of(grace.member()))
+        );
+        left.assert_succeeded();
+        let state = participant_column::<String>(id, grace.member(), "call_state").await?;
+        match accepted {
+            Ok(()) => assert_eq!(state.as_deref(), Some("accepted"), "round {round}"),
+            Err(error) => {
+                assert_eq!(error.status(), StatusCode::CONFLICT, "round {round}");
+                assert_eq!(state.as_deref(), Some("missed"), "round {round}");
+            }
+        }
+        assert!(
+            meeting_column::<Timestamp>(id, "ended_at").await?.is_some(),
+            "round {round}"
+        );
     }
     Ok(())
 }

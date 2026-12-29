@@ -274,6 +274,30 @@ jemand ist, bleiben die Zeilen der Einwilligungen als Nachweis, wann sie gegeben
 Schlüssel eines Kontos, das es nicht mehr gibt, und ohne Namen. Eine offene Besprechung, die das Mitglied angelegt und
 als Letztes verlassen hat, geht ebenfalls, und auch, was es für sich eingestellt hat.
 
+## Abgeschaltete Konten
+
+Wo immer die Anwendung ein Konto ab- oder wieder einschaltet, das einer Person oder eines Agenten, sagt sie es in
+derselben Transaktion:
+
+```rust,ignore
+laravel_rust_meetings::suspend(Member::Person(user.id)).await?;   // abgeschaltet
+laravel_rust_meetings::reinstate(Member::Person(user.id)).await?; // wieder eingeschaltet
+```
+
+Wer abgemeldet wird, bleibt trotzdem im laufenden Gespräch: Der Medienserver hält eine Verbindung mit seinen eigenen
+Tokens offen. `suspend` nimmt das Mitglied aus jedem Raum, über den Job `LeaveRooms`, sobald die Änderung gespeichert
+ist. Ein Medienserver, der nicht erreichbar ist, hält so nichts auf. Ein Anruf, der bei dem Mitglied klingelt, gilt als
+verpasst, ein Anruf zu zweit endet, und jede andere Besprechung geht ohne es weiter. Könnte eine laufende sonst niemand
+leiten, leitet sie auch der zuerst eingeladene Mensch (`HostReplaced`). Solange das Mitglied gesperrt ist, antwortet
+`join` mit `403`, und wer mit einem Token von vorher kommt, wird wieder herausgenommen.
+
+Gelöscht wird nichts: Platz, Rolle, Anrufe, Einwilligungen und Aufnahmen sind noch da, wenn `reinstate` das Mitglied
+wieder hereinlässt. Zu einer Besprechung, die noch nicht begonnen hat, bleibt es eingeladen. Ein Konto, das ohne
+`suspend` abgeschaltet wurde, etwa bevor die Anwendung es aufrief, verlässt seine Räume mit `reinstate`.
+
+Der Medienserver wird fünfmal gefragt, über gut vier Minuten. Ist er länger nicht erreichbar, scheitert der Job
+`TellMediaServer`, und das Mitglied bleibt im Raum, bis der Job erneut läuft oder die Besprechung endet.
+
 ## Die Frist einer Besprechung
 
 `keeping_meetings_for(RetentionDays)`, von sich aus ein Jahr nach dem Ende einer Besprechung, vergisst der tägliche Job
@@ -570,8 +594,8 @@ einer geplanten Besprechung und alle, die im Raum waren und noch teilnehmen) und
 `MissedCallsSeen` (an die Person, die sie gesehen hat). `MeetingCreated` nennt, wie die Anwendung die Person zeigt, die
 sie angelegt hat (`by_profile`), damit eine Seite ohne Nachfrage zeigt, wer anruft. `AttendeeJoined` und `AttendeeLeft`,
 aus den Meldungen des Medienservers, `TrackRecordingStarted`, `TrackRecordingEnded`, `TrackLost`, `RecordingAccessed`
-und `RecordingDeleted` sowie `HostReplaced` und `MeetingDeleted`, nachdem ein Konto gelöscht wurde, sind für eigene
-Listener der Anwendung und werden nicht gesendet.
+und `RecordingDeleted` sowie `HostReplaced`, nachdem ein Konto gelöscht oder gesperrt wurde, und `MeetingDeleted` sind
+für eigene Listener der Anwendung und werden nicht gesendet.
 
 ## Seiten
 
