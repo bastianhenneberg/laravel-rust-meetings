@@ -293,8 +293,8 @@ Mitglied gesperrt ist, antwortet `join` mit `403`, und wer mit einem Token von v
 herausgenommen.
 
 Gelöscht wird nichts: Platz, Rolle, Anrufe, Einwilligungen und Aufnahmen sind noch da, wenn `reinstate` das Mitglied
-wieder hereinlässt. Zu einer Besprechung, die noch nicht begonnen hat, bleibt es eingeladen. Ein Konto, das ohne
-`suspend` abgeschaltet wurde, etwa bevor die Anwendung es aufrief, verlässt seine Räume mit `reinstate`.
+wieder hereinlässt. Zu einer Besprechung, die noch nicht begonnen hat, bleibt es eingeladen. Ein Konto, das
+abgeschaltet wurde, bevor die Anwendung `suspend` aufrief, ist nicht gesperrt: Rufe es für jedes davon einmal auf.
 
 Der Medienserver wird fünfmal gefragt, über gut vier Minuten. Ist er länger nicht erreichbar, scheitert der Job
 `TellMediaServer`, und das Mitglied bleibt im Raum, bis der Job erneut läuft oder die Besprechung endet.

@@ -3,6 +3,8 @@
 //! their own on PostgreSQL, MySQL, MariaDB and SQLite, by CI and by `scripts/concurrency.sh`. They empty the database
 //! `DATABASE_URL` names instead of working on a copy, and so run only when `MEETINGS_CONCURRENCY` names it, too.
 
+use std::time::Duration;
+
 use laravel::broadcast;
 use laravel::db::{self, col, values};
 use laravel::queue;
@@ -15,6 +17,7 @@ use laravel_rust_meetings::{
     call, disallow_recording, end, give_consent, guest_state, hang_up, invite, join, reinstate, remove, schedule,
     start_huddle, start_recording, suspend, turn_away, withdraw_consent,
 };
+use tokio::sync::Notify;
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
 use crate::web::{self, User, asked_about, in_room, report};
@@ -239,6 +242,52 @@ async fn a_join_as_the_member_is_suspended_leaves_them_in_no_room(app: Applicati
     Ok(())
 }
 
+/// Starts `late` while another transaction holds the row of the meeting `id`, which then makes `change` and commits:
+/// `late` has to wait for it and see what it changed.
+async fn waits_for<T>(
+    id: MeetingId,
+    change: impl AsyncFnOnce() -> laravel::Result<()>,
+    late: impl IntoFuture<Output = T>,
+) -> laravel::Result<T> {
+    let held = Notify::new();
+    let holder = db::transaction(async |_| {
+        db::table("meetings")
+            .filter(col("id").eq(id))
+            .update(values! { id: col("id") })
+            .await?;
+        held.notify_one();
+        // Long enough for `late` to read what it reads before it waits.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        change().await
+    });
+    let (changed, late) = tokio::join!(holder, async {
+        held.notified().await;
+        late.await
+    });
+    changed?;
+    Ok(late)
+}
+
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn who_is_back_while_the_job_waits_for_the_meeting_stays_in_it(app: Application) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let id = call(ada.member(), grace.member()).await?.id;
+    suspend(grace.member()).await?;
+
+    let leaving = app.job(LeaveRooms::of(grace.member()));
+    waits_for(id, async || reinstate(grace.member()).await, leaving)
+        .await?
+        .assert_succeeded();
+
+    assert_eq!(meeting_column::<Timestamp>(id, "ended_at").await?, None);
+    Ok(())
+}
+
 #[laravel::test(app = create_app_on_the_database)]
 #[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
 async fn a_call_accepted_as_its_callee_is_suspended_ends(app: Application) -> laravel::Result<()> {
@@ -250,6 +299,7 @@ async fn a_call_accepted_as_its_callee_is_suspended_ends(app: Application) -> la
 
     for round in 0..ROUNDS {
         let id = call(ada.member(), grace.member()).await?.id;
+        suspend(grace.member()).await?;
         let (accepted, left) = tokio::join!(
             answer_call(id, grace.member(), CallAnswer::Accept),
             app.job(LeaveRooms::of(grace.member()))

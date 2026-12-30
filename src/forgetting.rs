@@ -71,7 +71,7 @@ impl ForgetMember {
             ))
             .await?;
         }
-        result.and(suspending::forget(self.member).await.map(drop))
+        result.and(suspending::forget(self.member).await)
     }
 }
 

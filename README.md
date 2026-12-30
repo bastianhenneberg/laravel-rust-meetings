@@ -229,8 +229,8 @@ hosts it, too (`HostReplaced`). As long as they are suspended, `join` answers `4
 before is taken out again.
 
 Nothing is deleted: their place, their role, their calls, their consents and what was recorded are there when
-`reinstate` lets them back in. A meeting that hasn't begun keeps them invited. An account that was switched off without
-`suspend`, as before the application called it, leaves its rooms with `reinstate`.
+`reinstate` lets them back in. A meeting that hasn't begun keeps them invited. An account that was switched off before
+the application called `suspend` isn't suspended: call it once for each of them.
 
 The media server is asked five times over some four minutes. When it can't be reached for longer, the job
 `TellMediaServer` fails and they stay in the room until it is run again, or the meeting ends.

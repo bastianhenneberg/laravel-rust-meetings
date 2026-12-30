@@ -40,26 +40,22 @@ pub async fn suspend(member: Member) -> laravel::Result<()> {
 /// Lets `member` back into their meetings, whose account the application switches on again: the counterpart of
 /// [`suspend`], for the same transaction.
 ///
-/// An account that was switched off without [`suspend`], as before the application called it, may still be in a room:
-/// it leaves its rooms now, so that nothing from before lasts.
+/// A [`LeaveRooms`] that still waits in the queue then leaves them alone.
 ///
 /// # Errors
 ///
-/// The database's or the queue's error.
+/// The database's error.
 pub async fn reinstate(member: Member) -> laravel::Result<()> {
-    if forget(member).await? {
-        return Ok(());
-    }
-    LeaveRooms::of(member).dispatch().await.map(drop)
+    forget(member).await
 }
 
-/// Deletes that `member` is suspended, and answers whether they were.
-pub(crate) async fn forget(member: Member) -> laravel::Result<bool> {
-    let deleted = db::table("meeting_suspended_members")
+/// Deletes that `member` is suspended.
+pub(crate) async fn forget(member: Member) -> laravel::Result<()> {
+    db::table("meeting_suspended_members")
         .filter(is_member(member, "member")?)
         .delete()
-        .await?;
-    Ok(deleted > 0)
+        .await
+        .map(drop)
 }
 
 /// Whether `member` is suspended.
@@ -85,7 +81,8 @@ pub(crate) async fn suspended_in(id: MeetingId) -> laravel::Result<Vec<Member>> 
     Ok(rows.iter().map(ParticipantRow::member).collect())
 }
 
-/// Takes a member out of every meeting that runs, without taking their place in it.
+/// Takes a suspended member out of every meeting that runs, without taking their place in it. One who is back by the
+/// time it runs stays where they are.
 ///
 /// - A call that rings for them is missed, and one between two ends for both.
 /// - They leave the room of any other meeting, which goes on without them. When nobody else can host it, the person
@@ -93,7 +90,7 @@ pub(crate) async fn suspended_in(id: MeetingId) -> laravel::Result<Vec<Member>> 
 /// - A meeting that hasn't begun keeps them invited, and gets another host the same way: nobody could let its guests in,
 ///   change it or call it off otherwise.
 ///
-/// [`suspend`] and [`reinstate`] dispatch it; an application runs it on its queue worker. Running it again finishes
+/// [`suspend`] dispatches it; an application runs it on its queue worker. Running it again finishes
 /// what a run that failed left.
 #[derive(Debug, Queueable)]
 pub struct LeaveRooms {
@@ -147,7 +144,7 @@ async fn leave(id: MeetingId, member: Member) -> laravel::Result<()> {
         let Some(meeting) = locked_if_there(id).await? else {
             return Ok(());
         };
-        if meeting.ended_at.is_some() {
+        if meeting.ended_at.is_some() || !is_suspended(member).await? {
             return Ok(());
         }
         let Some(place) = participant(id, member).await? else {

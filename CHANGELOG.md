@@ -15,7 +15,7 @@ server's connection.
    `laravel meetings:ui`: the pages say why someone can't join.
 2. Call `suspend(member)` where the application switches an account off, and `reinstate(member)` where it switches one
    on, in the same transaction and wherever it calls `ForgetMember` for a deleted one: for people and for agents.
-   Without these calls nothing changes. An account switched off before leaves its rooms once it is switched on again.
+   Without these calls nothing changes. Call `suspend` once for every account that is switched off already.
 3. An application that keeps a log of the meetings' events may hear `HostReplaced` for an account that is switched off
    now, not only for a deleted one.
 

@@ -403,21 +403,24 @@ async fn suspending_again_changes_nothing_more(app: Application) -> laravel::Res
     Ok(())
 }
 
-// Who signs in right after they are switched on isn't taken out of the room again: the job ran when they were
-// suspended. An account switched off without it may still sit in a room, which it leaves now.
+// The queue was behind, and they are in a new call when the job of their suspension runs.
 #[laravel::test(app = web::create_app)]
-async fn coming_back_ends_only_what_no_suspension_ended(_app: Application) -> laravel::Result<()> {
+async fn a_job_that_runs_once_they_are_back_takes_them_out_of_nothing(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
     let queue = queue::fake();
+    let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
-
     suspend(grace.member()).await?;
     reinstate(grace.member()).await?;
-    queue.assert_pushed_times::<LeaveRooms>(1);
-    assert_eq!(count("meeting_suspended_members").await?, 0);
+    let id = call(grace.member(), ada.member()).await?.id;
+    comes_in(&app, id, grace.member()).await?;
 
-    reinstate(grace.member()).await?;
-    queue.assert_pushed_times::<LeaveRooms>(2);
-    queue.assert_pushed_where::<LeaveRooms>(|job| job.member() == grace.member());
+    app.job(LeaveRooms::of(grace.member())).await.assert_succeeded();
+
+    assert!(!has_ended(id).await?);
+    assert_eq!(is_present(id, grace.member()).await?, Some(true));
+    assert_eq!(told_to_remove(&queue, id, grace.member()).await?, 0);
+    queue.assert_pushed_times::<LeaveRooms>(1);
     Ok(())
 }
 
