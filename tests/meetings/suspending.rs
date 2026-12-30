@@ -13,7 +13,7 @@ use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
     ACCOUNT_SUSPENDED, Attendee, AttendeeLeft, CallAnswer, ForgetMember, HostReplaced, LeaveRooms, MarkMissed,
     MeetingAccount, MeetingEnded, MeetingId, NewMeeting, NoteMissedCall, Records, SyncRecording, TellMediaServer,
-    answer_call, call, calls_of, invite, join, reinstate, schedule, start_huddle, start_recording, suspend,
+    answer_call, call, calls_of, end, invite, join, reinstate, schedule, start_huddle, start_recording, suspend,
 };
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
@@ -297,6 +297,26 @@ async fn who_was_invited_first_hosts_too_once_the_last_host_is_suspended(app: Ap
     // Only the agent is left, who then hosts.
     switched_off(&app, alan.member()).await?;
     assert_eq!(role(id, ASSISTANT).await?.as_deref(), Some("host"));
+    Ok(())
+}
+
+// Its host is away before anyone is there: whoever comes can still let guests in, and end it.
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_that_has_not_begun_gets_another_host_too(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let id = review(&ada, &[ASSISTANT, grace.member()]).await?;
+
+    switched_off(&app, ada.member()).await?;
+
+    assert_eq!(role(id, ada.member()).await?.as_deref(), Some("host"));
+    assert_eq!(role(id, grace.member()).await?.as_deref(), Some("host"));
+    events.assert_dispatched_times::<HostReplaced>(1);
+    queue.assert_not_pushed::<TellMediaServer>();
+    join(id, &grace).await?;
+    end(id, &grace).await?;
     Ok(())
 }
 

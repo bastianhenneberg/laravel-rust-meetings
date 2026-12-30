@@ -287,9 +287,10 @@ laravel_rust_meetings::reinstate(Member::Person(user.id)).await?; // wieder eing
 Wer abgemeldet wird, bleibt trotzdem im laufenden Gespräch: Der Medienserver hält eine Verbindung mit seinen eigenen
 Tokens offen. `suspend` nimmt das Mitglied aus jedem Raum, über den Job `LeaveRooms`, sobald die Änderung gespeichert
 ist. Ein Medienserver, der nicht erreichbar ist, hält so nichts auf. Ein Anruf, der bei dem Mitglied klingelt, gilt als
-verpasst, ein Anruf zu zweit endet, und jede andere Besprechung geht ohne es weiter. Könnte eine laufende sonst niemand
-leiten, leitet sie auch der zuerst eingeladene Mensch (`HostReplaced`). Solange das Mitglied gesperrt ist, antwortet
-`join` mit `403`, und wer mit einem Token von vorher kommt, wird wieder herausgenommen.
+verpasst, ein Anruf zu zweit endet, und jede andere Besprechung geht ohne es weiter. Könnte eine Besprechung sonst
+niemand leiten, auch vor ihrem Beginn, leitet sie auch der zuerst eingeladene Mensch (`HostReplaced`). Solange das
+Mitglied gesperrt ist, antwortet `join` mit `403`, und wer mit einem Token von vorher kommt, wird wieder
+herausgenommen.
 
 Gelöscht wird nichts: Platz, Rolle, Anrufe, Einwilligungen und Aufnahmen sind noch da, wenn `reinstate` das Mitglied
 wieder hereinlässt. Zu einer Besprechung, die noch nicht begonnen hat, bleibt es eingeladen. Ein Konto, das ohne

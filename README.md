@@ -224,9 +224,9 @@ laravel_rust_meetings::reinstate(Member::Person(user.id)).await?; // switched on
 Ending someone's sessions doesn't end the call they are in: the media server keeps a connection open on its own tokens.
 `suspend` takes them out of every room, through the job `LeaveRooms` once the change is committed, so that a media
 server that can't be reached holds nothing up. A call that rings for them is missed, a call between two ends, and any
-other meeting goes on without them. Where nobody else could host one that runs, the person invited first hosts it, too
-(`HostReplaced`). As long as they are suspended, `join` answers `403`, and who comes with a token from before is taken
-out again.
+other meeting goes on without them. Where nobody else could host one, also before it begins, the person invited first
+hosts it, too (`HostReplaced`). As long as they are suspended, `join` answers `403`, and who comes with a token from
+before is taken out again.
 
 Nothing is deleted: their place, their role, their calls, their consents and what was recorded are there when
 `reinstate` lets them back in. A meeting that hasn't begun keeps them invited. An account that was switched off without

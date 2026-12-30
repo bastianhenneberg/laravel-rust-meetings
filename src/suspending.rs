@@ -90,7 +90,8 @@ pub(crate) async fn suspended_in(id: MeetingId) -> laravel::Result<Vec<Member>> 
 /// - A call that rings for them is missed, and one between two ends for both.
 /// - They leave the room of any other meeting, which goes on without them. When nobody else can host it, the person
 ///   invited first hosts it, too ([`HostReplaced`](crate::HostReplaced)); an agent only where there is no person.
-/// - A meeting that hasn't begun stays as it is.
+/// - A meeting that hasn't begun keeps them invited, and gets another host the same way: nobody could let its guests in,
+///   change it or call it off otherwise.
 ///
 /// [`suspend`] and [`reinstate`] dispatch it; an application runs it on its queue worker. Running it again finishes
 /// what a run that failed left.
@@ -146,13 +147,17 @@ async fn leave(id: MeetingId, member: Member) -> laravel::Result<()> {
         let Some(meeting) = locked_if_there(id).await? else {
             return Ok(());
         };
-        let begun = meeting.kind != MeetingKind::Scheduled || meeting.started_at.is_some();
-        if meeting.ended_at.is_some() || !begun {
+        if meeting.ended_at.is_some() {
             return Ok(());
         }
-        match participant(id, member).await? {
-            Some(place) => leave_running(&meeting, &place).await,
-            None => Ok(()),
+        let Some(place) = participant(id, member).await? else {
+            return Ok(());
+        };
+        let begun = meeting.kind != MeetingKind::Scheduled || meeting.started_at.is_some();
+        if begun {
+            leave_running(&meeting, &place).await
+        } else {
+            keep_hosted(&meeting, member).await
         }
     }))
     .await
