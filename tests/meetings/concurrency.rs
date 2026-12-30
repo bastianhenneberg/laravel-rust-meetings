@@ -268,6 +268,53 @@ async fn waits_for<T>(
     Ok(late)
 }
 
+// Read before the lock, the answer would be the one from before the suspension.
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn a_join_that_waited_for_the_meeting_sees_a_suspension_made_meanwhile(app: Application) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let review = NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]);
+    let id = schedule(ada.member(), review).await?.id;
+
+    let joined = waits_for(id, async || suspend(grace.member()).await, Box::pin(join(id, &grace))).await?;
+
+    assert_eq!(joined.unwrap_err().status(), StatusCode::FORBIDDEN);
+    assert_eq!(meeting_column::<Timestamp>(id, "started_at").await?, None);
+    Ok(())
+}
+
+// SQLite cancels a transaction that read before another wrote and runs it again, so there it holds without the lock.
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn leaving_the_rooms_waits_for_the_meeting_and_leaves_one_that_ended_meanwhile(
+    app: Application,
+) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let review = NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]);
+    let id = schedule(ada.member(), review).await?.id;
+    join(id, &ada).await?;
+    join(id, &grace).await?;
+    report(&app, &format!("joined {} {}", room_of(id).await?, grace.member())).await;
+    suspend(grace.member()).await?;
+
+    let leaving = app.job(LeaveRooms::of(grace.member()));
+    waits_for(id, async || end(id, &ada).await.map(drop), leaving)
+        .await?
+        .assert_succeeded();
+
+    let gone = Attendee::Member(grace.member());
+    queue.assert_not_pushed_where::<TellMediaServer>(|told| told.removes() == Some(gone));
+    Ok(())
+}
+
 #[laravel::test(app = create_app_on_the_database)]
 #[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
 async fn who_is_back_while_the_job_waits_for_the_meeting_stays_in_it(app: Application) -> laravel::Result<()> {
