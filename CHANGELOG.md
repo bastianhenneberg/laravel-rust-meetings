@@ -4,6 +4,44 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.17.0 – 2026-12-30
+
+Whoever loses the right to use meetings leaves the room they are in, and switching meetings off ends every one that runs.
+The package asks the application who may be in meetings, where it kept a list of who is suspended before: that list
+could differ from what the application would answer.
+
+### Upgrading
+
+1. Raise the tag to `v0.17.0` and run `laravel meetings:ui`. There is no migration: `meeting_suspended_members` stays
+   with its rows, unused, so that the release before still runs on the database, and goes with a later version. After a
+   way back to 0.16.0, an account that was switched on again since is still suspended: switch it off and on once.
+2. Implement `MeetingDirectory::admitted`: which of these members may be in meetings now, the answer
+   `MeetingAccount::may` gives to `Use`. `reachable` can usually start from it.
+3. Replace `suspend(member)` by `RecheckRooms::of(member).dispatch()` and drop `reinstate(member)`: `admitted` says who is
+   back. Dispatch it, too, wherever someone loses the right to use meetings, and `RecheckRooms::everyone()` where a role
+   loses it or the application switches meetings off.
+4. An application that can switch meetings off mounts `media_server_routes` beside that switch and `attendee_routes`
+   behind it, instead of `routes`.
+5. A job `meetings.leave_rooms` that still waits in the queue is unknown to the new release and fails: let the queue run
+   empty before the worker restarts.
+
+### Added
+
+- `MeetingDirectory::admitted`, a required method, asked when someone comes into a room, when a meeting needs another
+  host, and by the job `RecheckRooms`.
+- `RecheckRooms::of(member)` and `RecheckRooms::everyone()`: whoever may not be in meetings any more leaves every room.
+- `attendee_routes` and `media_server_routes`, the two parts of `routes`.
+
+### Changed
+
+- A meeting that runs ends once nobody who takes part may be in meetings, where its guests stayed among themselves
+  before, and a call ends once at most one who may be in it is left.
+- `join` no longer answers `403` for a suspended member: the routes and tools ask `MeetingAccount::may` before it.
+
+### Removed
+
+- `suspend`, `reinstate`, `LeaveRooms`, `ACCOUNT_SUSPENDED` and its texts.
+
 ## 0.16.0 – 2026-12-30
 
 Who the application switches off leaves the meeting they are in, too: ending someone's sessions doesn't end the media
