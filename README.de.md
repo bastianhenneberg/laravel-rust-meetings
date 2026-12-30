@@ -14,7 +14,7 @@ aufbewahrt und denen vorspielt, die es hören dürfen. Mit dem Feature `ui` brin
 die Besprechung vor ihrem Raum, den Raum mit dem Chat der Besprechung daneben, die Lobby eines Gastes und die Teile, die
 eine Anwendung in ihren Rahmen setzt.
 
-Version 0.17.0. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
+Version 0.17.1. Als Produkt-Paket geht es nicht auf crates.io: Eine Anwendung nimmt ein Release über seinen Tag in
 diesem Repository, und `Cargo.lock` hält seinen Commit fest. Es baut auf
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat) auf, dessen Mitglieder und Unterhaltungen
 es verwendet.
@@ -22,7 +22,7 @@ es verwendet.
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.17.0"
+tag = "v0.17.1"
 features = ["mcp", "ui"]
 ```
 
@@ -300,7 +300,9 @@ ist. Ein Medienserver, der nicht erreichbar ist, hält so nichts auf:
   wird, die alle in der Besprechung haben: Sie öffnet sich nicht wieder und muss neu geplant werden.
 
 `RecheckRooms::everyone()` sieht die offenen Besprechungen an und kostet deshalb bei einer Rolle mit zehn Menschen so
-viel wie bei einer mit tausend.
+viel wie bei einer mit tausend; eigene Anweisungen braucht nur, wer einen Raum oder einen klingelnden Anruf verlässt.
+Für jedes Mitglied, das eine weiterlaufende Besprechung verlassen muss, bekommt der Medienserver einen Job
+(`TellMediaServer`), auch wenn er es nie im Raum gemeldet hat: Eine Meldung kann verloren gehen.
 
 Gelöscht wird nichts: Platz, Rolle, Anrufe, Einwilligungen und Aufnahmen sind noch da, wenn das Mitglied wieder darf,
 und dafür braucht es keinen Aufruf. Zu einer Besprechung, die noch nicht begonnen hat, bleibt es eingeladen.
@@ -617,8 +619,8 @@ einer geplanten Besprechung und alle, die im Raum waren und noch teilnehmen) und
 `MissedCallsSeen` (an die Person, die sie gesehen hat). `MeetingCreated` nennt, wie die Anwendung die Person zeigt, die
 sie angelegt hat (`by_profile`), damit eine Seite ohne Nachfrage zeigt, wer anruft. `AttendeeJoined` und `AttendeeLeft`,
 aus den Meldungen des Medienservers, `TrackRecordingStarted`, `TrackRecordingEnded`, `TrackLost`, `RecordingAccessed`
-und `RecordingDeleted` sowie `HostReplaced`, nachdem eine Leitung gelöscht wurde oder nicht mehr darf, und `MeetingDeleted` sind
-für eigene Listener der Anwendung und werden nicht gesendet.
+und `RecordingDeleted` sowie `HostReplaced`, nachdem eine Leitung gelöscht wurde oder nicht mehr darf, und
+`MeetingDeleted` sind für eigene Listener der Anwendung und werden nicht gesendet.
 
 ## Seiten
 

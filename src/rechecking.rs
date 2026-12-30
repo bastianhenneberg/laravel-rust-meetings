@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use laravel::db::{self, col};
-use laravel::queue::{Queueable, job};
+use laravel::queue::{self, Queueable, job};
 use laravel_rust_chat::Member;
 
 use crate::application::Application;
@@ -49,8 +49,8 @@ impl RecheckRooms {
         Self { member: Some(member) }
     }
 
-    /// The job for every meeting: its cost depends on the meetings that are open, not on how many people the change
-    /// is about.
+    /// The job for every meeting: how many statements it takes depends on the meetings that are open and on who leaves
+    /// a room or a call that rings, not on how many people the change is about.
     #[must_use]
     pub const fn everyone() -> Self {
         Self { member: None }
@@ -126,9 +126,7 @@ async fn go_on_without_the_barred(meeting: &MeetingRow) -> laravel::Result<()> {
         if nobody_to_meet(meeting, &admitted) {
             return end_now(meeting, ending_without(meeting, &barred)).await;
         }
-        for place in &barred {
-            leave(meeting, place).await?;
-        }
+        leave(meeting, &barred).await?;
         recordings::sync_if_running(meeting.id).await?;
     }
     match barred.iter().find(|place| place.role == Role::Host) {
@@ -149,15 +147,21 @@ fn ending_without(meeting: &MeetingRow, barred: &[&ParticipantRow]) -> Ending {
     }
 }
 
-/// Has the member of `place` leave `meeting`, which runs on without them.
-async fn leave(meeting: &MeetingRow, place: &ParticipantRow) -> laravel::Result<()> {
-    if place.call_state == Some(CallState::Ringing) {
-        answered(meeting, place, CallState::Missed).await?;
+/// Has the members of `places` leave `meeting`, which runs on without them.
+///
+/// The media server is told about each of them, also about those it never reported in the room: a report can get lost,
+/// and they would stay in it.
+async fn leave(meeting: &MeetingRow, places: &[&ParticipantRow]) -> laravel::Result<()> {
+    for place in places {
+        if place.call_state == Some(CallState::Ringing) {
+            answered(meeting, place, CallState::Missed).await?;
+        }
+        if place.is_present {
+            reports::went(meeting.id, Attendee::Member(place.member())).await?;
+        }
     }
-    let attendee = Attendee::Member(place.member());
-    reports::went(meeting.id, attendee).await?;
-    TellMediaServer::remove(meeting.room(), attendee)
-        .dispatch()
-        .await
-        .map(drop)
+    let removals = places
+        .iter()
+        .map(|place| TellMediaServer::remove(meeting.room(), Attendee::Member(place.member())));
+    queue::bulk(removals).await.map(drop)
 }

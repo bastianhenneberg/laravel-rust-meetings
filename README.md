@@ -12,14 +12,14 @@ webhook. Only what it recorded comes to the application afterwards, which keeps 
 hear it. With the feature `ui` it brings its pages too: the list, the meeting before its room, the room with the
 meeting's chat beside it, a guest's lobby, and the parts an application puts into its frame.
 
-Version 0.17.0. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
+Version 0.17.1. As a product package it doesn't go to crates.io: an application takes a release by its tag in this
 repository, and `Cargo.lock` holds its commit. It builds on
 [laravel-rust-chat](https://github.com/bastianhenneberg/laravel-rust-chat), whose members and conversations it uses.
 
 ```toml
 [dependencies.laravel-rust-meetings]
 git = "https://github.com/bastianhenneberg/laravel-rust-meetings.git"
-tag = "v0.17.0"
+tag = "v0.17.1"
 features = ["mcp", "ui"]
 ```
 
@@ -237,7 +237,9 @@ can't be reached holds nothing up:
   it: it doesn't open again, and has to be scheduled anew.
 
 `RecheckRooms::everyone()` looks at the meetings that are open, so it costs the same for a role of ten people and of a
-thousand.
+thousand; only who leaves a room or a call that rings takes statements of their own. For everyone who has to leave a
+meeting that goes on, the media server gets a job (`TellMediaServer`), also when it never reported them in the room: a
+report can get lost.
 
 Nothing is deleted: their place, their role, their calls, their consents and what was recorded are there when they may
 be in meetings again, which needs no call. A meeting that hasn't begun keeps them invited.

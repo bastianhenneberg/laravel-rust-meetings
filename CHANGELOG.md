@@ -4,6 +4,14 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.17.1 – 2026-12-30
+
+### Changed
+
+- `RecheckRooms` takes fewer statements when many people lose the right at once: the jobs for the media server go into
+  the queue together, and only who is in a room takes a statement of their own to leave it. It still has the media server
+  take out everyone who may not be in a meeting that goes on, whether or not it reported them in the room.
+
 ## 0.17.0 – 2026-12-30
 
 Whoever loses the right to use meetings leaves the room they are in, and switching meetings off ends every one that runs.

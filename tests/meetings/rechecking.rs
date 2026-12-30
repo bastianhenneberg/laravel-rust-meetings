@@ -50,6 +50,10 @@ async fn loses_the_right(app: &Application, member: Member) -> laravel::Result<(
     Ok(())
 }
 
+fn create_app_with_a_queue() -> Application {
+    web::configure().with_env("QUEUE_CONNECTION", "database").create()
+}
+
 fn create_app_without_a_directory() -> Application {
     web::configure_meetings(MeetingsServiceProvider::on(FakeMedia { records: false }))
         .refresh_database()
@@ -129,6 +133,23 @@ async fn who_may_no_more_leaves_the_room_and_keeps_their_place_in_it(app: Applic
     // One that hasn't begun, and one she has no place in, hear nothing.
     assert_eq!(role(planned, grace).await?.as_deref(), Some("member"));
     assert_eq!(queue.pushed::<TellMediaServer>().len(), 1);
+    Ok(())
+}
+
+// The media server's report that they came in can get lost, and they would stay in the room.
+#[laravel::test(app = web::create_app)]
+async fn who_was_never_reported_in_the_room_is_taken_out_of_it_too(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = scene.grace.member();
+    join(scene.id, &scene.grace).await?;
+
+    loses_the_right(&app, grace).await?;
+
+    assert_eq!(told_to_remove(&queue, scene.id, grace).await?, 1);
+    assert_eq!(participant_column::<Timestamp>(scene.id, grace, "left_at").await?, None);
+    events.assert_not_dispatched::<AttendeeLeft>();
     Ok(())
 }
 
@@ -627,6 +648,40 @@ async fn asking_for_everyone_takes_the_same_statements_for_many_people(app: Appl
     // Without a meeting that is open, nobody has to be asked about.
     end(id, &ada).await?;
     assert_eq!(statements_of(&app, RecheckRooms::everyone()).await, 1);
+    Ok(())
+}
+
+/// How many statements it takes to have `people` leave a meeting that runs, with the jobs for the media server among
+/// them: people who are in its room, or were only invited.
+async fn statements_to_have_leave(app: &Application, people: usize, in_the_room: bool) -> laravel::Result<usize> {
+    let ada = User::organizer("Ada").await?;
+    let mut members = Vec::new();
+    for n in 0..people {
+        members.push(User::using(&format!("Member {n}")).await?.member());
+    }
+    let id = review(&ada, &members).await?;
+    join(id, &ada).await?;
+    for member in &members {
+        if in_the_room {
+            comes_in(app, id, *member).await?;
+        }
+        bar(*member).await?;
+    }
+    let statements = statements_of(app, RecheckRooms::everyone()).await;
+    end(id, &ada).await?;
+    Ok(statements)
+}
+
+// Everyone who was invited may have the role that loses the right, and few of them are in the room.
+#[laravel::test(app = create_app_with_a_queue)]
+async fn only_who_is_in_the_room_costs_a_statement_of_their_own(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+
+    let invited = statements_to_have_leave(&app, 2, false).await?;
+
+    assert_eq!(statements_to_have_leave(&app, 40, false).await?, invited);
+    assert_eq!(statements_to_have_leave(&app, 2, true).await?, invited + 2);
+    assert_eq!(statements_to_have_leave(&app, 40, true).await?, invited + 40);
     Ok(())
 }
 

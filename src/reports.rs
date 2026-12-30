@@ -17,8 +17,8 @@ use crate::{Attendee, GuestState, MeetingId, MeetingKind};
 /// comes twice changes nothing the second time.
 ///
 /// Someone who joins a room without a place in its meeting, taken out, turned away or never let in, or who may not be
-/// in meetings any more, comes with a token they got before; the media server is told to take them out again. Someone who joins the room of a
-/// meeting that ended has opened it anew; the media server is told to close it.
+/// in meetings any more, comes with a token they got before; the media server is told to take them out again. Someone
+/// who joins the room of a meeting that ended has opened it anew; the media server is told to close it.
 pub(crate) async fn keep(event: MediaEvent) -> laravel::Result<()> {
     match event {
         MediaEvent::Joined { room, identity } => presence(&room, &identity, Presence::Came).await,
