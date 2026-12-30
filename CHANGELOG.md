@@ -25,7 +25,8 @@ server's connection.
   missed, a call between two ends, and any other meeting goes on; where nobody else could host one, also before it
   begins, the person invited first hosts it, too. As long as they are suspended, `join` answers `403`, “Your account is
   switched off.”, and who comes with a token from before is taken out again. Their places, consents and recordings stay.
-- `reinstate(member)` lets them back in. A job of their suspension that runs only then takes them out of nothing.
+- `reinstate(member)` lets them back in. A job of their suspension that runs only then takes them out of nothing: who is
+  switched off and on again before it ran stays in the room they are in.
 
 ### Fixed
 

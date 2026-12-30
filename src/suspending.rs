@@ -40,7 +40,8 @@ pub async fn suspend(member: Member) -> laravel::Result<()> {
 /// Lets `member` back into their meetings, whose account the application switches on again: the counterpart of
 /// [`suspend`], for the same transaction.
 ///
-/// A [`LeaveRooms`] that still waits in the queue then leaves them alone.
+/// A [`LeaveRooms`] that still waits in the queue then leaves them alone: who is back before it ran stays in the room
+/// they are in.
 ///
 /// # Errors
 ///

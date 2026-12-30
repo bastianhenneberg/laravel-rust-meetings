@@ -296,6 +296,9 @@ Gelöscht wird nichts: Platz, Rolle, Anrufe, Einwilligungen und Aufnahmen sind n
 wieder hereinlässt. Zu einer Besprechung, die noch nicht begonnen hat, bleibt es eingeladen. Ein Konto, das
 abgeschaltet wurde, bevor die Anwendung `suspend` aufrief, ist nicht gesperrt: Rufe es für jedes davon einmal auf.
 
+Ein Konto, das ab- und wieder eingeschaltet wird, bevor `LeaveRooms` lief, bleibt in seinem Raum: Der Job nimmt nur
+heraus, wer gesperrt ist, wenn er läuft. Soll es trotzdem hinaus, bleibt das Konto aus, bis der Job gelaufen ist.
+
 Der Medienserver wird fünfmal gefragt, über gut vier Minuten. Ist er länger nicht erreichbar, scheitert der Job
 `TellMediaServer`, und das Mitglied bleibt im Raum, bis der Job erneut läuft oder die Besprechung endet.
 

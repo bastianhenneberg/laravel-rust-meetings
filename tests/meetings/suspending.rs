@@ -424,6 +424,24 @@ async fn a_job_that_runs_once_they_are_back_takes_them_out_of_nothing(app: Appli
     Ok(())
 }
 
+// A known limit, as the README says: the job can't tell the room they never left from one they came back to.
+#[laravel::test(app = web::create_app)]
+async fn who_is_back_before_the_job_ran_stays_in_the_room_they_were_in(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let scene = Scene::new().await?;
+    let grace = scene.grace.member();
+    comes_in(&app, scene.id, grace).await?;
+
+    suspend(grace).await?;
+    reinstate(grace).await?;
+    app.job(LeaveRooms::of(grace)).await.assert_succeeded();
+
+    assert_eq!(is_present(scene.id, grace).await?, Some(true));
+    assert_eq!(told_to_remove(&queue, scene.id, grace).await?, 0);
+    Ok(())
+}
+
 #[laravel::test(app = create_app_with_a_listener)]
 async fn a_meeting_that_fails_keeps_them_in_no_other(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();

@@ -232,6 +232,9 @@ Nothing is deleted: their place, their role, their calls, their consents and wha
 `reinstate` lets them back in. A meeting that hasn't begun keeps them invited. An account that was switched off before
 the application called `suspend` isn't suspended: call it once for each of them.
 
+An account that is switched off and on again before `LeaveRooms` ran stays in the room it is in: the job takes out only
+who is suspended when it runs. To take them out all the same, leave the account off until the job ran.
+
 The media server is asked five times over some four minutes. When it can't be reached for longer, the job
 `TellMediaServer` fails and they stay in the room until it is run again, or the meeting ends.
 
