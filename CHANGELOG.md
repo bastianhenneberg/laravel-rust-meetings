@@ -22,10 +22,10 @@ server's connection.
 ### Added
 
 - `suspend(member)`: the job `LeaveRooms` takes the member out of every room that runs. A call that rings for them is
-  missed, a call between two ends, and any other meeting goes on; where nobody else could host it, the person invited
-  first hosts it, too. As long as they are suspended, `join` answers `403`, “Your account is switched off.”, and who
-  comes with a token from before is taken out again. Their places, consents and recordings stay.
-- `reinstate(member)` lets them back in.
+  missed, a call between two ends, and any other meeting goes on; where nobody else could host one, also before it
+  begins, the person invited first hosts it, too. As long as they are suspended, `join` answers `403`, “Your account is
+  switched off.”, and who comes with a token from before is taken out again. Their places, consents and recordings stay.
+- `reinstate(member)` lets them back in. A job of their suspension that runs only then takes them out of nothing.
 
 ### Fixed
 
