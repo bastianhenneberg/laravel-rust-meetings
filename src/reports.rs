@@ -8,16 +8,16 @@ use crate::events::{AttendeeJoined, AttendeeLeft};
 use crate::jobs::TellMediaServer;
 use crate::locking::{ATTEMPTS, locked, now};
 use crate::media::{MediaEvent, RoomName};
+use crate::rechecking::admitted;
 use crate::recordings;
 use crate::rows::{GuestRow, MeetingRow, is_member};
-use crate::suspending::is_suspended;
 use crate::{Attendee, GuestState, MeetingId, MeetingKind};
 
 /// Keeps what the media server reported. A report of a room the package doesn't know changes nothing; a report that
 /// comes twice changes nothing the second time.
 ///
-/// Someone who joins a room without a place in its meeting, taken out, turned away, never let in or suspended, comes
-/// with a token they got before; the media server is told to take them out again. Someone who joins the room of a
+/// Someone who joins a room without a place in its meeting, taken out, turned away or never let in, or who may not be
+/// in meetings any more, comes with a token they got before; the media server is told to take them out again. Someone who joins the room of a
 /// meeting that ended has opened it anew; the media server is told to close it.
 pub(crate) async fn keep(event: MediaEvent) -> laravel::Result<()> {
     match event {
@@ -132,12 +132,14 @@ fn place_of(id: MeetingId, attendee: Attendee) -> laravel::Result<db::Builder> {
     })
 }
 
-/// Whether `attendee` has a place in the room of `meeting`: a participant who isn't suspended, or a guest a host let
+/// Whether `attendee` has a place in the room of `meeting`: a participant who may be in meetings, or a guest a host let
 /// in and didn't turn away. A call they declined or missed has ended, and its room is closed instead.
 async fn may_be_in(meeting: &MeetingRow, attendee: Attendee) -> laravel::Result<bool> {
     let now = now()?;
     Ok(match attendee {
-        Attendee::Member(member) => participant(meeting.id, member).await?.is_some() && !is_suspended(member).await?,
+        Attendee::Member(member) => {
+            participant(meeting.id, member).await?.is_some() && !admitted(&[member]).await?.is_empty()
+        }
         Attendee::Guest(guest) => db::table("meeting_guests")
             .filter(col("meeting_id").eq(meeting.id))
             .filter(col("id").eq(guest))

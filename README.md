@@ -212,31 +212,46 @@ in, the rows of their consents stay as the record of when they were given and wi
 is gone and no name. An open meeting they created and left as the last one goes, too, and so does what they set for
 themselves.
 
-## Accounts switched off
+## Who may no longer be in meetings
 
-Wherever the application switches an account off or on, of a person or an agent, it says so in the same transaction:
+The application's answer to `MeetingDirectory::admitted` decides who may be in meetings: an account that is switched on
+and has the right, while the application has meetings switched on. The package keeps no copy of it. Wherever the answer
+may turn to no, the application dispatches `RecheckRooms` in the same transaction:
 
 ```rust,ignore
-laravel_rust_meetings::suspend(Member::Person(user.id)).await?;   // switched off
-laravel_rust_meetings::reinstate(Member::Person(user.id)).await?; // switched on again
+// An account is switched off or loses the right, of a person or an agent.
+RecheckRooms::of(Member::Person(user.id)).dispatch().await?;
+// A role loses the right, or the application switches meetings off.
+RecheckRooms::everyone().dispatch().await?;
 ```
 
-Ending someone's sessions doesn't end the call they are in: the media server keeps a connection open on its own tokens.
-`suspend` takes them out of every room, through the job `LeaveRooms` once the change is committed, so that a media
-server that can't be reached holds nothing up. A call that rings for them is missed, a call between two ends, and any
-other meeting goes on without them. Where nobody else could host one, also before it begins, the person invited first
-hosts it, too (`HostReplaced`). As long as they are suspended, `join` answers `403`, and who comes with a token from
-before is taken out again.
+Ending someone's sessions or taking their right doesn't end the call they are in: the media server keeps a connection
+open on its own tokens. The job takes them out of every room once the change is committed, so that a media server that
+can't be reached holds nothing up:
 
-Nothing is deleted: their place, their role, their calls, their consents and what was recorded are there when
-`reinstate` lets them back in. A meeting that hasn't begun keeps them invited. An account that was switched off before
-the application called `suspend` isn't suspended: call it once for each of them.
+- A call that rings for them is missed. A call ends once at most one who may be in it is left.
+- Any other meeting goes on without them. Where nobody else could host one, also before it begins, the person invited
+  first hosts it, too (`HostReplaced`).
+- A meeting that runs ends once nobody who takes part may be in meetings, and its guests leave with it. That is what
+  switching meetings off does to all of them, and what a role changed by mistake does when everyone in the meeting has
+  it: it doesn't open again, and has to be scheduled anew.
 
-An account that is switched off and on again before `LeaveRooms` ran stays in the room it is in: the job takes out only
-who is suspended when it runs. To take them out all the same, leave the account off until the job ran.
+`RecheckRooms::everyone()` looks at the meetings that are open, so it costs the same for a role of ten people and of a
+thousand.
 
-The media server is asked five times over some four minutes. When it can't be reached for longer, the job
-`TellMediaServer` fails and they stay in the room until it is run again, or the meeting ends.
+Nothing is deleted: their place, their role, their calls, their consents and what was recorded are there when they may
+be in meetings again, which needs no call. A meeting that hasn't begun keeps them invited.
+
+Limits:
+
+- `join` doesn't ask `admitted`: the package's routes and tools ask `MeetingAccount::may` before it, and so should code
+  of the application that calls it. Whoever comes into a room with a token from before is taken out again as soon as the
+  media server reports them, within about a second.
+- Who may be in meetings again before the job ran stays in the room they are in: the job counts the answer when it runs.
+- The media server is asked five times over some four minutes. When it can't be reached for longer, the job
+  `TellMediaServer` fails and they stay in the room until it is run again, or the meeting ends.
+- When everyone in a meeting that hasn't begun was out at once and only someone who doesn't host it comes back, nobody
+  hosts it until a host is back or `RecheckRooms` runs again.
 
 ## A meeting's time
 
@@ -438,9 +453,10 @@ The application gives the package its accounts and its rights:
   and see it beside the room; answer it as whether they may use the chat).
 - `MeetingUser`: the account that signs in, `MeetingAccount + Authenticatable<Id = i64>`. With the feature `ui` the
   routes want a `MeetingRoutesUser`, which is a `ChatUser` of the chat too: the room shows the meeting's conversation.
-- `MeetingDirectory`: whom someone may invite or call (`reachable`), and whom of them a search by name finds
-  (`search`), given with `MeetingsServiceProvider::directory`. Without one, nobody can be invited, called or found, and
-  only huddles start.
+- `MeetingDirectory`: who may be in meetings at all now (`admitted`,
+  [above](#who-may-no-longer-be-in-meetings)), whom someone may invite or call (`reachable`), and whom of them a search
+  by name finds (`search`), given with `MeetingsServiceProvider::directory`. Without one, nobody can be invited, called
+  or found, only huddles start, and everyone may be in them.
 
 ## Routes
 
@@ -451,6 +467,10 @@ them to the meeting's page once it ended, Inertia's requests included. Each rout
 whether the account may `Use` meetings and do what it does, then whether they take part in the meeting it names, and
 only then reads its input: everyone else hears `403` or `404`, as for a meeting that isn't there. Input that doesn't
 pass answers `422` under its field, with one of the package's messages in the request's language.
+
+An application that can switch meetings off while it runs mounts the two parts of `routes` by themselves, under the same
+prefix: `attendee_routes::<User>` behind its switch, and `media_server_routes` beside it, so that the media server still
+reports who left the rooms that end.
 
 | Route | Ability besides `Use` | Does |
 |---|---|---|
@@ -562,8 +582,8 @@ and who started it), `TranscriptReady` (to a scheduled meeting's hosts and who w
 `MissedCallsSeen` (to who saw them). `MeetingCreated` names its creator as the application shows them (`by_profile`), so
 a page shows who calls without asking. `AttendeeJoined` and `AttendeeLeft`, from the media server's reports,
 `TrackRecordingStarted`, `TrackRecordingEnded`, `TrackLost`, `RecordingAccessed` and `RecordingDeleted`, and
-`HostReplaced`, after an account was deleted or suspended, and `MeetingDeleted` are for the application's own listeners and aren't
-broadcast.
+`HostReplaced`, after a host's account was deleted or they may not be in meetings any more, and `MeetingDeleted` are for
+the application's own listeners and aren't broadcast.
 
 ## Pages
 

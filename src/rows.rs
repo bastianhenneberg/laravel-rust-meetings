@@ -82,6 +82,12 @@ impl MeetingRow {
         RoomName::named(self.room_name.clone())
     }
 
+    /// Whether someone could be in its room: a huddle and a call run from the start, a scheduled meeting once someone
+    /// joined it.
+    pub(crate) fn has_begun(&self) -> bool {
+        self.kind != MeetingKind::Scheduled || self.started_at.is_some()
+    }
+
     /// The planned start, no later than [`MAX_MONTHS_AHEAD`] after the meeting was scheduled, however it got its time.
     fn planned_start(&self) -> Option<Timestamp> {
         let latest = self.created_at.plus(MAX_MONTHS_AHEAD.months());
@@ -176,6 +182,7 @@ impl MeetingRow {
 #[derive(Debug, FromRow)]
 pub(crate) struct ParticipantRow {
     pub(crate) id: i64,
+    pub(crate) meeting_id: MeetingId,
     member_kind: MemberKind,
     member_id: i64,
     pub(crate) role: Role,

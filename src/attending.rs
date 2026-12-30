@@ -11,11 +11,10 @@ use crate::events::{CallAnswered, HostReplaced, Invited, MeetingEnded, Participa
 use crate::jobs::{EndScheduled, NoteMissedCall, TellMediaServer, whole_seconds_until};
 use crate::locking::{ATTEMPTS, locked, now, still_running, touched};
 use crate::media::{Grants, JoinToken, Media, RoomName};
-use crate::messages::{ACCOUNT_SUSPENDED, CALL_DECLINED, CALL_NOT_RINGING, LAST_HOST, ONLY_HOSTS};
+use crate::messages::{CALL_DECLINED, CALL_NOT_RINGING, LAST_HOST, ONLY_HOSTS};
 use crate::recordings;
 use crate::refused::{not_now, refused};
 use crate::rows::{MeetingRow, ParticipantRow, is_member};
-use crate::suspending::{is_suspended, suspended_in};
 use crate::{Attendee, CallState, Meeting, MeetingAbility, MeetingAccount, MeetingId, MeetingKind, Role};
 
 /// How long a join token lets its attendee in: long enough to connect, and no longer.
@@ -65,7 +64,7 @@ pub enum CallAnswer {
 ///
 /// - `404` when the meeting isn't there or `account` doesn't take part in it.
 /// - [`NotNow`](crate::NotNow) (`409`) once the meeting has ended, and [`Refused`](crate::Refused) (`403`) for a call
-///   they declined or while they are [suspended](crate::suspend).
+///   they declined.
 /// - The media server's or the database's error.
 pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Result<Joined> {
     let member = account.member();
@@ -76,9 +75,6 @@ pub async fn join(id: MeetingId, account: &impl MeetingAccount) -> laravel::Resu
             Some(participant) => participant,
             None => joining_huddle(&meeting, member).await?.or_abort(404)?,
         };
-        if is_suspended(member).await? {
-            return Err(refused(ACCOUNT_SUSPENDED));
-        }
         match participant.call_state {
             Some(CallState::Declined) => return Err(refused(CALL_DECLINED)),
             Some(CallState::Ringing) => answered(&meeting, &participant, CallState::Accepted).await?,
@@ -252,6 +248,12 @@ pub(crate) fn leaves_nobody_to_call(meeting: &MeetingRow, left: &[Member]) -> bo
     meeting.kind == MeetingKind::Call && left.len() <= 1
 }
 
+/// Whether `meeting`, which runs, is over because only `admitted` of those who take part may be in it: nobody, or in a
+/// call nobody to talk to.
+pub(crate) fn nobody_to_meet(meeting: &MeetingRow, admitted: &[Member]) -> bool {
+    admitted.is_empty() || leaves_nobody_to_call(meeting, admitted)
+}
+
 /// Takes the participant `removed` out of `meeting`, whose row the caller locked, and out of its room.
 pub(crate) async fn take_out(meeting: &MeetingRow, removed: &ParticipantRow, by: Member) -> laravel::Result<()> {
     let recipients = members_of(meeting.id).await?;
@@ -344,6 +346,8 @@ pub(crate) enum Ending {
     By(Member),
     /// Its call rang out.
     RangOut,
+    /// Whoever could still be in it may not be in meetings any more.
+    NobodyLeft,
     /// The media server closed its room.
     RoomClosed,
     /// A scheduled meeting's time is over.
@@ -371,7 +375,7 @@ pub(crate) async fn end_now(meeting: &MeetingRow, ending: Ending) -> laravel::Re
     let now = now()?;
     let ended_at = match ending {
         Ending::Missed(at) => at,
-        Ending::By(_) | Ending::RangOut | Ending::RoomClosed | Ending::TimeOver => now,
+        Ending::By(_) | Ending::RangOut | Ending::NobodyLeft | Ending::RoomClosed | Ending::TimeOver => now,
     };
     db::table("meetings")
         .filter(col("id").eq(meeting.id))
@@ -380,7 +384,7 @@ pub(crate) async fn end_now(meeting: &MeetingRow, ending: Ending) -> laravel::Re
     nobody_present(meeting.id, now).await?;
     let by = match ending {
         Ending::By(member) => Some(member),
-        Ending::RangOut | Ending::RoomClosed | Ending::TimeOver | Ending::Missed(_) => None,
+        Ending::RangOut | Ending::NobodyLeft | Ending::RoomClosed | Ending::TimeOver | Ending::Missed(_) => None,
     };
     recordings::end_running(meeting.id, by).await?;
     for participant in &participant_rows_ringing(meeting.id).await? {
@@ -394,7 +398,7 @@ pub(crate) async fn end_now(meeting: &MeetingRow, ending: Ending) -> laravel::Re
     .dispatch()
     .await?;
     match ending {
-        Ending::By(_) | Ending::RangOut | Ending::TimeOver => {
+        Ending::By(_) | Ending::RangOut | Ending::NobodyLeft | Ending::TimeOver => {
             TellMediaServer::close(meeting.room()).dispatch().await.map(drop)
         }
         Ending::RoomClosed | Ending::Missed(_) => Ok(()),
@@ -460,13 +464,18 @@ pub(crate) async fn participant_rows_ringing(id: MeetingId) -> laravel::Result<V
         .await
 }
 
-/// The participants of the meeting `id`, by when they were invited.
-pub(crate) async fn members_of(id: MeetingId) -> laravel::Result<Vec<Member>> {
-    let rows: Vec<ParticipantRow> = db::table("meeting_participants")
+/// The places in the meeting `id`, by when their members were invited.
+pub(crate) async fn participant_rows(id: MeetingId) -> laravel::Result<Vec<ParticipantRow>> {
+    db::table("meeting_participants")
         .filter(col("meeting_id").eq(id))
         .order_by(col("id").asc())
         .get()
-        .await?;
+        .await
+}
+
+/// The participants of the meeting `id`, by when they were invited.
+pub(crate) async fn members_of(id: MeetingId) -> laravel::Result<Vec<Member>> {
+    let rows = participant_rows(id).await?;
     Ok(rows.iter().map(ParticipantRow::member).collect())
 }
 
@@ -481,28 +490,16 @@ pub(crate) async fn hosts_of(id: MeetingId) -> laravel::Result<Vec<Member>> {
     Ok(rows.iter().map(ParticipantRow::member).collect())
 }
 
-/// Gives `meeting`, whose row the caller locked, someone who can host it once `gone` is out: the person invited first,
-/// an agent only where there is no person. A suspended member can't, but stays the host they are for when they come
-/// back; one takes over only from a host who is gone for good, when nobody else is left.
-pub(crate) async fn keep_hosted(meeting: &MeetingRow, gone: Member) -> laravel::Result<()> {
-    let suspended = suspended_in(meeting.id).await?;
-    let hosts = hosts_of(meeting.id).await?;
-    if hosts.iter().any(|host| !suspended.contains(host)) {
+/// Gives `meeting`, whose row the caller locked, someone who can host it once `gone` is out, unless one of `able` hosts
+/// it already: the first person of them, by when they were invited, or an agent where there is no person. A host who
+/// isn't among them stays the host they are, for when they come back.
+pub(crate) async fn keep_hosted(meeting: &MeetingRow, gone: Member, able: &[Member]) -> laravel::Result<()> {
+    let Some(heir) = first_to_host(able) else {
+        return Ok(());
+    };
+    if hosts_of(meeting.id).await?.iter().any(|host| able.contains(host)) {
         return Ok(());
     }
-    let members = members_of(meeting.id).await?;
-    let able: Vec<Member> = members
-        .iter()
-        .copied()
-        .filter(|member| !suspended.contains(member))
-        .collect();
-    let heir = match first_to_host(&able) {
-        None if hosts.is_empty() => first_to_host(&members),
-        heir => heir,
-    };
-    let Some(heir) = heir else {
-        return Ok(());
-    };
     db::table("meeting_participants")
         .filter(col("meeting_id").eq(meeting.id))
         .filter(is_member(heir, "member")?)

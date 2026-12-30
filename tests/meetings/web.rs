@@ -4,7 +4,7 @@
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use laravel::auth::{Authenticatable, RememberToken};
-use laravel::db::{self, col};
+use laravel::db::{self, col, values};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
 use laravel::model::{self, create, model};
@@ -323,11 +323,51 @@ impl ChatDirectory for People {
 /// The one agent everyone may invite and call.
 pub const ASSISTANT: Member = Member::Agent(1);
 
-/// People who may use meetings, and the [`ASSISTANT`], may be invited and called; nobody else.
+/// Takes from `member` the right to use meetings, as the application does; [`let_back_in`] gives it back.
+pub async fn bar(member: Member) -> laravel::Result<()> {
+    match member {
+        Member::Person(id) => change_abilities(id, "Use", "NoUse").await,
+        Member::Agent(id) => {
+            db::table("barred_agents").insert(values! { agent_id: id }).await?;
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// Gives `member` back the right [`bar`] took.
+pub async fn let_back_in(member: Member) -> laravel::Result<()> {
+    match member {
+        Member::Person(id) => change_abilities(id, "NoUse", "Use").await,
+        Member::Agent(id) => {
+            db::table("barred_agents")
+                .filter(col("agent_id").eq(id))
+                .delete()
+                .await?;
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// Gives the account `id` the ability `to` in place of `from`.
+async fn change_abilities(id: i64, from: &str, to: &str) -> laravel::Result<()> {
+    let account = db::table("users").filter(col("id").eq(id));
+    let abilities: String = account.clone().value("abilities").await?.unwrap();
+    let changed: Vec<&str> = abilities
+        .split(',')
+        .map(|ability| if ability == from { to } else { ability })
+        .collect();
+    account.update(values! { abilities: changed.join(",") }).await?;
+    Ok(())
+}
+
+/// People who may use meetings, and agents that aren't [barred](bar), may be in meetings; of the agents only the
+/// [`ASSISTANT`] may be invited and called.
 pub struct Directory;
 
 impl MeetingDirectory for Directory {
-    fn reachable(&self, _by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send {
+    async fn admitted(&self, members: &[Member]) -> laravel::Result<Vec<Member>> {
         let people: Vec<i64> = members
             .iter()
             .filter_map(|member| match member {
@@ -335,16 +375,24 @@ impl MeetingDirectory for Directory {
                 _ => None,
             })
             .collect();
-        let assistant = members.contains(&ASSISTANT);
-        async move {
-            let users: Vec<User> = User::query().filter(col("id").is_in(&people)).get().await?;
-            Ok(users
-                .iter()
-                .filter(|user| user.abilities.split(',').any(|granted| granted == "Use"))
-                .map(|user| Member::Person(user.id))
-                .chain(assistant.then_some(ASSISTANT))
-                .collect())
-        }
+        let users: Vec<User> = User::query().filter(col("id").is_in(&people)).get().await?;
+        let barred: Vec<i64> = db::table("barred_agents").pluck("agent_id").await?;
+        let agents = members
+            .iter()
+            .copied()
+            .filter(|member| matches!(member, Member::Agent(id) if !barred.contains(id)));
+        Ok(users
+            .iter()
+            .filter(|user| user.abilities.split(',').any(|granted| granted == "Use"))
+            .map(|user| Member::Person(user.id))
+            .chain(agents)
+            .collect())
+    }
+
+    async fn reachable(&self, _by: Member, members: &[Member]) -> laravel::Result<Vec<Member>> {
+        let mut reachable = self.admitted(members).await?;
+        reachable.retain(|member| matches!(member, Member::Person(_)) || *member == ASSISTANT);
+        Ok(reachable)
     }
 
     /// The accounts whose names contain `name`, by name, as far as [`reachable`](Self::reachable) keeps them.

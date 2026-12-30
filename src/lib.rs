@@ -66,6 +66,7 @@ mod media;
 mod meeting;
 mod messages;
 mod provider;
+mod rechecking;
 mod recordings;
 mod refused;
 mod reports;
@@ -74,7 +75,6 @@ mod rows;
 mod sealing;
 mod settings;
 mod storing;
-mod suspending;
 mod transcribing;
 mod transcripts;
 #[cfg(feature = "ui")]
@@ -124,6 +124,7 @@ pub use meeting::{
 };
 pub use messages::*;
 pub use provider::MeetingsServiceProvider;
+pub use rechecking::RecheckRooms;
 pub use recordings::{
     Recording, RecordingId, RecordingState, Records, SweepRecordings, SyncRecording, start_recording, stop_recording,
 };
@@ -132,7 +133,6 @@ pub use restoring::{Erased, Erasure, erase_again};
 pub use rows::{HUDDLE_OR_CALL_HOURS, UNTOUCHED_DAYS};
 pub use settings::{MeetingSettings, change_settings, settings_of};
 pub use storing::{PruneRecordings, RecordingStore, RetentionDays, RetentionInvalid, StoreRecordings};
-pub use suspending::{LeaveRooms, reinstate, suspend};
 pub use transcribing::{
     Language, Segment, Segments, TranscribeTrack, Transcriber, TranscriberError, TranscriptionRequest,
 };
@@ -187,7 +187,16 @@ const PEOPLE_SEARCHES_PER_MINUTE: u32 = 120;
 ///
 /// - `/guests/…` opens only with the signed address of a guest link, which a host hands out: `410` once it ran out.
 /// - `POST /webhooks/media` takes the media server's reports, and only with its signature: `401` without.
+///
+/// An application that can switch meetings off while it runs mounts [`attendee_routes`] behind that switch and
+/// [`media_server_routes`] beside it, under the same prefix.
 pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
+    attendee_routes::<U>(route);
+    media_server_routes(route);
+}
+
+/// The part of [`routes`] for whoever takes part in meetings, signed in or as a guest.
+pub fn attendee_routes<U: MeetingRoutesUser>(route: &mut Router) {
     use MeetingAbility::{Chat, InviteGuests, Record, Schedule, Use};
     use http::{Allows, meetings, recordings, transcripts};
 
@@ -279,12 +288,12 @@ pub fn routes<U: MeetingRoutesUser>(route: &mut Router) {
             route.get("/{meeting}/transcripts/{transcript}/text", transcripts::show_text::<U>);
             route.delete("/{meeting}/transcripts/{transcript}", transcripts::destroy::<U>);
         });
-    routes_without_a_session(route);
+    guest_routes(route);
 }
 
-/// The guests' routes, whose signed address lets a request in, and the media server's.
-fn routes_without_a_session(route: &mut Router) {
-    use http::{guests, webhook};
+/// The guests' routes, whose signed address lets a request in.
+fn guest_routes(route: &mut Router) {
+    use http::guests;
 
     route
         .without_middleware::<PreventRequestForgery>()
@@ -297,7 +306,19 @@ fn routes_without_a_session(route: &mut Router) {
             route.get("/guests/{meeting}/{guest}", guests::state);
             route.post("/guests/{meeting}/{guest}/token", guests::store_token);
             route.put("/guests/{meeting}/{guest}/consents", guests::update_consent);
-            route.post("/webhooks/media", webhook::store);
+        });
+}
+
+/// The part of [`routes`] the media server reports to.
+///
+/// It has to be there even while the application has meetings switched off: the reports say who left the rooms that end
+/// then, and whoever comes back into one with a token from before is taken out again.
+pub fn media_server_routes(route: &mut Router) {
+    route
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(LimitBody::bytes(http::BODY_LIMIT))
+        .group(|route| {
+            route.post("/webhooks/media", http::webhook::store);
         });
 }
 

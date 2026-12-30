@@ -274,33 +274,47 @@ jemand ist, bleiben die Zeilen der Einwilligungen als Nachweis, wann sie gegeben
 Schlüssel eines Kontos, das es nicht mehr gibt, und ohne Namen. Eine offene Besprechung, die das Mitglied angelegt und
 als Letztes verlassen hat, geht ebenfalls, und auch, was es für sich eingestellt hat.
 
-## Abgeschaltete Konten
+## Wer nicht mehr in Besprechungen darf
 
-Wo immer die Anwendung ein Konto ab- oder wieder einschaltet, das einer Person oder eines Agenten, sagt sie es in
-derselben Transaktion:
+Wer in Besprechungen darf, entscheidet die Antwort der Anwendung auf `MeetingDirectory::admitted`: ein eingeschaltetes
+Konto mit dem Recht, solange die Anwendung Besprechungen eingeschaltet hat. Das Paket merkt sich davon keine Kopie. Wo
+immer die Antwort zu Nein werden kann, reiht die Anwendung in derselben Transaktion `RecheckRooms` ein:
 
 ```rust,ignore
-laravel_rust_meetings::suspend(Member::Person(user.id)).await?;   // abgeschaltet
-laravel_rust_meetings::reinstate(Member::Person(user.id)).await?; // wieder eingeschaltet
+// Ein Konto wird abgeschaltet oder verliert das Recht, das einer Person oder eines Agenten.
+RecheckRooms::of(Member::Person(user.id)).dispatch().await?;
+// Eine Rolle verliert das Recht, oder die Anwendung schaltet Besprechungen aus.
+RecheckRooms::everyone().dispatch().await?;
 ```
 
-Wer abgemeldet wird, bleibt trotzdem im laufenden Gespräch: Der Medienserver hält eine Verbindung mit seinen eigenen
-Tokens offen. `suspend` nimmt das Mitglied aus jedem Raum, über den Job `LeaveRooms`, sobald die Änderung gespeichert
-ist. Ein Medienserver, der nicht erreichbar ist, hält so nichts auf. Ein Anruf, der bei dem Mitglied klingelt, gilt als
-verpasst, ein Anruf zu zweit endet, und jede andere Besprechung geht ohne es weiter. Könnte eine Besprechung sonst
-niemand leiten, auch vor ihrem Beginn, leitet sie auch der zuerst eingeladene Mensch (`HostReplaced`). Solange das
-Mitglied gesperrt ist, antwortet `join` mit `403`, und wer mit einem Token von vorher kommt, wird wieder
-herausgenommen.
+Wer abgemeldet wird oder sein Recht verliert, bleibt trotzdem im laufenden Gespräch: Der Medienserver hält eine
+Verbindung mit seinen eigenen Tokens offen. Der Job nimmt das Mitglied aus jedem Raum, sobald die Änderung gespeichert
+ist. Ein Medienserver, der nicht erreichbar ist, hält so nichts auf:
 
-Gelöscht wird nichts: Platz, Rolle, Anrufe, Einwilligungen und Aufnahmen sind noch da, wenn `reinstate` das Mitglied
-wieder hereinlässt. Zu einer Besprechung, die noch nicht begonnen hat, bleibt es eingeladen. Ein Konto, das
-abgeschaltet wurde, bevor die Anwendung `suspend` aufrief, ist nicht gesperrt: Rufe es für jedes davon einmal auf.
+- Ein Anruf, der bei dem Mitglied klingelt, gilt als verpasst. Ein Anruf endet, sobald höchstens ein Mitglied
+  übrig ist, das noch darf.
+- Jede andere Besprechung geht ohne es weiter. Könnte sie sonst niemand leiten, auch vor ihrem Beginn, leitet sie auch
+  der zuerst eingeladene Mensch (`HostReplaced`).
+- Eine laufende Besprechung endet, sobald niemand der Teilnehmenden mehr in Besprechungen darf, und ihre Gäste gehen mit.
+  Das geschieht mit allen, wenn Besprechungen ausgeschaltet werden, und auch, wenn eine Rolle versehentlich geändert
+  wird, die alle in der Besprechung haben: Sie öffnet sich nicht wieder und muss neu geplant werden.
 
-Ein Konto, das ab- und wieder eingeschaltet wird, bevor `LeaveRooms` lief, bleibt in seinem Raum: Der Job nimmt nur
-heraus, wer gesperrt ist, wenn er läuft. Soll es trotzdem hinaus, bleibt das Konto aus, bis der Job gelaufen ist.
+`RecheckRooms::everyone()` sieht die offenen Besprechungen an und kostet deshalb bei einer Rolle mit zehn Menschen so
+viel wie bei einer mit tausend.
 
-Der Medienserver wird fünfmal gefragt, über gut vier Minuten. Ist er länger nicht erreichbar, scheitert der Job
-`TellMediaServer`, und das Mitglied bleibt im Raum, bis der Job erneut läuft oder die Besprechung endet.
+Gelöscht wird nichts: Platz, Rolle, Anrufe, Einwilligungen und Aufnahmen sind noch da, wenn das Mitglied wieder darf,
+und dafür braucht es keinen Aufruf. Zu einer Besprechung, die noch nicht begonnen hat, bleibt es eingeladen.
+
+Grenzen:
+
+- `join` fragt `admitted` nicht: Die Routen und Werkzeuge des Pakets fragen vorher `MeetingAccount::may`, und das sollte
+  auch Code der Anwendung tun, der es aufruft. Wer mit einem Token von vorher in einen Raum kommt, wird wieder
+  herausgenommen, sobald der Medienserver es meldet, nach etwa einer Sekunde.
+- Wer wieder darf, bevor der Job lief, bleibt in seinem Raum: Es zählt die Antwort, wenn der Job läuft.
+- Der Medienserver wird fünfmal gefragt, über gut vier Minuten. Ist er länger nicht erreichbar, scheitert der Job
+  `TellMediaServer`, und das Mitglied bleibt im Raum, bis der Job erneut läuft oder die Besprechung endet.
+- Waren alle einer Besprechung, die noch nicht begonnen hat, zugleich draußen und kommt nur jemand ohne Leitung zurück,
+  leitet sie niemand, bis eine Leitung zurück ist oder `RecheckRooms` erneut läuft.
 
 ## Die Frist einer Besprechung
 
@@ -471,9 +485,10 @@ Die Anwendung gibt dem Paket ihre Konten und ihre Rechte:
 - `MeetingUser`: das Konto, das sich anmeldet, `MeetingAccount + Authenticatable<Id = i64>`. Mit dem Feature `ui`
   wollen die Routen einen `MeetingRoutesUser`, der auch ein `ChatUser` des Chats ist: Der Raum zeigt die Unterhaltung
   der Besprechung.
-- `MeetingDirectory`: wen jemand einladen oder anrufen darf (`reachable`) und wen davon eine Suche nach Namen findet
-  (`search`), gegeben mit `MeetingsServiceProvider::directory`. Ohne Verzeichnis kann niemand eingeladen, angerufen oder
-  gefunden werden, und nur Huddles starten.
+- `MeetingDirectory`: wer überhaupt gerade in Besprechungen darf (`admitted`,
+  [oben](#wer-nicht-mehr-in-besprechungen-darf)), wen jemand einladen oder anrufen darf (`reachable`) und wen davon eine
+  Suche nach Namen findet (`search`), gegeben mit `MeetingsServiceProvider::directory`. Ohne Verzeichnis kann niemand
+  eingeladen, angerufen oder gefunden werden, nur Huddles starten, und alle dürfen in sie hinein.
 
 ## Routen
 
@@ -485,6 +500,10 @@ Inertia. Jede Route für angemeldete Konten fragt zuerst, ob das Konto Besprechu
 tut, dann, ob es an der genannten Besprechung teilnimmt, und liest erst danach die Eingabe: Alle anderen hören `403`
 oder `404`, wie bei einer Besprechung, die es nicht gibt. Eine Eingabe, die nicht passt, antwortet `422` unter ihrem
 Feld, mit einer Meldung des Pakets in der Sprache der Anfrage.
+
+Eine Anwendung, die Besprechungen im Betrieb ausschalten kann, hängt die beiden Teile von `routes` einzeln unter
+demselben Präfix ein: `attendee_routes::<User>` hinter ihrem Schalter und `media_server_routes` daneben, damit der
+Medienserver weiter meldet, wer die Räume verlassen hat, die dann enden.
 
 | Route | Recht neben `Use` | Tut |
 |---|---|---|
@@ -598,7 +617,7 @@ einer geplanten Besprechung und alle, die im Raum waren und noch teilnehmen) und
 `MissedCallsSeen` (an die Person, die sie gesehen hat). `MeetingCreated` nennt, wie die Anwendung die Person zeigt, die
 sie angelegt hat (`by_profile`), damit eine Seite ohne Nachfrage zeigt, wer anruft. `AttendeeJoined` und `AttendeeLeft`,
 aus den Meldungen des Medienservers, `TrackRecordingStarted`, `TrackRecordingEnded`, `TrackLost`, `RecordingAccessed`
-und `RecordingDeleted` sowie `HostReplaced`, nachdem ein Konto gelöscht oder gesperrt wurde, und `MeetingDeleted` sind
+und `RecordingDeleted` sowie `HostReplaced`, nachdem eine Leitung gelöscht wurde oder nicht mehr darf, und `MeetingDeleted` sind
 für eigene Listener der Anwendung und werden nicht gesendet.
 
 ## Seiten

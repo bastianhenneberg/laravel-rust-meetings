@@ -88,8 +88,16 @@ pub trait MeetingUser: MeetingAccount + Authenticatable<Id = i64> {}
 ///
 /// Give it to the package with
 /// [`MeetingsServiceProvider::directory`](crate::MeetingsServiceProvider::directory); without one, nobody can be
-/// invited or called, only huddles in conversations of the chat start.
+/// invited or called, only huddles in conversations of the chat start, and everyone may be in them.
 pub trait MeetingDirectory: Send + Sync + 'static {
+    /// Which of `members` may be in meetings at all now, all in one go: those for whom
+    /// [`may`](MeetingAccount::may) would answer [`Use`](MeetingAbility::Use) with yes. An account that is switched off
+    /// or deleted, or without the right, isn't, and nobody is while the application has meetings switched off.
+    ///
+    /// The package asks it whenever someone comes into a room, whenever a meeting needs another host, and in the job
+    /// [`RecheckRooms`](crate::RecheckRooms), which the application dispatches wherever the answer turns to no.
+    fn admitted(&self, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
+
     /// Which of `members` `by` may invite or call, all in one go: people who are there and not barred, and agents `by`
     /// may use. Whoever it leaves out the route refuses, before anything is written.
     fn reachable(&self, by: Member, members: &[Member]) -> impl Future<Output = laravel::Result<Vec<Member>>> + Send;
@@ -105,12 +113,18 @@ pub trait MeetingDirectory: Send + Sync + 'static {
 type Answer<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>>;
 
 trait AnyDirectory: Send + Sync {
+    fn admitted<'a>(&'a self, members: &'a [Member]) -> Answer<'a, Vec<Member>>;
+
     fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>>;
 
     fn search<'a>(&'a self, by: Member, name: &'a str, limit: usize) -> Answer<'a, Vec<Member>>;
 }
 
 impl<T: MeetingDirectory> AnyDirectory for T {
+    fn admitted<'a>(&'a self, members: &'a [Member]) -> Answer<'a, Vec<Member>> {
+        Box::pin(MeetingDirectory::admitted(self, members))
+    }
+
     fn reachable<'a>(&'a self, by: Member, members: &'a [Member]) -> Answer<'a, Vec<Member>> {
         Box::pin(MeetingDirectory::reachable(self, by, members))
     }
@@ -160,6 +174,16 @@ impl Application {
     #[cfg(feature = "ui")]
     pub(crate) fn privacy_notice(&self) -> Option<String> {
         self.privacy_notice.as_deref().map(str::to_owned)
+    }
+
+    /// Those of `members` who may be in meetings now, in their order; all of them without a directory.
+    pub(crate) async fn admitted(&self, members: &[Member]) -> laravel::Result<Vec<Member>> {
+        let mut admitted = members.to_vec();
+        if let (Some(directory), false) = (&self.directory, members.is_empty()) {
+            let answer = directory.admitted(members).await?;
+            admitted.retain(|member| answer.contains(member));
+        }
+        Ok(admitted)
     }
 
     /// Up to `limit` people and agents whose names contain `name`, whom `by` may invite; none without a directory.

@@ -24,6 +24,7 @@ mod messages;
 #[cfg(feature = "ui")]
 mod pages;
 mod people;
+mod rechecking;
 mod recordings;
 mod reports;
 mod restoring;
@@ -32,7 +33,6 @@ mod scene;
 mod scheduling;
 mod settings;
 mod stopping;
-mod suspending;
 mod sweeping;
 mod transcripts;
 mod web;

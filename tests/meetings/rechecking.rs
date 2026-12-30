@@ -1,5 +1,6 @@
-//! Suspending a member whose account is switched off: they leave every room and get into none, the calls that ring for
-//! them end, and everything kept of them is there when they come back.
+//! Asking the application again who may be in meetings: whoever may no more leaves every room and gets into none, the
+//! calls that ring for them end, a meeting nobody may be in any more ends, and everything kept of them is there when
+//! they come back.
 
 use std::sync::Mutex;
 
@@ -11,14 +12,16 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
-    ACCOUNT_SUSPENDED, Attendee, AttendeeLeft, CallAnswer, ForgetMember, HostReplaced, LeaveRooms, MarkMissed,
-    MeetingAccount, MeetingEnded, MeetingId, NewMeeting, NoteMissedCall, Records, SyncRecording, TellMediaServer,
-    answer_call, call, calls_of, end, invite, join, reinstate, schedule, start_huddle, start_recording, suspend,
+    Attendee, AttendeeLeft, CallAnswer, ForgetMember, GuestName, HostReplaced, MarkMissed, MeetingAccount,
+    MeetingEnded, MeetingId, MeetingsServiceProvider, NewMeeting, NoteMissedCall, RecheckRooms, Records, SyncRecording,
+    TellMediaServer, admit, answer_call, arrive, call, calls_of, end, invite, join, schedule, start_huddle,
+    start_recording,
 };
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
+use crate::measuring::{recording, taken};
 use crate::scene::{Scene, attending};
-use crate::web::{self, ASSISTANT, User, report};
+use crate::web::{self, ASSISTANT, FakeMedia, User, bar, let_back_in, report, send};
 
 /// The rooms of the meetings where the application's listener fails once an attendee left.
 static FAILING: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -40,11 +43,17 @@ fn create_app_with_a_listener() -> Application {
         .create()
 }
 
-/// Suspends `member` as the application does, and runs the job that follows.
-async fn switched_off(app: &Application, member: Member) -> laravel::Result<()> {
-    suspend(member).await?;
-    app.job(LeaveRooms::of(member)).await.assert_succeeded();
+/// Takes from `member` the right to use meetings, as the application does, and runs the job it dispatches then.
+async fn loses_the_right(app: &Application, member: Member) -> laravel::Result<()> {
+    bar(member).await?;
+    app.job(RecheckRooms::of(member)).await.assert_succeeded();
     Ok(())
+}
+
+fn create_app_without_a_directory() -> Application {
+    web::configure_meetings(MeetingsServiceProvider::on(FakeMedia { records: false }))
+        .refresh_database()
+        .create()
 }
 
 async fn review(by: &User, others: &[Member]) -> laravel::Result<MeetingId> {
@@ -87,7 +96,7 @@ async fn told_to_remove(queue: &QueueFake, id: MeetingId, member: Member) -> lar
 }
 
 #[laravel::test(app = web::create_app)]
-async fn who_is_suspended_leaves_the_room_and_keeps_their_place_in_it(app: Application) -> laravel::Result<()> {
+async fn who_may_no_more_leaves_the_room_and_keeps_their_place_in_it(app: Application) -> laravel::Result<()> {
     let events = event::fake();
     let queue = queue::fake();
     let scene = Scene::new().await?;
@@ -100,7 +109,7 @@ async fn who_is_suspended_leaves_the_room_and_keeps_their_place_in_it(app: Appli
         comes_in(&app, scene.id, member).await?;
     }
 
-    switched_off(&app, grace).await?;
+    loses_the_right(&app, grace).await?;
 
     assert_eq!(is_present(scene.id, grace).await?, Some(false));
     assert!(
@@ -124,7 +133,7 @@ async fn who_is_suspended_leaves_the_room_and_keeps_their_place_in_it(app: Appli
 }
 
 #[laravel::test(app = web::create_app)]
-async fn who_is_suspended_joins_nothing_until_they_are_back(app: Application) -> laravel::Result<()> {
+async fn who_may_no_more_gets_into_no_room_until_they_may_again(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let queue = queue::fake();
     let ada = User::organizer("Ada").await?;
@@ -133,15 +142,13 @@ async fn who_is_suspended_joins_nothing_until_they_are_back(app: Application) ->
     join(id, &ada).await?;
     let group = group_of(&ada, &[&grace]).await?;
     let huddle = start_huddle(group, ada.member()).await?.meeting.id;
-    switched_off(&app, grace.member()).await?;
+    loses_the_right(&app, grace.member()).await?;
 
     for meeting in [id, huddle] {
-        let refused = join(meeting, &grace).await.unwrap_err();
-        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-        assert_eq!(refused.to_string(), ACCOUNT_SUSPENDED);
+        let path = format!("/meetings/{meeting}/token");
+        send(&app, "POST", &path, Some(&grace), None).await.assert_forbidden();
     }
     assert_eq!(role(huddle, grace.member()).await?, None);
-    join(id, &ada).await?;
 
     // The token she got before lets her in, and out again.
     let told = told_to_remove(&queue, id, grace.member()).await?;
@@ -149,22 +156,23 @@ async fn who_is_suspended_joins_nothing_until_they_are_back(app: Application) ->
     assert_eq!(is_present(id, grace.member()).await?, Some(false));
     assert_eq!(told_to_remove(&queue, id, grace.member()).await?, told + 1);
 
-    reinstate(grace.member()).await?;
-    join(id, &grace).await?;
+    let_back_in(grace.member()).await?;
+    let path = format!("/meetings/{id}/token");
+    send(&app, "POST", &path, Some(&grace), None).await.assert_ok();
     comes_in(&app, id, grace.member()).await?;
     assert_eq!(is_present(id, grace.member()).await?, Some(true));
     Ok(())
 }
 
 #[laravel::test(app = web::create_app)]
-async fn a_call_that_rings_for_who_is_suspended_is_missed(app: Application) -> laravel::Result<()> {
+async fn a_call_that_rings_for_who_may_no_more_is_missed(app: Application) -> laravel::Result<()> {
     let events = event::fake();
     let _queue = queue::fake();
     let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
     let id = call(ada.member(), grace.member()).await?.id;
 
-    switched_off(&app, grace.member()).await?;
+    loses_the_right(&app, grace.member()).await?;
 
     assert_eq!(call_state(id, grace.member()).await?.as_deref(), Some("missed"));
     assert!(has_ended(id).await?);
@@ -176,7 +184,7 @@ async fn a_call_that_rings_for_who_is_suspended_is_missed(app: Application) -> l
 }
 
 #[laravel::test(app = web::create_app)]
-async fn a_call_between_two_ends_with_whoever_is_suspended(app: Application) -> laravel::Result<()> {
+async fn a_call_between_two_ends_once_one_of_them_may_no_more(app: Application) -> laravel::Result<()> {
     let events = event::fake();
     let _queue = queue::fake();
     let ada = User::using("Ada").await?;
@@ -186,7 +194,7 @@ async fn a_call_between_two_ends_with_whoever_is_suspended(app: Application) -> 
     answer_call(taken, grace.member(), CallAnswer::Accept).await?;
     let ringing = call(grace.member(), alan.member()).await?.id;
 
-    switched_off(&app, grace.member()).await?;
+    loses_the_right(&app, grace.member()).await?;
 
     for id in [taken, ringing] {
         assert!(has_ended(id).await?);
@@ -200,7 +208,7 @@ async fn a_call_between_two_ends_with_whoever_is_suspended(app: Application) -> 
 }
 
 #[laravel::test(app = web::create_app)]
-async fn a_call_of_three_goes_on_without_who_is_suspended(app: Application) -> laravel::Result<()> {
+async fn a_call_of_three_goes_on_without_who_may_no_more(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let queue = queue::fake();
     let ada = User::using("Ada").await?;
@@ -209,7 +217,7 @@ async fn a_call_of_three_goes_on_without_who_is_suspended(app: Application) -> l
     let id = call(ada.member(), grace.member()).await?.id;
     invite(id, &ada, &[alan.member()]).await?;
 
-    switched_off(&app, grace.member()).await?;
+    loses_the_right(&app, grace.member()).await?;
 
     assert_eq!(call_state(id, grace.member()).await?.as_deref(), Some("missed"));
     assert!(!has_ended(id).await?);
@@ -224,7 +232,7 @@ async fn a_call_of_three_goes_on_without_who_is_suspended(app: Application) -> l
 
 // Grace hosts the call she is still called to, as Ada is out: the call she misses is Ada's all the same.
 #[laravel::test(app = web::create_app)]
-async fn a_call_missed_after_its_caller_was_suspended_is_noted_as_the_callers(app: Application) -> laravel::Result<()> {
+async fn a_call_missed_after_its_caller_left_is_noted_as_the_callers(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let queue = queue::fake();
     let ada = User::using("Ada").await?;
@@ -233,7 +241,7 @@ async fn a_call_missed_after_its_caller_was_suspended_is_noted_as_the_callers(ap
     let id = call(ada.member(), grace.member()).await?.id;
     invite(id, &ada, &[alan.member()]).await?;
 
-    switched_off(&app, ada.member()).await?;
+    loses_the_right(&app, ada.member()).await?;
     app.job(MarkMissed::of(id)).await.assert_succeeded();
 
     assert_eq!(role(id, grace.member()).await?.as_deref(), Some("host"));
@@ -268,16 +276,17 @@ async fn nobody_is_told_of_a_missed_call_from_themselves(app: Application) -> la
 }
 
 #[laravel::test(app = web::create_app)]
-async fn who_was_invited_first_hosts_too_once_the_last_host_is_suspended(app: Application) -> laravel::Result<()> {
+async fn who_was_invited_first_hosts_too_once_the_last_host_may_no_more(app: Application) -> laravel::Result<()> {
     let events = event::fake();
     let _queue = queue::fake();
     let ada = User::organizer("Ada").await?;
-    let grace = User::using("Grace").await?;
+    // The application's directory finds Alan first: when they were invited counts, not its order.
     let alan = User::using("Alan").await?;
+    let grace = User::using("Grace").await?;
     let id = review(&ada, &[ASSISTANT, grace.member(), alan.member()]).await?;
     join(id, &ada).await?;
 
-    switched_off(&app, ada.member()).await?;
+    loses_the_right(&app, ada.member()).await?;
 
     events.assert_dispatched_times::<HostReplaced>(1);
     events.assert_dispatched_where::<HostReplaced>(|replaced| {
@@ -287,15 +296,15 @@ async fn who_was_invited_first_hosts_too_once_the_last_host_is_suspended(app: Ap
     assert_eq!(role(id, alan.member()).await?.as_deref(), Some("member"));
 
     // Ada keeps her role and can't host now all the same, so Alan does.
-    switched_off(&app, grace.member()).await?;
+    loses_the_right(&app, grace.member()).await?;
     assert_eq!(role(id, alan.member()).await?.as_deref(), Some("host"));
 
     // With Alan hosting, nobody else has to.
-    switched_off(&app, ada.member()).await?;
+    loses_the_right(&app, ada.member()).await?;
     events.assert_dispatched_times::<HostReplaced>(2);
 
     // Only the agent is left, who then hosts.
-    switched_off(&app, alan.member()).await?;
+    loses_the_right(&app, alan.member()).await?;
     assert_eq!(role(id, ASSISTANT).await?.as_deref(), Some("host"));
     Ok(())
 }
@@ -309,7 +318,7 @@ async fn a_meeting_that_has_not_begun_gets_another_host_too(app: Application) ->
     let grace = User::using("Grace").await?;
     let id = review(&ada, &[ASSISTANT, grace.member()]).await?;
 
-    switched_off(&app, ada.member()).await?;
+    loses_the_right(&app, ada.member()).await?;
 
     assert_eq!(role(id, ada.member()).await?.as_deref(), Some("host"));
     assert_eq!(role(id, grace.member()).await?.as_deref(), Some("host"));
@@ -321,7 +330,7 @@ async fn a_meeting_that_has_not_begun_gets_another_host_too(app: Application) ->
 }
 
 #[laravel::test(app = web::create_app)]
-async fn an_account_that_is_deleted_hands_over_to_who_is_not_suspended(app: Application) -> laravel::Result<()> {
+async fn an_account_that_is_deleted_hands_over_to_who_may_be_in_meetings(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
     let ada = User::organizer("Ada").await?;
@@ -329,7 +338,7 @@ async fn an_account_that_is_deleted_hands_over_to_who_is_not_suspended(app: Appl
     let alan = User::using("Alan").await?;
     let with_alan = review(&ada, &[grace.member(), alan.member()]).await?;
     let grace_alone = review(&ada, &[grace.member()]).await?;
-    switched_off(&app, grace.member()).await?;
+    loses_the_right(&app, grace.member()).await?;
 
     app.job(ForgetMember::new(ada.member())).await.assert_succeeded();
 
@@ -338,29 +347,46 @@ async fn an_account_that_is_deleted_hands_over_to_who_is_not_suspended(app: Appl
     // Nobody else is left to host it, so she does once she is back.
     assert_eq!(role(grace_alone, grace.member()).await?.as_deref(), Some("host"));
 
-    app.job(ForgetMember::new(grace.member())).await.assert_succeeded();
-    assert_eq!(count("meeting_suspended_members").await?, 0);
+    Ok(())
+}
+
+// Nobody who takes part may be in it any more, so it ends as it does for the job that asks again.
+#[laravel::test(app = web::create_app)]
+async fn a_meeting_that_runs_ends_with_the_account_of_the_last_who_may_be_in_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let scene = Scene::new().await?;
+    loses_the_right(&app, scene.grace.member()).await?;
+    loses_the_right(&app, scene.alan.member()).await?;
+    assert!(!has_ended(scene.id).await?);
+
+    app.job(ForgetMember::new(scene.ada.member())).await.assert_succeeded();
+
+    assert!(has_ended(scene.id).await?);
+    assert_eq!(count("meeting_participants").await?, 2);
     Ok(())
 }
 
 #[laravel::test(app = web::create_app)]
-async fn a_recording_follows_who_is_suspended_out_of_the_room(app: Application) -> laravel::Result<()> {
+async fn a_recording_follows_who_may_no_more_out_of_the_room(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let queue = queue::fake();
     let scene = Scene::new().await?;
     start_recording(scene.id, &scene.ada, Records::Sound).await?;
     let before = queue.pushed::<SyncRecording>().len();
 
-    switched_off(&app, scene.grace.member()).await?;
+    loses_the_right(&app, scene.grace.member()).await?;
 
     assert_eq!(queue.pushed::<SyncRecording>().len(), before + 1);
     Ok(())
 }
 
 #[laravel::test(app = web::create_app)]
-async fn an_agent_is_suspended_as_a_person_is(app: Application) -> laravel::Result<()> {
+async fn an_agent_leaves_as_a_person_does(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
-    let queue = queue::fake();
+    let _queue = queue::fake();
     let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
     let agent_with_her_key = Member::Agent(grace.id);
@@ -368,33 +394,30 @@ async fn an_agent_is_suspended_as_a_person_is(app: Application) -> laravel::Resu
     let hers = call(ada.member(), grace.member()).await?.id;
 
     // An agent and a person with the same key are two members.
-    suspend(agent_with_her_key).await?;
+    bar(agent_with_her_key).await?;
     answer_call(hers, grace.member(), CallAnswer::Accept).await?;
     join(hers, &grace).await?;
-    switched_off(&app, grace.member()).await?;
+    loses_the_right(&app, grace.member()).await?;
     assert!(has_ended(hers).await?);
     assert!(!has_ended(id).await?);
 
-    app.job(LeaveRooms::of(agent_with_her_key)).await.assert_succeeded();
+    app.job(RecheckRooms::of(agent_with_her_key)).await.assert_succeeded();
     assert!(has_ended(id).await?);
-    assert_eq!(count("meeting_suspended_members").await?, 2);
-    assert_eq!(queue.pushed::<LeaveRooms>().len(), 2);
     Ok(())
 }
 
 #[laravel::test(app = web::create_app)]
-async fn suspending_again_changes_nothing_more(app: Application) -> laravel::Result<()> {
+async fn asking_again_changes_nothing_more(app: Application) -> laravel::Result<()> {
     let events = event::fake();
     let _queue = queue::fake();
     let scene = Scene::new().await?;
     let grace = scene.grace.member();
     comes_in(&app, scene.id, grace).await?;
 
-    switched_off(&app, grace).await?;
+    loses_the_right(&app, grace).await?;
     let left_at = participant_column::<Timestamp>(scene.id, grace, "left_at").await?;
-    switched_off(&app, grace).await?;
+    loses_the_right(&app, grace).await?;
 
-    assert_eq!(count("meeting_suspended_members").await?, 1);
     assert_eq!(
         participant_column::<Timestamp>(scene.id, grace, "left_at").await?,
         left_at
@@ -403,24 +426,23 @@ async fn suspending_again_changes_nothing_more(app: Application) -> laravel::Res
     Ok(())
 }
 
-// The queue was behind, and they are in a new call when the job of their suspension runs.
+// The queue was behind, and they are in a new call when the job runs.
 #[laravel::test(app = web::create_app)]
 async fn a_job_that_runs_once_they_are_back_takes_them_out_of_nothing(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
     let queue = queue::fake();
     let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
-    suspend(grace.member()).await?;
-    reinstate(grace.member()).await?;
+    bar(grace.member()).await?;
+    let_back_in(grace.member()).await?;
     let id = call(grace.member(), ada.member()).await?.id;
     comes_in(&app, id, grace.member()).await?;
 
-    app.job(LeaveRooms::of(grace.member())).await.assert_succeeded();
+    app.job(RecheckRooms::of(grace.member())).await.assert_succeeded();
 
     assert!(!has_ended(id).await?);
     assert_eq!(is_present(id, grace.member()).await?, Some(true));
     assert_eq!(told_to_remove(&queue, id, grace.member()).await?, 0);
-    queue.assert_pushed_times::<LeaveRooms>(1);
     Ok(())
 }
 
@@ -433,9 +455,9 @@ async fn who_is_back_before_the_job_ran_stays_in_the_room_they_were_in(app: Appl
     let grace = scene.grace.member();
     comes_in(&app, scene.id, grace).await?;
 
-    suspend(grace).await?;
-    reinstate(grace).await?;
-    app.job(LeaveRooms::of(grace)).await.assert_succeeded();
+    bar(grace).await?;
+    let_back_in(grace).await?;
+    app.job(RecheckRooms::of(grace)).await.assert_succeeded();
 
     assert_eq!(is_present(scene.id, grace).await?, Some(true));
     assert_eq!(told_to_remove(&queue, scene.id, grace).await?, 0);
@@ -458,8 +480,8 @@ async fn a_meeting_that_fails_keeps_them_in_no_other(app: Application) -> larave
     let failing = room_of(ids[1]).await?;
     FAILING.lock().unwrap().push(failing.clone());
 
-    suspend(grace.member()).await?;
-    app.job(LeaveRooms::of(grace.member())).await.assert_failed();
+    bar(grace.member()).await?;
+    app.job(RecheckRooms::of(grace.member())).await.assert_failed();
     let mut present = Vec::new();
     for id in &ids {
         present.push(is_present(*id, grace.member()).await?);
@@ -468,7 +490,162 @@ async fn a_meeting_that_fails_keeps_them_in_no_other(app: Application) -> larave
 
     // The next attempt finishes what the first left.
     FAILING.lock().unwrap().retain(|room| *room != failing);
-    app.job(LeaveRooms::of(grace.member())).await.assert_succeeded();
+    app.job(RecheckRooms::of(grace.member())).await.assert_succeeded();
     assert_eq!(is_present(ids[1], grace.member()).await?, Some(false));
+    Ok(())
+}
+
+/// How many statements `job` takes, without the transactions'.
+async fn statements_of(app: &Application, job: RecheckRooms) -> usize {
+    let statements = recording();
+    app.job(job).await.assert_succeeded();
+    taken(&statements)
+}
+
+// A role lost the right: everyone who has it leaves, wherever they are, and nobody else.
+#[laravel::test(app = web::create_app)]
+async fn everyone_who_may_no_more_leaves_every_room(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let first = review(&ada, &[grace.member(), alan.member()]).await?;
+    let second = review(&ada, &[grace.member()]).await?;
+    let without_them = review(&ada, &[ASSISTANT]).await?;
+    for id in [first, second, without_them] {
+        join(id, &ada).await?;
+        comes_in(&app, id, ada.member()).await?;
+    }
+    comes_in(&app, first, alan.member()).await?;
+    comes_in(&app, second, grace.member()).await?;
+    bar(grace.member()).await?;
+    bar(alan.member()).await?;
+
+    app.job(RecheckRooms::everyone()).await.assert_succeeded();
+
+    assert_eq!(is_present(first, alan.member()).await?, Some(false));
+    assert_eq!(is_present(second, grace.member()).await?, Some(false));
+    for id in [first, second, without_them] {
+        assert_eq!(is_present(id, ada.member()).await?, Some(true));
+        assert!(!has_ended(id).await?);
+        assert_eq!(told_to_remove(&queue, id, ada.member()).await?, 0);
+    }
+    Ok(())
+}
+
+// The application switches meetings off: every room closes, for the guests as well, and nothing is lost.
+#[laravel::test(app = web::create_app)]
+async fn every_meeting_that_runs_ends_once_nobody_may_be_in_one(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let queue = queue::fake();
+    let scene = Scene::new().await?;
+    let (ada, grace, alan) = (&scene.ada, &scene.grace, &scene.alan);
+    let guest = arrive(scene.id, GuestName::parse("Charles")?, &[]).await?.id;
+    admit(scene.id, ada, guest).await?;
+    let room = room_of(scene.id).await?;
+    report(&app, &format!("joined {room} g:{}", guest.get()))
+        .await
+        .assert_no_content();
+    let huddle = start_huddle(group_of(ada, &[grace]).await?, ada.member())
+        .await?
+        .meeting
+        .id;
+    let taken_call = call(ada.member(), alan.member()).await?.id;
+    answer_call(taken_call, alan.member(), CallAnswer::Accept).await?;
+    let ringing = call(grace.member(), alan.member()).await?.id;
+    let planned = review(ada, &[grace.member()]).await?;
+    let participants = count("meeting_participants").await?;
+    let everyone = [ada.member(), grace.member(), alan.member()];
+    for member in everyone {
+        bar(member).await?;
+    }
+
+    app.job(RecheckRooms::everyone()).await.assert_succeeded();
+
+    for id in [scene.id, huddle, taken_call, ringing] {
+        assert!(has_ended(id).await?);
+        // Nobody of them ended it.
+        events.assert_dispatched_where::<MeetingEnded>(|ended| ended.meeting_id == id && ended.by.is_none());
+        let room = room_of(id).await?;
+        queue.assert_pushed_where::<TellMediaServer>(|told| told.room().as_str() == room && told.removes().is_none());
+    }
+    assert_eq!(call_state(ringing, alan.member()).await?.as_deref(), Some("missed"));
+    assert!(!has_ended(planned).await?);
+    assert_eq!(role(planned, ada.member()).await?.as_deref(), Some("host"));
+    assert_eq!(role(planned, grace.member()).await?.as_deref(), Some("member"));
+    events.assert_not_dispatched::<HostReplaced>();
+    assert_eq!(count("meeting_participants").await?, participants);
+    assert_eq!(count("meeting_guests").await?, 1);
+
+    // Switched on again, the meeting that was planned begins as if nothing had been.
+    for member in everyone {
+        let_back_in(member).await?;
+    }
+    join(planned, ada).await?;
+    comes_in(&app, planned, ada.member()).await?;
+    assert_eq!(is_present(planned, ada.member()).await?, Some(true));
+    Ok(())
+}
+
+#[laravel::test(app = web::create_app)]
+async fn a_call_of_three_ends_once_only_one_of_them_may_be_in_it(app: Application) -> laravel::Result<()> {
+    let events = event::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let id = call(ada.member(), grace.member()).await?.id;
+    invite(id, &ada, &[alan.member()]).await?;
+    bar(grace.member()).await?;
+    bar(alan.member()).await?;
+
+    app.job(RecheckRooms::everyone()).await.assert_succeeded();
+
+    assert!(has_ended(id).await?);
+    events.assert_dispatched_where::<MeetingEnded>(|ended| ended.meeting_id == id && ended.by.is_none());
+    Ok(())
+}
+
+// The change may be about a role of a thousand people: only the meetings they are in count.
+#[laravel::test(app = web::create_app)]
+async fn asking_for_everyone_takes_the_same_statements_for_many_people(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let id = review(&ada, &[grace.member()]).await?;
+    join(id, &ada).await?;
+    let for_two = statements_of(&app, RecheckRooms::everyone()).await;
+    for n in 0..20 {
+        let more = User::using(&format!("Member {n}")).await?;
+        invite(id, &ada, &[more.member()]).await?;
+    }
+
+    assert_eq!(statements_of(&app, RecheckRooms::everyone()).await, for_two);
+
+    // Without a meeting that is open, nobody has to be asked about.
+    end(id, &ada).await?;
+    assert_eq!(statements_of(&app, RecheckRooms::everyone()).await, 1);
+    Ok(())
+}
+
+#[laravel::test(app = create_app_without_a_directory)]
+async fn without_a_directory_everyone_may_be_in_meetings(app: Application) -> laravel::Result<()> {
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::using("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let huddle = start_huddle(group_of(&ada, &[&grace]).await?, ada.member())
+        .await?
+        .meeting
+        .id;
+    comes_in(&app, huddle, ada.member()).await?;
+    bar(ada.member()).await?;
+
+    app.job(RecheckRooms::everyone()).await.assert_succeeded();
+
+    assert_eq!(is_present(huddle, ada.member()).await?, Some(true));
+    assert!(!has_ended(huddle).await?);
     Ok(())
 }

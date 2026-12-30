@@ -54,8 +54,6 @@ pub const ONLY_THE_PERSON: &str = "Only the person themselves can do that, not a
 pub const MEETING_ENDED: &str = "This meeting has ended.";
 /// The refusal of a join by someone who declined the call.
 pub const CALL_DECLINED: &str = "You declined this call.";
-/// Joining while the application has their account switched off.
-pub const ACCOUNT_SUSPENDED: &str = "Your account is switched off.";
 /// The refusal of an answer to a call that was answered, missed or isn't one's own.
 pub const CALL_NOT_RINGING: &str = "This call isn't ringing for you any more.";
 /// The refusal of a guest link for a meeting that doesn't let guests in.

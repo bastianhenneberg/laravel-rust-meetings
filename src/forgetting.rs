@@ -4,12 +4,13 @@ use laravel::db::{self, col};
 use laravel::queue::{self, Queueable, job};
 use laravel_rust_chat::Member;
 
-use crate::attending::{Ending, end_now, keep_hosted, leaves_nobody_to_call, members_of, participant, take_out};
+use crate::attending::{Ending, end_now, keep_hosted, members_of, nobody_to_meet, participant, take_out};
 use crate::consents;
 use crate::events::MeetingDeleted;
 use crate::locking::{ATTEMPTS, locked_if_there};
+use crate::rechecking::admitted;
 use crate::rows::{MeetingRow, is_member};
-use crate::{MeetingId, PruneMeetings, PruneRecordings, PruneTranscripts, suspending};
+use crate::{MeetingId, PruneMeetings, PruneRecordings, PruneTranscripts};
 
 /// Forgets a member whose account the application deleted, in every meeting: for wherever it deletes one, in the same
 /// transaction.
@@ -71,7 +72,7 @@ impl ForgetMember {
             ))
             .await?;
         }
-        result.and(suspending::forget(self.member).await)
+        result
     }
 }
 
@@ -147,10 +148,13 @@ async fn leave(id: MeetingId, member: Member) -> laravel::Result<Left> {
 async fn go_on_without(meeting: &MeetingRow, gone: Member) -> laravel::Result<Left> {
     let left = members_of(meeting.id).await?;
     if meeting.ended_at.is_none() {
-        if left.is_empty() || leaves_nobody_to_call(meeting, &left) {
+        let admitted = admitted(&left).await?;
+        if left.is_empty() || meeting.has_begun() && nobody_to_meet(meeting, &admitted) {
             end_now(meeting, Ending::By(gone)).await?;
         } else {
-            keep_hosted(meeting, gone).await?;
+            // Where nobody may be in meetings now, someone hosts it for when they may again.
+            let able = if admitted.is_empty() { &left } else { &admitted };
+            keep_hosted(meeting, gone, able).await?;
         }
     }
     if !left.is_empty() {

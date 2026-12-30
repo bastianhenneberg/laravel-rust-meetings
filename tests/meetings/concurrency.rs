@@ -12,15 +12,15 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_chat::Title;
 use laravel_rust_meetings::{
-    Attendee, CallAnswer, ConsentKind, GuestName, GuestState, LeaveRooms, MarkMissed, MeetingAccount, MeetingId,
-    Microphone, NewMeeting, Recording, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive,
-    call, disallow_recording, end, give_consent, guest_state, hang_up, invite, join, reinstate, remove, schedule,
-    start_huddle, start_recording, suspend, turn_away, withdraw_consent,
+    Attendee, CallAnswer, ConsentKind, GuestName, GuestState, MarkMissed, MeetingAccount, MeetingId, Microphone,
+    NewMeeting, RecheckRooms, Recording, Records, SyncRecording, TellMediaServer, TrackId, admit, answer_call, arrive,
+    call, disallow_recording, end, give_consent, guest_state, hang_up, invite, join, remove, schedule, start_huddle,
+    start_recording, turn_away, withdraw_consent,
 };
 use tokio::sync::Notify;
 
 use crate::common::{count, group_of, meeting_column, participant_column, room_of};
-use crate::web::{self, User, asked_about, in_room, report};
+use crate::web::{self, User, asked_about, bar, in_room, let_back_in, report};
 
 const ROUNDS: usize = 10;
 
@@ -204,18 +204,17 @@ async fn a_join_while_the_meeting_ends_comes_before_the_end_or_not_at_all(app: A
     Ok(())
 }
 
-/// Suspends `user` as the application does, and runs the job that follows.
-async fn switched_off(app: &Application, user: &User) -> laravel::Result<()> {
-    suspend(user.member()).await?;
-    app.job(LeaveRooms::of(user.member())).await.assert_succeeded();
+/// Takes from `user` the right to use meetings, as the application does, and runs the job it dispatches then.
+async fn loses_the_right(app: &Application, user: &User) -> laravel::Result<()> {
+    bar(user.member()).await?;
+    app.job(RecheckRooms::of(user.member())).await.assert_succeeded();
     Ok(())
 }
 
-// The join comes first and she is taken out of the room, or it is refused: either way the token she may hold lets her
-// stay in no room.
+// Whichever comes first, the token she may hold lets her stay in no room.
 #[laravel::test(app = create_app_on_the_database)]
 #[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
-async fn a_join_as_the_member_is_suspended_leaves_them_in_no_room(app: Application) -> laravel::Result<()> {
+async fn a_join_as_the_member_loses_the_right_leaves_them_in_no_room(app: Application) -> laravel::Result<()> {
     fresh(&app).await;
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
@@ -225,11 +224,9 @@ async fn a_join_as_the_member_is_suspended_leaves_them_in_no_room(app: Applicati
     for round in 0..ROUNDS {
         let review = NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]);
         let id = schedule(ada.member(), review).await?.id;
-        let (joined, suspended) = tokio::join!(join(id, &grace), switched_off(&app, &grace));
-        suspended?;
-        if let Err(error) = joined {
-            assert_eq!(error.status(), StatusCode::FORBIDDEN, "round {round}");
-        }
+        let (joined, lost) = tokio::join!(join(id, &grace), loses_the_right(&app, &grace));
+        joined?;
+        lost?;
         let room = room_of(id).await?;
         report(&app, &format!("joined {room} {}", grace.member())).await;
         assert_eq!(
@@ -237,7 +234,7 @@ async fn a_join_as_the_member_is_suspended_leaves_them_in_no_room(app: Applicati
             Some(false),
             "round {round}"
         );
-        reinstate(grace.member()).await?;
+        let_back_in(grace.member()).await?;
     }
     Ok(())
 }
@@ -268,22 +265,30 @@ async fn waits_for<T>(
     Ok(late)
 }
 
-// Read before the lock, the answer would be the one from before the suspension.
+// Asked before the lock, the application's answer would be the one from before she lost the right.
 #[laravel::test(app = create_app_on_the_database)]
 #[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
-async fn a_join_that_waited_for_the_meeting_sees_a_suspension_made_meanwhile(app: Application) -> laravel::Result<()> {
+async fn who_comes_in_while_they_lose_the_right_is_taken_out_again(app: Application) -> laravel::Result<()> {
     fresh(&app).await;
     let _broadcasts = broadcast::fake();
-    let _queue = queue::fake();
+    let queue = queue::fake();
     let ada = User::organizer("Ada").await?;
     let grace = User::using("Grace").await?;
     let review = NewMeeting::titled(Title::parse("Review")?).with_members([grace.member()]);
     let id = schedule(ada.member(), review).await?.id;
+    join(id, &grace).await?;
+    let coming = format!("joined {} {}", room_of(id).await?, grace.member());
 
-    let joined = waits_for(id, async || suspend(grace.member()).await, Box::pin(join(id, &grace))).await?;
+    waits_for(id, async || bar(grace.member()).await, report(&app, &coming))
+        .await?
+        .assert_no_content();
 
-    assert_eq!(joined.unwrap_err().status(), StatusCode::FORBIDDEN);
-    assert_eq!(meeting_column::<Timestamp>(id, "started_at").await?, None);
+    assert_eq!(
+        participant_column::<bool>(id, grace.member(), "is_present").await?,
+        Some(false)
+    );
+    let gone = Attendee::Member(grace.member());
+    queue.assert_pushed_where::<TellMediaServer>(|told| told.removes() == Some(gone));
     Ok(())
 }
 
@@ -303,9 +308,9 @@ async fn leaving_the_rooms_waits_for_the_meeting_and_leaves_one_that_ended_meanw
     join(id, &ada).await?;
     join(id, &grace).await?;
     report(&app, &format!("joined {} {}", room_of(id).await?, grace.member())).await;
-    suspend(grace.member()).await?;
+    bar(grace.member()).await?;
 
-    let leaving = app.job(LeaveRooms::of(grace.member()));
+    let leaving = app.job(RecheckRooms::of(grace.member()));
     waits_for(id, async || end(id, &ada).await.map(drop), leaving)
         .await?
         .assert_succeeded();
@@ -324,10 +329,10 @@ async fn who_is_back_while_the_job_waits_for_the_meeting_stays_in_it(app: Applic
     let ada = User::using("Ada").await?;
     let grace = User::using("Grace").await?;
     let id = call(ada.member(), grace.member()).await?.id;
-    suspend(grace.member()).await?;
+    bar(grace.member()).await?;
 
-    let leaving = app.job(LeaveRooms::of(grace.member()));
-    waits_for(id, async || reinstate(grace.member()).await, leaving)
+    let leaving = app.job(RecheckRooms::of(grace.member()));
+    waits_for(id, async || let_back_in(grace.member()).await, leaving)
         .await?
         .assert_succeeded();
 
@@ -337,7 +342,7 @@ async fn who_is_back_while_the_job_waits_for_the_meeting_stays_in_it(app: Applic
 
 #[laravel::test(app = create_app_on_the_database)]
 #[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
-async fn a_call_accepted_as_its_callee_is_suspended_ends(app: Application) -> laravel::Result<()> {
+async fn a_call_accepted_as_its_callee_loses_the_right_ends(app: Application) -> laravel::Result<()> {
     fresh(&app).await;
     let _broadcasts = broadcast::fake();
     let _queue = queue::fake();
@@ -346,10 +351,10 @@ async fn a_call_accepted_as_its_callee_is_suspended_ends(app: Application) -> la
 
     for round in 0..ROUNDS {
         let id = call(ada.member(), grace.member()).await?.id;
-        suspend(grace.member()).await?;
+        bar(grace.member()).await?;
         let (accepted, left) = tokio::join!(
             answer_call(id, grace.member(), CallAnswer::Accept),
-            app.job(LeaveRooms::of(grace.member()))
+            app.job(RecheckRooms::of(grace.member()))
         );
         left.assert_succeeded();
         let state = participant_column::<String>(id, grace.member(), "call_state").await?;
