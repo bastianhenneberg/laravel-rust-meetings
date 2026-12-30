@@ -8,3 +8,16 @@ updates:
       directory: /
       schedule:
           interval: weekly
+    - package-ecosystem: npm
+      directory: /
+      schedule:
+          interval: weekly
+          day: monday
+      ignore:
+          # vite-plus pins the one version of its core that the `vite` alias in package.json must name: raised alone, the
+          # checks fail. Both are raised by hand, together.
+          - dependency-name: 'vite-plus'
+          - dependency-name: '@voidzero-dev/vite-plus-core'
+      groups:
+          npm:
+              update-types: [minor, patch]
