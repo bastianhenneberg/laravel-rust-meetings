@@ -13,7 +13,7 @@ use laravel::time::Timestamp;
 use laravel_rust_chat::{Member, Title};
 use laravel_rust_meetings::{
     Attendee, AttendeeLeft, CallAnswer, ForgetMember, GuestName, HostReplaced, MarkMissed, MeetingAccount,
-    MeetingEnded, MeetingId, MeetingsServiceProvider, NewMeeting, NoteMissedCall, RecheckRooms, Records, SyncRecording,
+    MeetingEnded, MeetingId, MeetingsServiceProvider, NewMeeting, NoteMissedCall, RecheckRooms, Records,
     TellMediaServer, admit, answer_call, arrive, call, calls_of, end, invite, join, schedule, start_huddle,
     start_recording,
 };
@@ -390,17 +390,37 @@ async fn a_meeting_that_runs_ends_with_the_account_of_the_last_who_may_be_in_it(
     Ok(())
 }
 
-#[laravel::test(app = web::create_app)]
-async fn a_recording_follows_who_may_no_more_out_of_the_room(app: Application) -> laravel::Result<()> {
+/// The names of the jobs that wait on the database queue, in the order the worker takes them.
+async fn waiting_jobs() -> laravel::Result<Vec<String>> {
+    let payloads: Vec<String> = db::table("jobs").order_by("id").pluck("payload").await?;
+    Ok(payloads
+        .iter()
+        .map(|payload| {
+            let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
+            payload["job"].as_str().unwrap().to_owned()
+        })
+        .collect())
+}
+
+#[laravel::test(app = create_app_with_a_queue)]
+async fn a_recording_follows_once_everyone_who_may_no_more_is_out_of_the_room(app: Application) -> laravel::Result<()> {
     let _broadcasts = broadcast::fake();
-    let queue = queue::fake();
     let scene = Scene::new().await?;
     start_recording(scene.id, &scene.ada, Records::Sound).await?;
-    let before = queue.pushed::<SyncRecording>().len();
+    bar(scene.grace.member()).await?;
+    bar(scene.alan.member()).await?;
+    db::table("jobs").delete().await?;
 
-    loses_the_right(&app, scene.grace.member()).await?;
+    app.job(RecheckRooms::everyone()).await.assert_succeeded();
 
-    assert_eq!(queue.pushed::<SyncRecording>().len(), before + 1);
+    assert_eq!(
+        waiting_jobs().await?,
+        [
+            "meetings.tell_media_server",
+            "meetings.tell_media_server",
+            "meetings.sync_recording"
+        ]
+    );
     Ok(())
 }
 
@@ -547,6 +567,13 @@ async fn everyone_who_may_no_more_leaves_every_room(app: Application) -> laravel
 
     assert_eq!(is_present(first, alan.member()).await?, Some(false));
     assert_eq!(is_present(second, grace.member()).await?, Some(false));
+    for (id, member) in [
+        (first, grace.member()),
+        (first, alan.member()),
+        (second, grace.member()),
+    ] {
+        assert_eq!(told_to_remove(&queue, id, member).await?, 1);
+    }
     for id in [first, second, without_them] {
         assert_eq!(is_present(id, ada.member()).await?, Some(true));
         assert!(!has_ended(id).await?);
