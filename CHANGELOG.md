@@ -4,13 +4,33 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.17.2 – 2026-12-31
+
+The table `meeting_suspended_members` goes. Since 0.17.0 nothing reads it: the application answers who may be in
+meetings.
+
+### Upgrading
+
+1. Raise the tag to `v0.17.2` and run `laravel migrate`: it drops `meeting_suspended_members` with its rows. 0.17.0 and
+   0.17.1 still run on the database afterwards, 0.16.0 doesn't.
+2. An application that comes from 0.16.0 raises to `v0.17.1` first, and to this version once that one runs: 0.16.0 asks
+   the table whenever someone joins, and fails between the migration and the switch to the new release.
+3. An application that wrote down nowhere else whom it suspended reads the table before it migrates: `admitted` has to
+   know them.
+4. A migration or a test of the application's own that uses the table: a migration keeps working when its name sorts
+   before `2027_01_07_100000`, a test that looks into the table goes.
+
+### Removed
+
+- The table `meeting_suspended_members`.
+
 ## 0.17.1 – 2026-12-30
 
 ### Changed
 
 - `RecheckRooms` takes fewer statements when many people lose the right at once: the jobs for the media server go into
-  the queue together, and only who is in a room takes a statement of their own to leave it. It still has the media server
-  take out everyone who may not be in a meeting that goes on, whether or not it reported them in the room.
+  the queue together, and only who is in a room takes a statement of their own to leave it. It still has the media
+  server take out everyone who may not be in a meeting that goes on, whether or not it reported them in the room.
 
 ## 0.17.0 – 2026-12-30
 
