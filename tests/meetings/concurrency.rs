@@ -3,6 +3,9 @@
 //! their own on PostgreSQL, MySQL, MariaDB and SQLite, by CI and by `scripts/concurrency.sh`. They empty the database
 //! `DATABASE_URL` names instead of working on a copy, and so run only when `MEETINGS_CONCURRENCY` names it, too.
 
+#[path = "../../database/migrations/2027_01_06_100000_create_meeting_suspended_members_table.rs"]
+mod create_suspended_members;
+
 use std::time::Duration;
 
 use laravel::broadcast;
@@ -949,5 +952,58 @@ async fn back_to_before_recordings() -> laravel::Result<()> {
         .delete()
         .await?;
     assert_eq!(forgotten, 14);
+    Ok(())
+}
+
+// An application that comes from 0.16 has rows in the table, and may have let one of them back in since.
+#[laravel::test(app = create_app_on_the_database)]
+#[ignore = "needs a database of its own, named in MEETINGS_CONCURRENCY"]
+async fn dropping_the_suspended_members_leaves_who_may_be_in_meetings_to_the_application(
+    app: Application,
+) -> laravel::Result<()> {
+    fresh(&app).await;
+    let _broadcasts = broadcast::fake();
+    let _queue = queue::fake();
+    let ada = User::organizer("Ada").await?;
+    let grace = User::using("Grace").await?;
+    let alan = User::using("Alan").await?;
+    let review = NewMeeting::titled(Title::parse("Review")?).with_members([grace.member(), alan.member()]);
+    let id = schedule(ada.member(), review).await?.id;
+    join(id, &ada).await?;
+    back_to_suspended_members().await?;
+    for user in [&grace, &alan] {
+        db::table("meeting_suspended_members")
+            .insert(values! { member_kind: "person", member_id: user.id, suspended_at: Timestamp::now() })
+            .await?;
+    }
+    bar(alan.member()).await?;
+
+    app.command("migrate --force").await.assert_successful();
+
+    assert!(
+        !db::default_connection()?
+            .schema()
+            .has_table("meeting_suspended_members")
+            .await?
+    );
+    assert_eq!(count("meeting_participants").await?, 3);
+    let room = room_of(id).await?;
+    for (user, may) in [(&grace, true), (&alan, false)] {
+        report(&app, &format!("joined {room} {}", user.member()))
+            .await
+            .assert_no_content();
+        assert_eq!(participant_column(id, user.member(), "is_present").await?, Some(may));
+    }
+    Ok(())
+}
+
+/// Takes the migration that drops the suspended members back, as an application has its tables from 0.16.0 to 0.17.1.
+async fn back_to_suspended_members() -> laravel::Result<()> {
+    db::transaction(async |tx| create_suspended_members::migrate(tx).await).await?;
+    let forgotten = db::table("migrations")
+        .filter(col("migration").eq("2027_01_07_100000_drop_meeting_suspended_members_table"))
+        .delete()
+        .await?;
+    assert_eq!(forgotten, 1);
     Ok(())
 }
