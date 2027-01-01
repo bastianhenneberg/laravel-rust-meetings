@@ -4,6 +4,19 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.17.3 – 2027-01-01
+
+The API, the routes, the pages and the tables are those of 0.17.2.
+
+### Upgrading
+
+Raise the tag to `v0.17.3`. An application that names laravel-rust-chat itself raises it to the tag `v0.11.1` in the same
+step: with two tags, Cargo builds the chat twice, and the members of one aren't those of the other.
+
+### Changed
+
+- Built on laravel-rust-chat 0.11.1 (tag `v0.11.1`), so an application that raises the chat keeps one copy of it.
+
 ## 0.17.2 – 2026-12-31
 
 The table `meeting_suspended_members` goes. Since 0.17.0 nothing reads it: the application answers who may be in
