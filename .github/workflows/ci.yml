@@ -20,10 +20,11 @@ env:
 
 # Actions are pinned to commit SHAs; Dependabot (.github/dependabot.yml) proposes updates.
 #
-# The Rust and Core alone jobs check with the Rust in .github/rust-version, held still so a new clippy
-# can't turn main red overnight. rust-version.yml proposes the newest stable each week, the Rust (stable)
-# job shows beforehand what it would find, and scripts/rust-like-ci.sh runs these jobs' steps locally with
-# the same version. The MSRV job checks rust-version from Cargo.toml.
+# The Rust, Core alone, Features, database and laravel-rust minimum jobs check with the Rust in .github/rust-version,
+# held still so a new clippy can't turn main red overnight. rust-version.yml proposes the newest stable each week, the
+# Rust (stable) job shows beforehand what it would find, and scripts/rust-like-ci.sh runs the steps of the Rust, Core
+# alone, Features and database jobs locally with the same version. The MSRV job checks rust-version from Cargo.toml,
+# and Dependencies runs cargo-deny and cargo-shear with that Rust. Frontend checks the pages.
 jobs:
     rust:
         name: Rust
@@ -101,6 +102,22 @@ jobs:
               run: cargo clippy --all-targets --locked -- -D warnings
             - name: Test
               run: cargo test --locked
+
+    # An application may pick any of the features: the jobs above build two sets of them, this one all.
+    features:
+        name: Features
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Rust version
+              run: echo "RUST_VERSION=$(cat .github/rust-version)" >> "$GITHUB_ENV"
+            - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+              with:
+                  toolchain: ${{ env.RUST_VERSION }}
+                  components: clippy
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+            - name: Lint every combination
+              run: scripts/check-features.sh
 
     # The SQL is meant for every database the framework supports: the tests run on MySQL, MariaDB and SQLite as well,
     # PostgreSQL being the Rust job's.

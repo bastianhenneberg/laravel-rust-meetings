@@ -694,8 +694,9 @@ application that sends security headers lets the room's pages do so:
 - `cargo test --all-features --locked` against the database `DATABASE_URL` names: PostgreSQL, MySQL, MariaDB or SQLite
   (`-- --test-threads=1`), each test on a copy of its own.
 - Without features, as an application without Inertia gets the crate, CI's job Core alone:
-  `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked`. `scripts/rust-like-ci.sh` runs CI's
-  Rust, Core alone and database jobs in Docker with the Rust CI pins.
+  `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked`. With every combination of the
+  features, CI's job Features: `scripts/check-features.sh`. `scripts/rust-like-ci.sh` runs CI's Rust, Core alone,
+  Features and database jobs in Docker with the Rust CI pins.
 - The tests of changes at the same time empty their database: the suite leaves them out, and they run only when
   `MEETINGS_CONCURRENCY` names the same database as `DATABASE_URL`. `scripts/concurrency.sh` runs them on databases of
   its own; CI runs them, too. On MySQL and MariaDB a full-text search finds only lines that are committed, which a
