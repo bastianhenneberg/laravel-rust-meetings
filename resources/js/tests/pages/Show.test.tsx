@@ -374,6 +374,14 @@ describe.each(['de', 'en'])('a meeting before its room in %s', (locale) => {
         expect(screen.queryByRole('checkbox')).toBeNull();
     });
 
+    it('breaks a long name of the meeting within its title, which a phone would show cut off otherwise', () => {
+        inLocale(locale);
+        const name = 'Quarterly-planning-of-the-infrastructure-team-with-every-department-head';
+        render(<Show {...props({ present: present(5, 'host', { meeting: meeting(5, { title: name }) }) })} />);
+
+        expect(screen.getByRole('heading', { level: 1, name }).classList).toContain('wrap-anywhere');
+    });
+
     it('reads the meeting again when it changes, and leaves when the reader was taken out', async () => {
         inLocale(locale);
         render(<Show {...props({ me: grace, present: present(5, 'member') })} />);
