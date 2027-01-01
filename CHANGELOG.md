@@ -4,6 +4,19 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## 0.17.4 – 2027-01-01
+
+The API, the routes and the tables are those of 0.17.3.
+
+### Upgrading
+
+Raise the tag to `v0.17.4` and run `laravel meetings:ui`, which writes the page header anew.
+
+### Fixed
+
+- A long name of a meeting breaks within the title of its page and the guests' lobby instead of running out of the
+  screen on a phone.
+
 ## 0.17.3 – 2027-01-01
 
 The API, the routes, the pages and the tables are those of 0.17.2.
