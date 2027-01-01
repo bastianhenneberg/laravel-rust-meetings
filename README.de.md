@@ -734,6 +734,9 @@ Handys an. Eine Anwendung, die Sicherheits-Header sendet, erlaubt das den Seiten
 
 - `cargo test --all-features --locked` gegen die Datenbank, die `DATABASE_URL` nennt: PostgreSQL, MySQL, MariaDB oder
   SQLite (`-- --test-threads=1`), jeder Test auf einer eigenen Kopie.
+- Ohne Features, wie eine Anwendung ohne Inertia das Crate bekommt, der Job Core alone der CI:
+  `cargo clippy --all-targets --locked -- -D warnings` und `cargo test --locked`. `scripts/rust-like-ci.sh` führt die
+  Jobs Rust, Core alone und die Datenbank-Jobs der CI in Docker mit der dort festgelegten Rust-Version aus.
 - Die Tests gleichzeitiger Änderungen leeren ihre Datenbank: Die Suite lässt sie aus, und sie laufen nur, wenn
   `MEETINGS_CONCURRENCY` dieselbe Datenbank nennt wie `DATABASE_URL`. `scripts/concurrency.sh` lässt sie auf eigenen
   Datenbanken laufen; CI lässt sie ebenfalls laufen. Auf MySQL und MariaDB findet eine Volltextsuche nur Zeilen, die

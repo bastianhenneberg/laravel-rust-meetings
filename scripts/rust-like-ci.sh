@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Runs the steps of CI's Rust and database jobs with the Rust they use, .github/rust-version, which rustup installs on
-# the image rust:1, as Docker Hub may get a release's image only days after it; against a Postgres 18, a MySQL 8.4 and
-# a MariaDB 11.8 of its own as CI's services, and SQLite. The local toolchain may be another one, and a newer clippy
-# finds what an older one doesn't. `scripts/rust-like-ci.sh 1.102.0` tries another version, as before raising
-# .github/rust-version.
+# Runs the steps of CI's Rust, Core alone and database jobs with the Rust they use, .github/rust-version, which rustup
+# installs on the image rust:1, as Docker Hub may get a release's image only days after it; against a Postgres 18, a
+# MySQL 8.4 and a MariaDB 11.8 of its own as CI's services, and SQLite. The local toolchain may be another one, and a
+# newer clippy finds what an older one doesn't. `scripts/rust-like-ci.sh 1.102.0` tries another version, as before
+# raising .github/rust-version.
 #
 # Downloads and builds are kept in ~/.cache/laravel-rust-meetings-ci/<version>, owned by you; delete the folder to
 # free the space. The databases and their network are removed at the end.
@@ -62,6 +62,8 @@ docker run --rm --network "$run" --user "$(id -u):$(id -g)" \
         step cargo clippy --all-targets --all-features --locked -- -D warnings
         step cargo test --all-features --locked
         own postgres://postgres:postgres@postgres:5432/concurrency
+        step cargo clippy --all-targets --locked -- -D warnings
+        step cargo test --locked
         DATABASE_URL=mysql://root:root@mysql:3306/laravel step cargo test --all-features --locked
         own mysql://root:root@mysql:3306/concurrency
         DATABASE_URL=mariadb://root:root@mariadb:3306/laravel step cargo test --all-features --locked

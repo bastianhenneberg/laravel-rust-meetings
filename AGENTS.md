@@ -24,8 +24,10 @@ README as the others; pages come in a later version.
   its tag, which `cargo package` refuses.
 - Dependencies: `cargo deny check`; `scripts/deny-like-ci.sh` runs it as CI does (needs Docker). `cargo shear
   --deny-warnings --locked` finds crates nothing uses.
-- CI's Rust: `scripts/rust-like-ci.sh` runs the Rust and database jobs with the Rust CI pins (`.github/rust-version`),
-  in Docker, against databases of its own.
+- CI's Rust: `scripts/rust-like-ci.sh` runs the Rust, Core alone and database jobs with the Rust CI pins
+  (`.github/rust-version`), in Docker, against databases of its own. Core alone checks the crate without its
+  features, as an application without Inertia gets it: `cargo clippy --all-targets --locked -- -D warnings` and
+  `cargo test --locked`.
 - Changes at the same time: `scripts/concurrency.sh` runs the ignored tests of `tests/meetings/concurrency.rs` on
   databases of its own. `tests/meetings/live.rs` runs against a real LiveKit server, as its documentation says.
 
