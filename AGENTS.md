@@ -3,8 +3,8 @@
 An open-source Laravel for Rust package for meetings: huddles, scheduled meetings and calls for people, AI agents and
 guests, on a media server the application runs, in the application's own database. The crate is meant to be read and
 reused by others, so it is held to library standards, not application standards. It follows the
-`laravel-rust-packages` pattern of all our packages: a headless core with routes and MCP tools, the same layout, CI and
-README as the others; pages come in a later version.
+`laravel-rust-packages` pattern of all our packages: a headless core with routes, optional features for the pages and
+MCP, the same layout, CI and README as the others.
 
 ## Layout
 
@@ -24,11 +24,12 @@ README as the others; pages come in a later version.
   its tag, which `cargo package` refuses.
 - Dependencies: `cargo deny check`; `scripts/deny-like-ci.sh` runs it as CI does (needs Docker). `cargo shear
   --deny-warnings --locked` finds crates nothing uses.
+- Every combination of the features: `scripts/check-features.sh` lints the library and its tests with each, as CI's
+  job Features.
 - CI's Rust: `scripts/rust-like-ci.sh` runs the Rust, Core alone, Features and database jobs with the Rust CI pins
   (`.github/rust-version`), in Docker, against databases of its own. Core alone checks the crate without its
   features, as an application without Inertia gets it: `cargo clippy --all-targets --locked -- -D warnings` and
-  `cargo test --locked`. Features lints the library with every combination of the features:
-  `scripts/check-features.sh`.
+  `cargo test --locked`.
 - Changes at the same time: `scripts/concurrency.sh` runs the ignored tests of `tests/meetings/concurrency.rs` on
   databases of its own. `tests/meetings/live.rs` runs against a real LiveKit server, as its documentation says.
 
