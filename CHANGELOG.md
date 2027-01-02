@@ -10,8 +10,8 @@ The API, the routes, the pages and the tables are those of 0.17.4; there is noth
 
 ### Changed
 
-- CI lints the library and its tests with every combination of the features (`scripts/check-features.sh`), so a
-  break that only some of them show comes out at once.
+- CI's job Features lints the tests, too, not only the library, with every combination of the features
+  (`scripts/check-features.sh`), so a break that only the tests of some of them show comes out at once.
 
 ## 0.17.4 – 2027-01-01
 

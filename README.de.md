@@ -736,8 +736,9 @@ Handys an. Eine Anwendung, die Sicherheits-Header sendet, erlaubt das den Seiten
   SQLite (`-- --test-threads=1`), jeder Test auf einer eigenen Kopie.
 - Ohne Features, wie eine Anwendung ohne Inertia das Crate bekommt, der Job Core alone der CI:
   `cargo clippy --all-targets --locked -- -D warnings` und `cargo test --locked`. Mit jeder Kombination der Features,
-  der Job Features der CI: `scripts/check-features.sh`. `scripts/rust-like-ci.sh` führt die Jobs Rust, Core alone,
-  Features und die Datenbank-Jobs der CI in Docker mit der dort festgelegten Rust-Version aus.
+  der Job Features der CI: `scripts/check-features.sh` prüft die Bibliothek und ihre Tests mit clippy in jeder.
+  `scripts/rust-like-ci.sh` führt die Jobs Rust, Core alone, Features und die Datenbank-Jobs der CI in Docker mit der
+  dort festgelegten Rust-Version aus.
 - Die Tests gleichzeitiger Änderungen leeren ihre Datenbank: Die Suite lässt sie aus, und sie laufen nur, wenn
   `MEETINGS_CONCURRENCY` dieselbe Datenbank nennt wie `DATABASE_URL`. `scripts/concurrency.sh` lässt sie auf eigenen
   Datenbanken laufen; CI lässt sie ebenfalls laufen. Auf MySQL und MariaDB findet eine Volltextsuche nur Zeilen, die
