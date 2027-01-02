@@ -4,6 +4,15 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+The API, the routes, the pages and the tables are those of 0.17.4; there is nothing to do when upgrading.
+
+### Changed
+
+- CI lints the library and its tests with every combination of the features (`scripts/check-features.sh`), so a
+  break that only some of them show comes out at once.
+
 ## 0.17.4 – 2027-01-01
 
 The API, the routes and the tables are those of 0.17.3.
