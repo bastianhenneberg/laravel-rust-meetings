@@ -253,4 +253,20 @@ describe.each(['de', 'en'])('a guest’s lobby in %s', (locale) => {
         expect(screen.getByRole('heading', { name: text(locale, 'meetings.lobby.untitled') })).toBeTruthy();
         expect(screen.queryByLabelText(text(locale, 'meetings.lobby.name'))).toBeNull();
     });
+
+    it('breaks a long name of the meeting within the lobby’s title, which a phone would show cut off otherwise', () => {
+        inLocale(locale);
+        const name = 'Quarterly-planning-of-the-infrastructure-team-with-every-department-head';
+        render(
+            <Guest
+                meeting={{ ...meeting(5, { title: name }), can_transcribe: false }}
+                arrive_url={link}
+                closed={null}
+                privacy_notice_url={null}
+            />,
+        );
+
+        const title = text(locale, 'meetings.lobby.title', { title: name });
+        expect(screen.getByRole('heading', { level: 1, name: title }).classList).toContain('wrap-anywhere');
+    });
 });
